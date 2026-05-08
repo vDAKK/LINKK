@@ -132,12 +132,12 @@ public partial class ConnectionViewModel : ViewModelBase
     /// account and clicks Accept; the app is then registered for the whole tenant.
     /// </summary>
     [RelayCommand]
-    private void RegisterSourceApp() => OpenAdminConsent(SourceSiteUrl, SourceClientId);
+    private void RegisterSourceApp() => OpenAdminConsent(SourceSiteUrl, SourceClientId, forSource: true);
 
     [RelayCommand]
-    private void RegisterTargetApp() => OpenAdminConsent(TargetSiteUrl, TargetClientId);
+    private void RegisterTargetApp() => OpenAdminConsent(TargetSiteUrl, TargetClientId, forSource: false);
 
-    private void OpenAdminConsent(string siteUrl, string clientId)
+    private void OpenAdminConsent(string siteUrl, string clientId, bool forSource)
     {
         var tenant = InferTenantDomain(siteUrl) ?? "common";
         var cid = string.IsNullOrWhiteSpace(clientId) ? DefaultClientId : clientId.Trim();
@@ -146,6 +146,21 @@ public partial class ConnectionViewModel : ViewModelBase
         {
             Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
             _logger.LogInformation("Opened admin-consent URL for tenant {Tenant} client {Client}", tenant, cid);
+
+            const string hint =
+                "Le navigateur s'ouvre. Connecte-toi avec un compte admin et clique Accepter. "
+                + "Le navigateur affichera ensuite une page 'localhost can't connect' — c'est NORMAL, le consentement est validé. "
+                + "Reviens ici et clique sur Connecter.";
+            if (forSource)
+            {
+                SourceStatus = hint;
+                SourceNeedsConsent = false;
+            }
+            else
+            {
+                TargetStatus = hint;
+                TargetNeedsConsent = false;
+            }
         }
         catch (Exception ex)
         {
