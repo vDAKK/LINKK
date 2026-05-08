@@ -9,6 +9,7 @@ public partial class ShellViewModel : ViewModelBase
     private readonly DiscoveryViewModel _discovery;
     private readonly MappingsViewModel _mappings;
     private readonly MigrationViewModel _migration;
+    private readonly JobHistoryViewModel _history;
 
     [ObservableProperty]
     private ViewModelBase? _currentPage;
@@ -20,12 +21,14 @@ public partial class ShellViewModel : ViewModelBase
         ConnectionViewModel connection,
         DiscoveryViewModel discovery,
         MappingsViewModel mappings,
-        MigrationViewModel migration)
+        MigrationViewModel migration,
+        JobHistoryViewModel history)
     {
         _connection = connection;
         _discovery = discovery;
         _mappings = mappings;
         _migration = migration;
+        _history = history;
 
         _connection.ConnectionsChanged += OnConnectionsChanged;
         _migration.JobScopeChanged += (_, e) => _mappings.SetScope(e.Job, e.SelectedLists);
@@ -73,6 +76,14 @@ public partial class ShellViewModel : ViewModelBase
         CurrentPage = _migration;
     }
 
+    [RelayCommand]
+    private void GoHistory()
+    {
+        ActiveTab = NavTab.History;
+        CurrentPage = _history;
+        _ = _history.RefreshAsync();
+    }
+
     private bool CanGoOther() =>
         _connection.Source is not null && _connection.Target is not null;
 }
@@ -83,4 +94,5 @@ public enum NavTab
     Discovery,
     Mappings,
     Migration,
+    History,
 }

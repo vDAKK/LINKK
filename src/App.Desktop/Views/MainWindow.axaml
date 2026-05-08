@@ -28,6 +28,9 @@
                     <Button Content="4. Migration" Command="{Binding GoMigrationCommand}"
                             Classes="navtab"
                             Classes.active="{Binding ActiveTab, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Migration}"/>
+                    <Button Content="5. Historique" Command="{Binding GoHistoryCommand}"
+                            Classes="navtab"
+                            Classes.active="{Binding ActiveTab, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=History}"/>
                 </StackPanel>
             </DockPanel>
         </Border>

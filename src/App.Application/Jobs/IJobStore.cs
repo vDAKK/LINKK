@@ -23,4 +23,10 @@ public interface IJobStore
     Task<Mapping?> FindMappingAsync(Guid jobId, MappingType type, string sourceKey, CancellationToken cancellationToken);
 
     Task<Mapping?> GetMappingAsync(Guid mappingId, CancellationToken cancellationToken);
+
+    Task<IReadOnlyList<Job>> GetAllJobsAsync(CancellationToken cancellationToken);
+
+    Task<int> CountMappingsAsync(Guid jobId, MappingType type, CancellationToken cancellationToken);
+
+    Task DeleteJobAsync(Guid jobId, CancellationToken cancellationToken);
 }

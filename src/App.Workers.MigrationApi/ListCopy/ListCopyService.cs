@@ -29,17 +29,20 @@ public sealed class ListCopyService : IListCopyService
     private readonly IPnPContextProvider _contexts;
     private readonly IMappingService _mappings;
     private readonly IJobStore _jobStore;
+    private readonly TargetSchemaProvisioner _schemaProvisioner;
     private readonly ILogger<ListCopyService> _logger;
 
     public ListCopyService(
         IPnPContextProvider contexts,
         IMappingService mappings,
         IJobStore jobStore,
+        TargetSchemaProvisioner schemaProvisioner,
         ILogger<ListCopyService> logger)
     {
         _contexts = contexts;
         _mappings = mappings;
         _jobStore = jobStore;
+        _schemaProvisioner = schemaProvisioner;
         _logger = logger;
     }
 
@@ -65,7 +68,8 @@ public sealed class ListCopyService : IListCopyService
             l => l.Fields.QueryProperties(
                 f => f.InternalName, f => f.Title, f => f.FieldTypeKind,
                 f => f.Hidden, f => f.ReadOnlyField, f => f.SchemaXml,
-                f => f.LookupList, f => f.LookupField)).ConfigureAwait(false);
+                f => f.LookupList, f => f.LookupField,
+                f => f.AllowMultipleValues, f => f.Choices)).ConfigureAwait(false);
 
         var targetTitle = options.OverrideTargetTitle ?? sourceList.Title;
         var totalItems = sourceList.ItemCount;
@@ -92,18 +96,37 @@ public sealed class ListCopyService : IListCopyService
         await targetList.LoadAsync(
             l => l.Id,
             l => l.RootFolder,
-            l => l.Fields.QueryProperties(f => f.InternalName, f => f.ReadOnlyField, f => f.Hidden, f => f.FieldTypeKind)).ConfigureAwait(false);
+            l => l.Fields.QueryProperties(f => f.InternalName, f => f.ReadOnlyField, f => f.Hidden, f => f.FieldTypeKind, f => f.AllowMultipleValues)).ConfigureAwait(false);
 
         // Persist the source-list → target-list id mapping so future lookup-translation works.
         await PersistListIdMappingAsync(job.Id, sourceListId, targetList.Id, cancellationToken).ConfigureAwait(false);
+
+        // Pre-create any missing target field so the FieldPlan picks them up.
+        progress?.Report(new ListCopyProgress { Phase = "Provisioning target schema", Processed = 0, Total = totalItems });
+        var createdFields = await _schemaProvisioner.EnsureFieldsAsync(job.Id, sourceList, targetList, cancellationToken).ConfigureAwait(false);
+        if (createdFields > 0)
+        {
+            // Reload target list fields after provisioning.
+            await targetList.LoadAsync(l => l.Fields.QueryProperties(
+                f => f.InternalName, f => f.ReadOnlyField, f => f.Hidden, f => f.FieldTypeKind, f => f.AllowMultipleValues)).ConfigureAwait(false);
+            _logger.LogInformation("Pre-created {Count} fields on target list before item copy", createdFields);
+        }
 
         var fieldPlan = ComputeFieldPlan(sourceList, targetList);
         _logger.LogInformation(
             "Field plan: {Simple} simple, {User} user, {Lookup} lookup fields will be copied (skipped: {Skipped}).",
             fieldPlan.SimpleFields.Count, fieldPlan.UserFields.Count, fieldPlan.LookupFields.Count, fieldPlan.SkippedComplex.Count);
 
-        var camlQuery = "<View Scope='RecursiveAll'><RowLimit>500</RowLimit></View>";
+        // 5000 = SharePoint's list view threshold; covers most real lists in one shot.
+        // True paging (RowLimit Paged='TRUE' + ListItemCollectionPosition cursor) is Phase 5 work.
+        var camlQuery = "<View Scope='RecursiveAll'><RowLimit>5000</RowLimit></View>";
         await sourceList.LoadItemsByCamlQueryAsync(camlQuery).ConfigureAwait(false);
+        if (sourceList.Items.AsEnumerable().Count() == 5000 && totalItems > 5000)
+        {
+            _logger.LogWarning(
+                "Source list '{Title}' has {Count} items but only the first 5000 will be copied (paging not yet implemented).",
+                sourceList.Title, totalItems);
+        }
 
         var errors = new List<string>();
         int copied = 0, failed = 0, skipped = 0, processed = 0;
@@ -207,7 +230,7 @@ public sealed class ListCopyService : IListCopyService
             .ToDictionary(f => f.InternalName, f => f, StringComparer.OrdinalIgnoreCase);
 
         var simple = new List<string>();
-        var user = new List<string>();
+        var user = new List<UserFieldInfo>();
         var lookup = new List<LookupFieldInfo>();
         var skipped = new List<string>();
 
@@ -228,13 +251,13 @@ public sealed class ListCopyService : IListCopyService
             }
             else if (f.FieldTypeKind == FieldType.User)
             {
-                user.Add(f.InternalName);
+                user.Add(new UserFieldInfo(f.InternalName, f.AllowMultipleValues));
             }
             else if (f.FieldTypeKind == FieldType.Lookup)
             {
                 if (Guid.TryParse(f.LookupList?.Trim('{', '}'), out var sourceLookupListId))
                 {
-                    lookup.Add(new LookupFieldInfo(f.InternalName, sourceLookupListId));
+                    lookup.Add(new LookupFieldInfo(f.InternalName, sourceLookupListId, f.AllowMultipleValues));
                 }
                 else
                 {
@@ -301,40 +324,75 @@ public sealed class ListCopyService : IListCopyService
 
         var targetFieldsByName = plan.TargetFieldsByName;
         bool dirty = false;
-        foreach (var fieldName in plan.UserFields)
+        foreach (var info in plan.UserFields)
         {
-            var raw = sourceItem[fieldName];
-            if (raw is not IFieldUserValue userValue)
+            var raw = sourceItem[info.FieldName];
+            if (raw is null)
             {
                 continue;
             }
-            var sourceKey = userValue.Principal?.LoginName ?? userValue.LookupValue;
-            if (string.IsNullOrEmpty(sourceKey))
+            if (!targetFieldsByName.TryGetValue(info.FieldName, out var targetField))
             {
                 continue;
             }
 
-            var mapping = await _mappings.ResolveAsync(job.Id, MappingType.User, sourceKey, cancellationToken).ConfigureAwait(false);
-            if (mapping is null || mapping.Status == MappingStatus.Unresolved || string.IsNullOrEmpty(mapping.TargetKey))
+            // Collect every source user value (single or multi).
+            var userValues = ExtractUserValues(raw);
+            if (userValues.Count == 0)
             {
-                _logger.LogDebug("User field {Field} value '{Login}' has no resolved mapping — skipping value", fieldName, sourceKey);
                 continue;
             }
 
-            if (!targetFieldsByName.TryGetValue(fieldName, out var targetField))
+            var resolvedTargetIds = new List<int>();
+            foreach (var u in userValues)
+            {
+                var sourceKey = u.Principal?.LoginName ?? u.LookupValue;
+                if (string.IsNullOrEmpty(sourceKey))
+                {
+                    continue;
+                }
+                var mapping = await _mappings.ResolveAsync(job.Id, MappingType.User, sourceKey, cancellationToken).ConfigureAwait(false);
+                if (mapping is null || mapping.Status == MappingStatus.Unresolved || string.IsNullOrEmpty(mapping.TargetKey))
+                {
+                    _logger.LogDebug("User field {Field} value '{Login}' has no resolved mapping — skipping value", info.FieldName, sourceKey);
+                    continue;
+                }
+                try
+                {
+                    var targetUser = await targetCtx.Web.EnsureUserAsync(mapping.TargetKey).ConfigureAwait(false);
+                    resolvedTargetIds.Add(targetUser.Id);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to ensure target user {Login} for mapping", mapping.TargetKey);
+                }
+            }
+
+            if (resolvedTargetIds.Count == 0)
             {
                 continue;
             }
 
             try
             {
-                var targetUser = await targetCtx.Web.EnsureUserAsync(mapping.TargetKey).ConfigureAwait(false);
-                targetItem[fieldName] = targetItem.NewFieldUserValue(targetField, targetUser.Id);
+                if (info.AllowMultiple)
+                {
+                    var coll = targetItem.NewFieldValueCollection(targetField);
+                    foreach (var id in resolvedTargetIds)
+                    {
+                        coll.Values.Add(targetItem.NewFieldUserValue(targetField, id));
+                    }
+                    targetItem[info.FieldName] = coll;
+                }
+                else
+                {
+                    targetItem[info.FieldName] = targetItem.NewFieldUserValue(targetField, resolvedTargetIds[0]);
+                }
                 dirty = true;
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Failed to ensure target user {Login} for mapping", mapping.TargetKey);
+                _logger.LogWarning(ex, "Failed to set user field {Field}", info.FieldName);
             }
         }
 
@@ -342,6 +400,36 @@ public sealed class ListCopyService : IListCopyService
         {
             await targetItem.UpdateAsync().ConfigureAwait(false);
         }
+    }
+
+    private static List<IFieldUserValue> ExtractUserValues(object raw)
+    {
+        var result = new List<IFieldUserValue>();
+        switch (raw)
+        {
+            case IFieldUserValue single:
+                result.Add(single);
+                break;
+            case IFieldValueCollection collection:
+                foreach (var v in collection.Values)
+                {
+                    if (v is IFieldUserValue u)
+                    {
+                        result.Add(u);
+                    }
+                }
+                break;
+            case System.Collections.IEnumerable enumerable when raw is not string:
+                foreach (var v in enumerable)
+                {
+                    if (v is IFieldUserValue u)
+                    {
+                        result.Add(u);
+                    }
+                }
+                break;
+        }
+        return result;
     }
 
     private async Task ApplyLookupFieldsAsync(
@@ -362,7 +450,7 @@ public sealed class ListCopyService : IListCopyService
         foreach (var info in plan.LookupFields)
         {
             var raw = sourceItem[info.FieldName];
-            if (raw is not IFieldLookupValue lookupValue || lookupValue.LookupId <= 0)
+            if (raw is null)
             {
                 continue;
             }
@@ -371,23 +459,54 @@ public sealed class ListCopyService : IListCopyService
                 continue;
             }
 
-            var sourceKey = $"{info.SourceLookupListId:D}:{lookupValue.LookupId}";
-            var mapping = await _mappings.ResolveAsync(job.Id, MappingType.ItemId, sourceKey, cancellationToken).ConfigureAwait(false);
-            if (mapping is null || mapping.Status == MappingStatus.Unresolved || string.IsNullOrEmpty(mapping.TargetKey))
+            var lookupValues = ExtractLookupValues(raw);
+            if (lookupValues.Count == 0)
             {
-                _logger.LogDebug(
-                    "Lookup field {Field} value (sourceItemId={SrcId}) has no resolved mapping — referenced list may not have been copied yet.",
-                    info.FieldName, lookupValue.LookupId);
                 continue;
             }
-            if (!int.TryParse(mapping.TargetKey, out var targetItemId))
+
+            var resolvedTargetIds = new List<int>();
+            foreach (var lv in lookupValues)
+            {
+                if (lv.LookupId <= 0)
+                {
+                    continue;
+                }
+                var sourceKey = $"{info.SourceLookupListId:D}:{lv.LookupId}";
+                var mapping = await _mappings.ResolveAsync(job.Id, MappingType.ItemId, sourceKey, cancellationToken).ConfigureAwait(false);
+                if (mapping is null || mapping.Status == MappingStatus.Unresolved || string.IsNullOrEmpty(mapping.TargetKey))
+                {
+                    _logger.LogDebug(
+                        "Lookup field {Field} value (sourceItemId={SrcId}) has no resolved mapping — referenced list may not have been copied yet.",
+                        info.FieldName, lv.LookupId);
+                    continue;
+                }
+                if (int.TryParse(mapping.TargetKey, out var targetItemId))
+                {
+                    resolvedTargetIds.Add(targetItemId);
+                }
+            }
+
+            if (resolvedTargetIds.Count == 0)
             {
                 continue;
             }
 
             try
             {
-                targetItem[info.FieldName] = targetItem.NewFieldLookupValue(targetField, targetItemId);
+                if (info.AllowMultiple)
+                {
+                    var coll = targetItem.NewFieldValueCollection(targetField);
+                    foreach (var id in resolvedTargetIds)
+                    {
+                        coll.Values.Add(targetItem.NewFieldLookupValue(targetField, id));
+                    }
+                    targetItem[info.FieldName] = coll;
+                }
+                else
+                {
+                    targetItem[info.FieldName] = targetItem.NewFieldLookupValue(targetField, resolvedTargetIds[0]);
+                }
                 dirty = true;
             }
             catch (Exception ex)
@@ -400,6 +519,36 @@ public sealed class ListCopyService : IListCopyService
         {
             await targetItem.UpdateAsync().ConfigureAwait(false);
         }
+    }
+
+    private static List<IFieldLookupValue> ExtractLookupValues(object raw)
+    {
+        var result = new List<IFieldLookupValue>();
+        switch (raw)
+        {
+            case IFieldLookupValue single:
+                result.Add(single);
+                break;
+            case IFieldValueCollection collection:
+                foreach (var v in collection.Values)
+                {
+                    if (v is IFieldLookupValue lv)
+                    {
+                        result.Add(lv);
+                    }
+                }
+                break;
+            case System.Collections.IEnumerable enumerable when raw is not string:
+                foreach (var v in enumerable)
+                {
+                    if (v is IFieldLookupValue lv)
+                    {
+                        result.Add(lv);
+                    }
+                }
+                break;
+        }
+        return result;
     }
 
     private async Task CopyFileItemAsync(
@@ -519,11 +668,12 @@ public sealed class ListCopyService : IListCopyService
             ? v
             : 0d;
 
-    private sealed record LookupFieldInfo(string FieldName, Guid SourceLookupListId);
+    private sealed record UserFieldInfo(string FieldName, bool AllowMultiple);
+    private sealed record LookupFieldInfo(string FieldName, Guid SourceLookupListId, bool AllowMultiple);
 
     private sealed record FieldPlan(
         IReadOnlyList<string> SimpleFields,
-        IReadOnlyList<string> UserFields,
+        IReadOnlyList<UserFieldInfo> UserFields,
         IReadOnlyList<LookupFieldInfo> LookupFields,
         IReadOnlyList<string> SkippedComplex,
         IReadOnlyDictionary<string, IField> TargetFieldsByName);

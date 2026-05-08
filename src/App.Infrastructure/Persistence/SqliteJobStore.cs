@@ -148,6 +148,30 @@ public sealed class SqliteJobStore : IJobStore
         return row?.ToDomain();
     }
 
+    public async Task<IReadOnlyList<Job>> GetAllJobsAsync(CancellationToken cancellationToken)
+    {
+        await using var conn = await _connectionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        var rows = await conn.QueryAsync<JobRow>("SELECT * FROM Jobs ORDER BY CreatedAt DESC").ConfigureAwait(false);
+        return rows.Select(r => r.ToDomain()).ToList();
+    }
+
+    public async Task<int> CountMappingsAsync(Guid jobId, MappingType type, CancellationToken cancellationToken)
+    {
+        await using var conn = await _connectionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        return await conn.ExecuteScalarAsync<int>(
+            "SELECT COUNT(*) FROM Mappings WHERE JobId = @JobId AND Type = @Type",
+            new { JobId = jobId.ToString("D"), Type = type.ToString() }).ConfigureAwait(false);
+    }
+
+    public async Task DeleteJobAsync(Guid jobId, CancellationToken cancellationToken)
+    {
+        await using var conn = await _connectionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        // ON DELETE CASCADE on Artifacts and Mappings handles cleanup.
+        await conn.ExecuteAsync(
+            "DELETE FROM Jobs WHERE Id = @Id",
+            new { Id = jobId.ToString("D") }).ConfigureAwait(false);
+    }
+
     private sealed class JobRow
     {
         public string Id { get; init; } = "";

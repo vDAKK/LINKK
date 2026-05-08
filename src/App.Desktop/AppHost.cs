@@ -43,6 +43,7 @@ internal static class AppHost
 
         // Worker services
         builder.Services.AddSingleton<IDiscoveryService, DiscoveryService>();
+        builder.Services.AddSingleton<TargetSchemaProvisioner>();
         builder.Services.AddSingleton<IListCopyService, ListCopyService>();
         builder.Services.AddSingleton<IListDependencyAnalyzer, ListDependencyAnalyzer>();
         builder.Services.AddSingleton<IMultiListCopyService, MultiListCopyService>();
@@ -55,6 +56,7 @@ internal static class AppHost
         builder.Services.AddSingleton<DiscoveryViewModel>();
         builder.Services.AddSingleton<MappingsViewModel>();
         builder.Services.AddSingleton<MigrationViewModel>();
+        builder.Services.AddSingleton<JobHistoryViewModel>();
 
         // Window factory
         builder.Services.AddSingleton<MainWindow>();
