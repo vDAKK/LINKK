@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>LINKK.Tools.DevTenantSeeder</RootNamespace>
+    <AssemblyName>LINKK.Tools.DevTenantSeeder</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.CommandLine" />
+    <PackageReference Include="PnP.Framework" />
+    <PackageReference Include="PnP.Core" />
+    <PackageReference Include="PnP.Core.Auth" />
+    <PackageReference Include="Microsoft.Graph" />
+    <PackageReference Include="Serilog" />
+    <PackageReference Include="Serilog.Sinks.Console" />
+  </ItemGroup>
+
+</Project>

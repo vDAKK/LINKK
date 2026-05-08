@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>LINKK.Domain</RootNamespace>
+    <AssemblyName>LINKK.Domain</AssemblyName>
+  </PropertyGroup>
+
+</Project>

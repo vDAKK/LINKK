@@ -1,0 +1,73 @@
+# Build output
+[Bb]in/
+[Oo]bj/
+[Oo]ut/
+[Bb]uild/[Bb]in/
+[Bb]uild/[Oo]ut/
+[Pp]ublish/
+
+# Visual Studio / Rider / VS Code
+.vs/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vscode/
+
+# NuGet
+*.nupkg
+*.snupkg
+.nuget/
+packages/
+!**/packages/build/
+
+# Test results
+[Tt]est[Rr]esult*/
+*.trx
+*.coverage
+*.coveragexml
+coverage*.json
+coverage*.xml
+coverage*.info
+
+# Avalonia / XAML designer
+*.designer.cs
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs / runtime
+logs/
+*.log
+*.pid
+
+# Local secrets / dev artefacts (NEVER commit)
+appsettings.Development.json
+appsettings.Local.json
+*.pfx
+*.cer
+*.pem
+*.p12
+secrets/
+.user-secrets/
+
+# SQLite job stores (local dev only)
+*.db
+*.db-shm
+*.db-wal
+
+# Velopack / installer artefacts
+[Rr]eleases/
+*.AppImage
+*.dmg
+*.msix
+*.msi
+
+# Rider
+*.DotSettings.user
+
+# Claude Code local settings
+.claude/settings.local.json

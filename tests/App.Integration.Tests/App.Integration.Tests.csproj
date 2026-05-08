@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>LINKK.Integration.Tests</RootNamespace>
+    <AssemblyName>LINKK.Integration.Tests</AssemblyName>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\App.Domain\App.Domain.csproj" />
+    <ProjectReference Include="..\..\src\App.Shared\App.Shared.csproj" />
+    <ProjectReference Include="..\..\src\App.Application\App.Application.csproj" />
+    <ProjectReference Include="..\..\src\App.Infrastructure\App.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\App.Workers.MigrationApi\App.Workers.MigrationApi.csproj" />
+    <ProjectReference Include="..\..\src\App.Workers.Provisioning\App.Workers.Provisioning.csproj" />
+    <ProjectReference Include="..\..\src\App.Workers.Permissions\App.Workers.Permissions.csproj" />
+    <ProjectReference Include="..\..\src\App.Workers.Identity\App.Workers.Identity.csproj" />
+    <ProjectReference Include="..\..\src\App.Workers.Discovery\App.Workers.Discovery.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="FluentAssertions" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Json" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.UserSecrets" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Using Include="FluentAssertions" />
+  </ItemGroup>
+
+</Project>

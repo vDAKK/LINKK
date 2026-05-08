@@ -1,0 +1,28 @@
+# Default to LF, let git normalize line endings
+* text=auto eol=lf
+
+# Windows-only files keep CRLF
+*.ps1     text eol=crlf
+*.cmd     text eol=crlf
+*.bat     text eol=crlf
+*.sln     text eol=crlf
+
+# Sources
+*.cs       text diff=csharp
+*.csproj   text
+*.props    text
+*.targets  text
+*.json     text
+*.xml      text
+*.axaml    text
+*.xaml     text
+*.md       text
+
+# Binary
+*.pfx      binary
+*.cer      binary
+*.png      binary
+*.jpg      binary
+*.ico      binary
+*.dll      binary
+*.exe      binary

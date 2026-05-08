@@ -1,0 +1,25 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/App.Application/App.Application.csproj" />
+    <Project Path="src/App.Desktop/App.Desktop.csproj" />
+    <Project Path="src/App.Domain/App.Domain.csproj" />
+    <Project Path="src/App.Infrastructure/App.Infrastructure.csproj" />
+    <Project Path="src/App.Shared/App.Shared.csproj" />
+    <Project Path="src/App.Workers.Discovery/App.Workers.Discovery.csproj" />
+    <Project Path="src/App.Workers.Identity/App.Workers.Identity.csproj" />
+    <Project Path="src/App.Workers.MigrationApi/App.Workers.MigrationApi.csproj" />
+    <Project Path="src/App.Workers.Pages/App.Workers.Pages.csproj" />
+    <Project Path="src/App.Workers.Permissions/App.Workers.Permissions.csproj" />
+    <Project Path="src/App.Workers.Provisioning/App.Workers.Provisioning.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/App.Application.Tests/App.Application.Tests.csproj" />
+    <Project Path="tests/App.Domain.Tests/App.Domain.Tests.csproj" />
+    <Project Path="tests/App.Integration.Tests/App.Integration.Tests.csproj" />
+    <Project Path="tests/App.Workers.MigrationApi.Tests/App.Workers.MigrationApi.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/AppRegistration.Provisioner/AppRegistration.Provisioner.csproj" />
+    <Project Path="tools/DevTenant.Seeder/DevTenant.Seeder.csproj" />
+  </Folder>
+</Solution>
