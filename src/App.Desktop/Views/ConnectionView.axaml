@@ -1,0 +1,64 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:LINKK.Desktop.ViewModels"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="1100" d:DesignHeight="600"
+             x:Class="LINKK.Desktop.Views.ConnectionView"
+             x:DataType="vm:ConnectionViewModel">
+
+    <Design.DataContext>
+        <vm:ConnectionViewModel/>
+    </Design.DataContext>
+
+    <ScrollViewer>
+        <StackPanel Margin="32" Spacing="24" MaxWidth="900" HorizontalAlignment="Center">
+            <TextBlock Text="Connexions" FontSize="28" FontWeight="SemiBold"/>
+            <TextBlock TextWrapping="Wrap" Opacity="0.7"
+                       Text="Saisis l'URL d'un site SharePoint Online source et cible. Clique sur Connecter — un navigateur s'ouvre pour la connexion Microsoft (auth déléguée). Le clientId par défaut est celui de PnP Management Shell ; certains tenants demandent un consentement admin la première fois."/>
+
+            <Grid ColumnDefinitions="*,24,*">
+                <!-- Source -->
+                <Border Grid.Column="0" CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource SystemBaseLowColor}" Padding="20">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="SOURCE" FontWeight="Bold" Opacity="0.7"/>
+                        <TextBlock Text="Site URL"/>
+                        <TextBox Watermark="https://contoso.sharepoint.com/sites/source" Text="{Binding SourceSiteUrl}"/>
+                        <TextBlock Text="Tenant ID (ou 'common')"/>
+                        <TextBox Text="{Binding SourceTenantId}"/>
+                        <TextBlock Text="Client ID (Entra app)"/>
+                        <TextBox Text="{Binding SourceClientId}"/>
+                        <Button Content="Connecter (source)" Command="{Binding ConnectSourceCommand}"
+                                IsEnabled="{Binding !SourceConnecting}"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                Padding="0,8"/>
+                        <TextBlock Text="{Binding SourceStatus}" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Target -->
+                <Border Grid.Column="2" CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource SystemBaseLowColor}" Padding="20">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="CIBLE" FontWeight="Bold" Opacity="0.7"/>
+                        <TextBlock Text="Site URL"/>
+                        <TextBox Watermark="https://contoso.sharepoint.com/sites/target" Text="{Binding TargetSiteUrl}"/>
+                        <TextBlock Text="Tenant ID (ou 'common')"/>
+                        <TextBox Text="{Binding TargetTenantId}"/>
+                        <TextBlock Text="Client ID (Entra app)"/>
+                        <TextBox Text="{Binding TargetClientId}"/>
+                        <Button Content="Connecter (cible)" Command="{Binding ConnectTargetCommand}"
+                                IsEnabled="{Binding !TargetConnecting}"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                Padding="0,8"/>
+                        <TextBlock Text="{Binding TargetStatus}" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <Border CornerRadius="6" Padding="16" Background="{DynamicResource SystemRegionBrush}">
+                <TextBlock TextWrapping="Wrap"
+                           Text="Une fois les deux sites connectés, tu peux passer à l'onglet Discovery puis Migration."/>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

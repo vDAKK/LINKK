@@ -3,11 +3,10 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using LINKK.Desktop.ViewModels;
 using LINKK.Desktop.Views;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace LINKK.Desktop;
 
-// Fully qualified base type to avoid CS0118 collision with the
-// `LINKK.Application` namespace (project ref) when resolving `Application`.
 public partial class App : global::Avalonia.Application
 {
     public override void Initialize()
@@ -19,10 +18,12 @@ public partial class App : global::Avalonia.Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            var shellVm = AppHost.Services.GetRequiredService<ShellViewModel>();
             desktop.MainWindow = new MainWindow
             {
-                DataContext = new MainWindowViewModel(),
+                DataContext = shellVm,
             };
+            shellVm.Initialize();
         }
 
         base.OnFrameworkInitializationCompleted();

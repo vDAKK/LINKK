@@ -2,12 +2,21 @@ using LINKK.Domain;
 
 namespace LINKK.Workers.Discovery;
 
-/// <summary>
-/// Phase 0 stub. Phase 1 implements Graph + SharePoint REST enumeration of:
-/// site collections, sites/subsites, lists, libraries, content types, site columns,
-/// users, groups. Output is a tree of Artifacts ready for the planner.
-/// </summary>
 public interface IDiscoveryService
 {
-    IAsyncEnumerable<Artifact> EnumerateAsync(Job job, CancellationToken cancellationToken);
+    /// <summary>
+    /// Test the connection by acquiring a token and making one Graph/SharePoint call.
+    /// Returns the resolved web title on success.
+    /// </summary>
+    Task<string> ProbeConnectionAsync(TenantConnection connection, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Enumerate the lists and libraries on the site root web for the given connection.
+    /// </summary>
+    Task<IReadOnlyList<DiscoveredItem>> EnumerateListsAsync(TenantConnection connection, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Enumerate the site columns + content types defined on the source web.
+    /// </summary>
+    Task<IReadOnlyList<DiscoveredItem>> EnumerateSchemaAsync(TenantConnection connection, CancellationToken cancellationToken);
 }

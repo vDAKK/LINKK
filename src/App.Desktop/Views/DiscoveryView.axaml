@@ -1,0 +1,36 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:LINKK.Desktop.ViewModels"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="1100" d:DesignHeight="600"
+             x:Class="LINKK.Desktop.Views.DiscoveryView"
+             x:DataType="vm:DiscoveryViewModel">
+
+    <DockPanel Margin="32">
+        <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="0,0,0,16">
+            <TextBlock Text="Discovery (source)" FontSize="28" FontWeight="SemiBold"/>
+            <TextBlock Text="{Binding Status}" Opacity="0.7"/>
+            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
+                <Button Content="Rafraîchir" Command="{Binding RefreshCommand}" IsEnabled="{Binding !IsLoading}"/>
+                <ProgressBar IsIndeterminate="True" Width="160" IsVisible="{Binding IsLoading}"/>
+            </StackPanel>
+        </StackPanel>
+
+        <Border CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource SystemBaseLowColor}">
+            <ListBox ItemsSource="{Binding Items}" SelectedItem="{Binding SelectedItem}">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <Grid ColumnDefinitions="100,*,80,2*,160" Margin="0,4">
+                            <TextBlock Grid.Column="0" Text="{Binding Kind}" Opacity="0.7" FontSize="12"/>
+                            <TextBlock Grid.Column="1" Text="{Binding Title}" FontWeight="SemiBold"/>
+                            <TextBlock Grid.Column="2" Text="{Binding ItemCount}" HorizontalAlignment="Right"/>
+                            <TextBlock Grid.Column="3" Text="{Binding Url}" Opacity="0.6" Margin="12,0,0,0" TextTrimming="CharacterEllipsis"/>
+                            <CheckBox Grid.Column="4" IsChecked="{Binding HasUniqueRoleAssignments}" IsEnabled="False" Content="Permissions uniques"/>
+                        </Grid>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Border>
+    </DockPanel>
+</UserControl>

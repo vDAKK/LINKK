@@ -30,6 +30,9 @@
     <PackageReference Include="Serilog.Sinks.Console" />
     <PackageReference Include="Serilog.Sinks.File" />
     <PackageReference Include="Polly" />
+    <PackageReference Include="PnP.Core" />
+    <PackageReference Include="PnP.Core.Auth" />
+    <PackageReference Include="Microsoft.Graph" />
   </ItemGroup>
 
 </Project>

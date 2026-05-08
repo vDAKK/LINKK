@@ -17,15 +17,19 @@ public class ViewLocator : IDataTemplate
             return null;
         }
 
-        var name = param.GetType().FullName!.Replace("ViewModel", "View", StringComparison.Ordinal);
-        var type = Type.GetType(name);
+        var fullName = param.GetType().FullName ?? "";
+        var viewName = fullName
+            .Replace("ViewModels", "Views", StringComparison.Ordinal)
+            .Replace("ViewModel", "View", StringComparison.Ordinal);
+
+        var type = Type.GetType(viewName);
 
         if (type is not null)
         {
             return (Control)Activator.CreateInstance(type)!;
         }
 
-        return new TextBlock { Text = "Not Found: " + name };
+        return new TextBlock { Text = "Not Found: " + viewName };
     }
 
     public bool Match(object? data) => data is ViewModelBase;

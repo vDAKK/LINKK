@@ -1,44 +1,203 @@
-using Microsoft.Extensions.Logging;
+using System.Text.Json;
+using Dapper;
 using LINKK.Application.Jobs;
 using LINKK.Domain;
+using Microsoft.Extensions.Logging;
 
 namespace LINKK.Infrastructure.Persistence;
 
-/// <summary>
-/// Phase 0 stub. Real implementation (Phase 1) uses Microsoft.Data.Sqlite + Dapper,
-/// WAL mode, schema migrations stored in a Schema table, JSON columns for payloads.
-/// One DB file per job under %LocalAppData%\LINKK\jobs\{jobId}.db.
-/// </summary>
 public sealed class SqliteJobStore : IJobStore
 {
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        WriteIndented = false,
+    };
+
+    private readonly ISqliteConnectionFactory _connectionFactory;
     private readonly ILogger<SqliteJobStore> _logger;
 
-    public SqliteJobStore(ILogger<SqliteJobStore> logger)
+    public SqliteJobStore(ISqliteConnectionFactory connectionFactory, ILogger<SqliteJobStore> logger)
     {
+        _connectionFactory = connectionFactory;
         _logger = logger;
     }
 
-    public Task<Job?> GetJobAsync(Guid jobId, CancellationToken cancellationToken) =>
-        throw new NotImplementedException("Phase 0 stub.");
-
-    public Task SaveJobAsync(Job job, CancellationToken cancellationToken)
+    public async Task<Job?> GetJobAsync(Guid jobId, CancellationToken cancellationToken)
     {
-        _logger.LogDebug("Stub: would persist job {JobId} state={State}", job.Id, job.State);
-        return Task.CompletedTask;
+        await using var conn = await _connectionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        var row = await conn.QuerySingleOrDefaultAsync<JobRow>(
+            "SELECT * FROM Jobs WHERE Id = @Id",
+            new { Id = jobId.ToString("D") }).ConfigureAwait(false);
+        return row?.ToDomain();
     }
 
-    public Task<IReadOnlyList<Job>> GetActiveJobsAsync(CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyList<Job>>([]);
-
-    public Task<IReadOnlyList<Artifact>> GetArtifactsAsync(Guid jobId, CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyList<Artifact>>([]);
-
-    public Task SaveArtifactAsync(Artifact artifact, CancellationToken cancellationToken)
+    public async Task SaveJobAsync(Job job, CancellationToken cancellationToken)
     {
-        _logger.LogDebug("Stub: would persist artifact {ArtifactId} state={State}", artifact.Id, artifact.State);
-        return Task.CompletedTask;
+        await using var conn = await _connectionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await conn.ExecuteAsync(
+            """
+            INSERT INTO Jobs (Id, Name, SourceJson, TargetJson, OptionsJson, State, CreatedAt, StartedAt, CompletedAt, FailureReason)
+            VALUES (@Id, @Name, @SourceJson, @TargetJson, @OptionsJson, @State, @CreatedAt, @StartedAt, @CompletedAt, @FailureReason)
+            ON CONFLICT(Id) DO UPDATE SET
+                Name = excluded.Name,
+                SourceJson = excluded.SourceJson,
+                TargetJson = excluded.TargetJson,
+                OptionsJson = excluded.OptionsJson,
+                State = excluded.State,
+                StartedAt = excluded.StartedAt,
+                CompletedAt = excluded.CompletedAt,
+                FailureReason = excluded.FailureReason;
+            """,
+            JobRow.FromDomain(job)).ConfigureAwait(false);
+
+        _logger.LogDebug("Persisted job {JobId} state={State}", job.Id, job.State);
     }
 
-    public Task<Artifact?> FindByIdempotencyKeyAsync(IdempotencyKey key, CancellationToken cancellationToken) =>
-        Task.FromResult<Artifact?>(null);
+    public async Task<IReadOnlyList<Job>> GetActiveJobsAsync(CancellationToken cancellationToken)
+    {
+        await using var conn = await _connectionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        var rows = await conn.QueryAsync<JobRow>(
+            "SELECT * FROM Jobs WHERE State NOT IN ('Completed','Cancelled','Failed') ORDER BY CreatedAt DESC").ConfigureAwait(false);
+        return rows.Select(r => r.ToDomain()).ToList();
+    }
+
+    public async Task<IReadOnlyList<Artifact>> GetArtifactsAsync(Guid jobId, CancellationToken cancellationToken)
+    {
+        await using var conn = await _connectionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        var rows = await conn.QueryAsync<ArtifactRow>(
+            "SELECT * FROM Artifacts WHERE JobId = @JobId",
+            new { JobId = jobId.ToString("D") }).ConfigureAwait(false);
+        return rows.Select(r => r.ToDomain()).ToList();
+    }
+
+    public async Task SaveArtifactAsync(Artifact artifact, CancellationToken cancellationToken)
+    {
+        await using var conn = await _connectionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await conn.ExecuteAsync(
+            """
+            INSERT INTO Artifacts (Id, JobId, Kind, SourceId, SourcePath, TargetPath, IdempotencyKey, DependsOnJson, State, Attempts, LastError, CheckpointJson, PayloadJson, StartedAt, CompletedAt)
+            VALUES (@Id, @JobId, @Kind, @SourceId, @SourcePath, @TargetPath, @IdempotencyKey, @DependsOnJson, @State, @Attempts, @LastError, @CheckpointJson, @PayloadJson, @StartedAt, @CompletedAt)
+            ON CONFLICT(Id) DO UPDATE SET
+                Kind = excluded.Kind,
+                SourcePath = excluded.SourcePath,
+                TargetPath = excluded.TargetPath,
+                DependsOnJson = excluded.DependsOnJson,
+                State = excluded.State,
+                Attempts = excluded.Attempts,
+                LastError = excluded.LastError,
+                CheckpointJson = excluded.CheckpointJson,
+                PayloadJson = excluded.PayloadJson,
+                StartedAt = excluded.StartedAt,
+                CompletedAt = excluded.CompletedAt;
+            """,
+            ArtifactRow.FromDomain(artifact)).ConfigureAwait(false);
+    }
+
+    public async Task<Artifact?> FindByIdempotencyKeyAsync(IdempotencyKey key, CancellationToken cancellationToken)
+    {
+        await using var conn = await _connectionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        var row = await conn.QuerySingleOrDefaultAsync<ArtifactRow>(
+            "SELECT * FROM Artifacts WHERE IdempotencyKey = @Key",
+            new { Key = key.Value }).ConfigureAwait(false);
+        return row?.ToDomain();
+    }
+
+    private sealed class JobRow
+    {
+        public string Id { get; init; } = "";
+        public string Name { get; init; } = "";
+        public string SourceJson { get; init; } = "";
+        public string TargetJson { get; init; } = "";
+        public string OptionsJson { get; init; } = "";
+        public string State { get; init; } = "";
+        public string CreatedAt { get; init; } = "";
+        public string? StartedAt { get; init; }
+        public string? CompletedAt { get; init; }
+        public string? FailureReason { get; init; }
+
+        public Job ToDomain() => new()
+        {
+            Id = Guid.Parse(Id),
+            Name = Name,
+            Source = JsonSerializer.Deserialize<TenantConnection>(SourceJson, Json)!,
+            Target = JsonSerializer.Deserialize<TenantConnection>(TargetJson, Json)!,
+            Options = JsonSerializer.Deserialize<JobOptions>(OptionsJson, Json)!,
+            State = Enum.Parse<JobState>(State),
+            CreatedAt = DateTimeOffset.Parse(CreatedAt, System.Globalization.CultureInfo.InvariantCulture),
+            StartedAt = StartedAt is null ? null : DateTimeOffset.Parse(StartedAt, System.Globalization.CultureInfo.InvariantCulture),
+            CompletedAt = CompletedAt is null ? null : DateTimeOffset.Parse(CompletedAt, System.Globalization.CultureInfo.InvariantCulture),
+            FailureReason = FailureReason,
+        };
+
+        public static JobRow FromDomain(Job j) => new()
+        {
+            Id = j.Id.ToString("D"),
+            Name = j.Name,
+            SourceJson = JsonSerializer.Serialize(j.Source, Json),
+            TargetJson = JsonSerializer.Serialize(j.Target, Json),
+            OptionsJson = JsonSerializer.Serialize(j.Options, Json),
+            State = j.State.ToString(),
+            CreatedAt = j.CreatedAt.ToString("O"),
+            StartedAt = j.StartedAt?.ToString("O"),
+            CompletedAt = j.CompletedAt?.ToString("O"),
+            FailureReason = j.FailureReason,
+        };
+    }
+
+    private sealed class ArtifactRow
+    {
+        public string Id { get; init; } = "";
+        public string JobId { get; init; } = "";
+        public string Kind { get; init; } = "";
+        public string SourceId { get; init; } = "";
+        public string SourcePath { get; init; } = "";
+        public string TargetPath { get; init; } = "";
+        public string IdempotencyKey { get; init; } = "";
+        public string DependsOnJson { get; init; } = "[]";
+        public string State { get; init; } = "";
+        public int Attempts { get; init; }
+        public string? LastError { get; init; }
+        public string? CheckpointJson { get; init; }
+        public string? PayloadJson { get; init; }
+        public string? StartedAt { get; init; }
+        public string? CompletedAt { get; init; }
+
+        public Artifact ToDomain() => new()
+        {
+            Id = Guid.Parse(Id),
+            JobId = Guid.Parse(JobId),
+            Kind = Enum.Parse<ArtifactKind>(Kind),
+            SourceId = SourceId,
+            SourcePath = SourcePath,
+            TargetPath = TargetPath,
+            IdempotencyKey = new IdempotencyKey(IdempotencyKey),
+            DependsOn = JsonSerializer.Deserialize<List<Guid>>(DependsOnJson, Json) ?? [],
+            State = Enum.Parse<ArtifactState>(State),
+            Attempts = Attempts,
+            LastError = LastError,
+            CheckpointJson = CheckpointJson,
+            PayloadJson = PayloadJson,
+            StartedAt = StartedAt is null ? null : DateTimeOffset.Parse(StartedAt, System.Globalization.CultureInfo.InvariantCulture),
+            CompletedAt = CompletedAt is null ? null : DateTimeOffset.Parse(CompletedAt, System.Globalization.CultureInfo.InvariantCulture),
+        };
+
+        public static ArtifactRow FromDomain(Artifact a) => new()
+        {
+            Id = a.Id.ToString("D"),
+            JobId = a.JobId.ToString("D"),
+            Kind = a.Kind.ToString(),
+            SourceId = a.SourceId,
+            SourcePath = a.SourcePath,
+            TargetPath = a.TargetPath,
+            IdempotencyKey = a.IdempotencyKey.Value,
+            DependsOnJson = JsonSerializer.Serialize(a.DependsOn, Json),
+            State = a.State.ToString(),
+            Attempts = a.Attempts,
+            LastError = a.LastError,
+            CheckpointJson = a.CheckpointJson,
+            PayloadJson = a.PayloadJson,
+            StartedAt = a.StartedAt?.ToString("O"),
+            CompletedAt = a.CompletedAt?.ToString("O"),
+        };
+    }
 }
