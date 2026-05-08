@@ -102,6 +102,52 @@ public sealed class SqliteJobStore : IJobStore
         return row?.ToDomain();
     }
 
+    public async Task SaveMappingAsync(Mapping mapping, CancellationToken cancellationToken)
+    {
+        await using var conn = await _connectionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await conn.ExecuteAsync(
+            """
+            INSERT INTO Mappings (Id, JobId, Type, SourceKey, TargetKey, Status, Note)
+            VALUES (@Id, @JobId, @Type, @SourceKey, @TargetKey, @Status, @Note)
+            ON CONFLICT(Id) DO UPDATE SET
+                TargetKey = excluded.TargetKey,
+                Status = excluded.Status,
+                Note = excluded.Note;
+            """,
+            MappingRow.FromDomain(mapping)).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<Mapping>> GetMappingsAsync(Guid jobId, MappingType? type, CancellationToken cancellationToken)
+    {
+        await using var conn = await _connectionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        var rows = type is null
+            ? await conn.QueryAsync<MappingRow>(
+                "SELECT * FROM Mappings WHERE JobId = @JobId ORDER BY Type, SourceKey",
+                new { JobId = jobId.ToString("D") }).ConfigureAwait(false)
+            : await conn.QueryAsync<MappingRow>(
+                "SELECT * FROM Mappings WHERE JobId = @JobId AND Type = @Type ORDER BY SourceKey",
+                new { JobId = jobId.ToString("D"), Type = type.Value.ToString() }).ConfigureAwait(false);
+        return rows.Select(r => r.ToDomain()).ToList();
+    }
+
+    public async Task<Mapping?> FindMappingAsync(Guid jobId, MappingType type, string sourceKey, CancellationToken cancellationToken)
+    {
+        await using var conn = await _connectionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        var row = await conn.QuerySingleOrDefaultAsync<MappingRow>(
+            "SELECT * FROM Mappings WHERE JobId = @JobId AND Type = @Type AND SourceKey = @SourceKey COLLATE NOCASE",
+            new { JobId = jobId.ToString("D"), Type = type.ToString(), SourceKey = sourceKey }).ConfigureAwait(false);
+        return row?.ToDomain();
+    }
+
+    public async Task<Mapping?> GetMappingAsync(Guid mappingId, CancellationToken cancellationToken)
+    {
+        await using var conn = await _connectionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        var row = await conn.QuerySingleOrDefaultAsync<MappingRow>(
+            "SELECT * FROM Mappings WHERE Id = @Id",
+            new { Id = mappingId.ToString("D") }).ConfigureAwait(false);
+        return row?.ToDomain();
+    }
+
     private sealed class JobRow
     {
         public string Id { get; init; } = "";
@@ -141,6 +187,39 @@ public sealed class SqliteJobStore : IJobStore
             StartedAt = j.StartedAt?.ToString("O"),
             CompletedAt = j.CompletedAt?.ToString("O"),
             FailureReason = j.FailureReason,
+        };
+    }
+
+    private sealed class MappingRow
+    {
+        public string Id { get; init; } = "";
+        public string JobId { get; init; } = "";
+        public string Type { get; init; } = "";
+        public string SourceKey { get; init; } = "";
+        public string? TargetKey { get; init; }
+        public string Status { get; init; } = "";
+        public string? Note { get; init; }
+
+        public Mapping ToDomain() => new()
+        {
+            Id = Guid.Parse(Id),
+            JobId = Guid.Parse(JobId),
+            Type = Enum.Parse<MappingType>(Type),
+            SourceKey = SourceKey,
+            TargetKey = TargetKey,
+            Status = Enum.Parse<MappingStatus>(Status),
+            Note = Note,
+        };
+
+        public static MappingRow FromDomain(Mapping m) => new()
+        {
+            Id = m.Id.ToString("D"),
+            JobId = m.JobId.ToString("D"),
+            Type = m.Type.ToString(),
+            SourceKey = m.SourceKey,
+            TargetKey = m.TargetKey,
+            Status = m.Status.ToString(),
+            Note = m.Note,
         };
     }
 

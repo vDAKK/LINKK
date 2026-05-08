@@ -15,4 +15,12 @@ public interface IJobStore
     Task SaveArtifactAsync(Artifact artifact, CancellationToken cancellationToken);
 
     Task<Artifact?> FindByIdempotencyKeyAsync(IdempotencyKey key, CancellationToken cancellationToken);
+
+    Task SaveMappingAsync(Mapping mapping, CancellationToken cancellationToken);
+
+    Task<IReadOnlyList<Mapping>> GetMappingsAsync(Guid jobId, MappingType? type, CancellationToken cancellationToken);
+
+    Task<Mapping?> FindMappingAsync(Guid jobId, MappingType type, string sourceKey, CancellationToken cancellationToken);
+
+    Task<Mapping?> GetMappingAsync(Guid mappingId, CancellationToken cancellationToken);
 }

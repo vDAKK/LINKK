@@ -2,6 +2,7 @@ using LINKK.Desktop.ViewModels;
 using LINKK.Desktop.Views;
 using LINKK.Infrastructure;
 using LINKK.Workers.Discovery;
+using LINKK.Workers.Identity;
 using LINKK.Workers.MigrationApi.ListCopy;
 using LINKK.Workers.Permissions;
 using Microsoft.Extensions.DependencyInjection;
@@ -44,11 +45,13 @@ internal static class AppHost
         builder.Services.AddSingleton<IDiscoveryService, DiscoveryService>();
         builder.Services.AddSingleton<IListCopyService, ListCopyService>();
         builder.Services.AddSingleton<IPermissionsCopyService, PermissionsCopyService>();
+        builder.Services.AddSingleton<IMappingService, MappingService>();
 
         // ViewModels
         builder.Services.AddSingleton<ShellViewModel>();
         builder.Services.AddSingleton<ConnectionViewModel>();
         builder.Services.AddSingleton<DiscoveryViewModel>();
+        builder.Services.AddSingleton<MappingsViewModel>();
         builder.Services.AddSingleton<MigrationViewModel>();
 
         // Window factory

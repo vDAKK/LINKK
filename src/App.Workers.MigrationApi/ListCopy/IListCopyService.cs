@@ -5,9 +5,8 @@ namespace LINKK.Workers.MigrationApi.ListCopy;
 public interface IListCopyService
 {
     Task<ListCopyResult> CopyListAsync(
-        TenantConnection source,
+        Job job,
         Guid sourceListId,
-        TenantConnection target,
         ListCopyOptions options,
         IProgress<ListCopyProgress>? progress,
         CancellationToken cancellationToken);

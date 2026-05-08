@@ -21,6 +21,7 @@ public partial class MigrationViewModel : ViewModelBase
     private TenantConnection? _source;
     private TenantConnection? _target;
     private CancellationTokenSource? _cts;
+    private Job? _activeJob;
 
     [ObservableProperty] private bool _isLoadingLists;
     [ObservableProperty] private bool _isMigrating;
@@ -41,6 +42,8 @@ public partial class MigrationViewModel : ViewModelBase
     public ObservableCollection<DiscoveredItem> SourceLists { get; } = [];
     public ObservableCollection<string> LogLines { get; } = [];
     public IReadOnlyList<string> ConflictPolicies { get; } = ["Skip", "Overwrite", "Rename"];
+
+    public event EventHandler<JobScopeChangedEventArgs>? JobScopeChanged;
 
     public MigrationViewModel(
         IDiscoveryService discovery,
@@ -97,7 +100,7 @@ public partial class MigrationViewModel : ViewModelBase
     [RelayCommand(CanExecute = nameof(CanRun))]
     public async Task RunMigrationAsync()
     {
-        if (_source is null || _target is null || SelectedList?.ListId is null)
+        if (_source is null || _target is null || SelectedList?.ListId is null || _activeJob is null)
         {
             return;
         }
@@ -124,12 +127,8 @@ public partial class MigrationViewModel : ViewModelBase
             OverrideTargetTitle = string.IsNullOrWhiteSpace(OverrideTargetTitle) ? null : OverrideTargetTitle,
         };
 
-        var job = new Job
+        var jobToRun = _activeJob with
         {
-            Id = Guid.NewGuid(),
-            Name = $"Migrate {SelectedList.Title}",
-            Source = _source,
-            Target = _target,
             Options = new JobOptions
             {
                 PreserveVersions = options.PreserveVersions,
@@ -138,8 +137,8 @@ public partial class MigrationViewModel : ViewModelBase
             State = JobState.Running,
             StartedAt = DateTimeOffset.UtcNow,
         };
-        await _jobStore.SaveJobAsync(job, _cts.Token).ConfigureAwait(true);
-        AppendLog($"Job {job.Id} created.");
+        await _jobStore.SaveJobAsync(jobToRun, _cts.Token).ConfigureAwait(true);
+        AppendLog($"Job {jobToRun.Id} running.");
 
         var progress = new Progress<ListCopyProgress>(p =>
         {
@@ -153,8 +152,8 @@ public partial class MigrationViewModel : ViewModelBase
             AppendLog($"Starting migration of '{SelectedList.Title}' …");
 
             var result = await _listCopy.CopyListAsync(
-                _source, SelectedList.ListId.Value,
-                _target, options, progress, _cts.Token).ConfigureAwait(true);
+                jobToRun, SelectedList.ListId.Value,
+                options, progress, _cts.Token).ConfigureAwait(true);
 
             AppendLog($"Items copied: {result.ItemsCopied}, failed: {result.ItemsFailed}, skipped: {result.ItemsSkipped}, duration: {result.Duration:g}");
             foreach (var err in result.Errors.Take(10))
@@ -195,7 +194,7 @@ public partial class MigrationViewModel : ViewModelBase
                 : $"Migration finished. Target: {result.TargetListUrl}";
             Phase = "Done";
 
-            await _jobStore.SaveJobAsync(job with
+            await _jobStore.SaveJobAsync(jobToRun with
             {
                 State = JobState.Completed,
                 CompletedAt = DateTimeOffset.UtcNow,
@@ -205,7 +204,7 @@ public partial class MigrationViewModel : ViewModelBase
         {
             ResultText = "Migration cancelled.";
             Phase = "Cancelled";
-            await _jobStore.SaveJobAsync(job with
+            await _jobStore.SaveJobAsync(jobToRun with
             {
                 State = JobState.Cancelled,
                 CompletedAt = DateTimeOffset.UtcNow,
@@ -217,7 +216,7 @@ public partial class MigrationViewModel : ViewModelBase
             ResultText = $"Migration failed: {ex.Message}";
             Phase = "Failed";
             AppendLog($"FATAL: {ex.Message}");
-            await _jobStore.SaveJobAsync(job with
+            await _jobStore.SaveJobAsync(jobToRun with
             {
                 State = JobState.Failed,
                 CompletedAt = DateTimeOffset.UtcNow,
@@ -242,7 +241,7 @@ public partial class MigrationViewModel : ViewModelBase
         _source is not null && !IsLoadingLists;
 
     private bool CanRun() =>
-        !IsMigrating && _source is not null && _target is not null && SelectedList?.ListId is not null;
+        !IsMigrating && _source is not null && _target is not null && SelectedList?.ListId is not null && _activeJob is not null;
 
     private bool CanCancel() => IsMigrating;
 
@@ -254,11 +253,28 @@ public partial class MigrationViewModel : ViewModelBase
 
     partial void OnSelectedListChanged(DiscoveredItem? value)
     {
-        RunMigrationCommand.NotifyCanExecuteChanged();
         if (value is not null && string.IsNullOrEmpty(OverrideTargetTitle))
         {
             OverrideTargetTitle = value.Title;
         }
+
+        // Eagerly create (or refresh) the active Job so MappingsView can scan it before user clicks Run.
+        if (_source is not null && _target is not null && value?.ListId is not null)
+        {
+            _activeJob = new Job
+            {
+                Id = _activeJob?.Id ?? Guid.NewGuid(),
+                Name = $"Migrate {value.Title}",
+                Source = _source,
+                Target = _target,
+                Options = new JobOptions(),
+                State = JobState.Created,
+            };
+            _ = _jobStore.SaveJobAsync(_activeJob, CancellationToken.None);
+            JobScopeChanged?.Invoke(this, new JobScopeChangedEventArgs(_activeJob, value));
+        }
+
+        RunMigrationCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnIsMigratingChanged(bool value)
@@ -272,3 +288,5 @@ public partial class MigrationViewModel : ViewModelBase
         LoadSourceListsCommand.NotifyCanExecuteChanged();
     }
 }
+
+public sealed record JobScopeChangedEventArgs(Job Job, DiscoveredItem? ScopedList);

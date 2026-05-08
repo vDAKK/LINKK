@@ -1,0 +1,49 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:LINKK.Desktop.ViewModels"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="1100" d:DesignHeight="600"
+             x:Class="LINKK.Desktop.Views.MappingsView"
+             x:DataType="vm:MappingsViewModel">
+
+    <DockPanel Margin="32">
+        <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="0,0,0,16">
+            <TextBlock Text="Mappings utilisateurs" FontSize="28" FontWeight="SemiBold"/>
+            <TextBlock Text="{Binding Status}" Opacity="0.7" TextWrapping="Wrap"/>
+            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
+                <Button Content="Pré-scanner liste source" Command="{Binding ScanCommand}" IsEnabled="{Binding !IsWorking}"/>
+                <Button Content="Auto-résoudre" Command="{Binding AutoResolveCommand}" IsEnabled="{Binding !IsWorking}"/>
+                <Button Content="Recharger" Command="{Binding ReloadCommand}"/>
+                <ProgressBar IsIndeterminate="True" Width="160" IsVisible="{Binding IsWorking}"/>
+            </StackPanel>
+        </StackPanel>
+
+        <Border CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource SystemBaseLowColor}">
+            <DockPanel>
+                <Grid DockPanel.Dock="Top" ColumnDefinitions="80,*,*,140,Auto" Margin="12,8" Background="{DynamicResource SystemRegionBrush}">
+                    <TextBlock Grid.Column="0" Text="Type" FontWeight="SemiBold"/>
+                    <TextBlock Grid.Column="1" Text="Source" FontWeight="SemiBold" Margin="8,0,0,0"/>
+                    <TextBlock Grid.Column="2" Text="Cible (modifiable)" FontWeight="SemiBold" Margin="8,0,0,0"/>
+                    <TextBlock Grid.Column="3" Text="Statut" FontWeight="SemiBold"/>
+                    <TextBlock Grid.Column="4" Text="" Width="80"/>
+                </Grid>
+                <ScrollViewer>
+                    <ItemsControl ItemsSource="{Binding Items}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:MappingRowViewModel">
+                                <Grid ColumnDefinitions="80,*,*,140,Auto" Margin="12,4">
+                                    <TextBlock Grid.Column="0" Text="{Binding Type}" Opacity="0.7"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding SourceKey}" Margin="8,0,0,0" TextTrimming="CharacterEllipsis"/>
+                                    <TextBox Grid.Column="2" Text="{Binding TargetKey}" Margin="8,0,8,0" Watermark="upn@target.com"/>
+                                    <TextBlock Grid.Column="3" Text="{Binding Status}"/>
+                                    <Button Grid.Column="4" Content="Sauver" Command="{Binding SaveCommand}"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+    </DockPanel>
+</UserControl>
