@@ -31,11 +31,16 @@ public sealed class DiscoveryService : IDiscoveryService
         await ctx.Web.LoadAsync(w => w.Lists.QueryProperties(
             l => l.Id,
             l => l.Title,
-            l => l.DefaultViewUrl,
             l => l.ItemCount,
             l => l.TemplateType,
             l => l.Hidden,
             l => l.HasUniqueRoleAssignments)).ConfigureAwait(false);
+
+        // Build a lightweight client-side URL hint from the connection's site URL +
+        // the list title. PnP.Core 1.13's expression visitor doesn't cleanly load
+        // RootFolder.ServerRelativeUrl or DefaultViewUrl from a list collection query,
+        // so we don't fight the SDK on a purely cosmetic field.
+        var siteRoot = connection.SiteUrl.GetLeftPart(UriPartial.Path).TrimEnd('/');
 
         var items = new List<DiscoveredItem>();
         foreach (var list in ctx.Web.Lists.AsEnumerable().Where(l => !l.Hidden))
@@ -44,7 +49,7 @@ public sealed class DiscoveryService : IDiscoveryService
             items.Add(new DiscoveredItem
             {
                 Title = list.Title,
-                Url = list.DefaultViewUrl ?? "",
+                Url = $"{siteRoot}/{(isLibrary ? "" : "Lists/")}{Uri.EscapeDataString(list.Title)}",
                 Kind = isLibrary ? DiscoveredItemKind.Library : DiscoveredItemKind.List,
                 ListId = list.Id,
                 ItemCount = list.ItemCount,

@@ -95,8 +95,8 @@ public sealed class ListCopyService : IListCopyService
 
         await targetList.LoadAsync(
             l => l.Id,
+            l => l.Title,
             l => l.RootFolder,
-            l => l.DefaultViewUrl,
             l => l.Fields.QueryProperties(f => f.InternalName, f => f.ReadOnlyField, f => f.Hidden, f => f.FieldTypeKind, f => f.AllowMultipleValues)).ConfigureAwait(false);
 
         // Persist the source-list → target-list id mapping so future lookup-translation works.
@@ -174,11 +174,11 @@ public sealed class ListCopyService : IListCopyService
             });
         }
 
-        var targetSiteBase = job.Target.SiteUrl.GetLeftPart(UriPartial.Authority);
-        // DefaultViewUrl is loaded as a scalar property (no nested-load issue) and gives
-        // a server-relative URL like /sites/X/Lists/MyList/AllItems.aspx — good enough
-        // to navigate to the list in a browser.
-        var targetUrl = targetSiteBase + (targetList.DefaultViewUrl ?? "");
+        // Build a navigable URL hint from the site URL + the target list title.
+        // We avoid DefaultViewUrl / RootFolder.ServerRelativeUrl because PnP.Core's
+        // collection-expression visitor doesn't cleanly load them — see commit history.
+        var siteRoot = job.Target.SiteUrl.GetLeftPart(UriPartial.Path).TrimEnd('/');
+        var targetUrl = $"{siteRoot}/{(isLibrary ? "" : "Lists/")}{Uri.EscapeDataString(targetList.Title)}";
 
         _logger.LogInformation("List copy complete: copied={Copied} failed={Failed} skipped={Skipped} duration={Duration}",
             copied, failed, skipped, stopwatch.Elapsed);
