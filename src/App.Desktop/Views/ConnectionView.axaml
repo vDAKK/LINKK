@@ -16,7 +16,7 @@
         <StackPanel Margin="32" Spacing="24" MaxWidth="900" HorizontalAlignment="Center">
             <TextBlock Text="Connexions" FontSize="28" FontWeight="SemiBold"/>
             <TextBlock TextWrapping="Wrap" Opacity="0.7"
-                       Text="Saisis l'URL d'un site SharePoint Online source et cible. Clique sur Connecter — un navigateur s'ouvre pour la connexion Microsoft (auth déléguée). Le clientId par défaut est celui de PnP Management Shell ; certains tenants demandent un consentement admin la première fois. Les valeurs sont sauvegardées entre sessions."/>
+                       Text="Saisis l'URL d'un site SharePoint Online source et cible, puis clique sur Connecter. Un navigateur s'ouvre pour la connexion Microsoft (auth déléguée via PnP Management Shell). Au premier login sur un tenant, un consentement admin peut être demandé — c'est normal et identique à ShareGate."/>
 
             <Grid ColumnDefinitions="*,24,*">
                 <!-- Source -->
@@ -25,16 +25,24 @@
                         <TextBlock Text="SOURCE" FontWeight="Bold" Opacity="0.7"/>
                         <TextBlock Text="Site URL"/>
                         <TextBox Watermark="https://contoso.sharepoint.com/sites/source" Text="{Binding SourceSiteUrl}"/>
-                        <TextBlock Text="Tenant ID (ou 'common')"/>
-                        <TextBox Text="{Binding SourceTenantId}"/>
-                        <TextBlock Text="Client ID (Entra app)"/>
-                        <TextBox Text="{Binding SourceClientId}"/>
                         <Button Content="Connecter (source)" Command="{Binding ConnectSourceCommand}"
                                 IsEnabled="{Binding !SourceConnecting}"
                                 HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                                 Padding="0,8"/>
                         <TextBlock Text="{Binding SourceStatus}" TextWrapping="Wrap"
                                    Foreground="{Binding SourceConnected, Converter={x:Static v:BoolToBrushConverter.Instance}}"/>
+                        <Expander Header="Options avancées" Margin="0,4,0,0">
+                            <StackPanel Spacing="8" Margin="0,8,0,0">
+                                <TextBlock Text="Tenant ID" Opacity="0.7" FontSize="12"/>
+                                <TextBox Text="{Binding SourceTenantId}"/>
+                                <TextBlock Text="Laisse 'common' pour laisser MSAL résoudre le tenant depuis ton login."
+                                           Opacity="0.55" FontSize="11" TextWrapping="Wrap"/>
+                                <TextBlock Text="Client ID (app Entra utilisée pour l'auth)" Opacity="0.7" FontSize="12" Margin="0,8,0,0"/>
+                                <TextBox Text="{Binding SourceClientId}"/>
+                                <TextBlock Text="Par défaut : PnP Management Shell (publié par Microsoft, multi-tenant). Si ton tenant n'a pas consenti cette app, mets ici le ClientId de ta propre app reg Entra (Sites.FullControl.All requis)."
+                                           Opacity="0.55" FontSize="11" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Expander>
                     </StackPanel>
                 </Border>
 
@@ -44,23 +52,31 @@
                         <TextBlock Text="CIBLE" FontWeight="Bold" Opacity="0.7"/>
                         <TextBlock Text="Site URL"/>
                         <TextBox Watermark="https://contoso.sharepoint.com/sites/target" Text="{Binding TargetSiteUrl}"/>
-                        <TextBlock Text="Tenant ID (ou 'common')"/>
-                        <TextBox Text="{Binding TargetTenantId}"/>
-                        <TextBlock Text="Client ID (Entra app)"/>
-                        <TextBox Text="{Binding TargetClientId}"/>
                         <Button Content="Connecter (cible)" Command="{Binding ConnectTargetCommand}"
                                 IsEnabled="{Binding !TargetConnecting}"
                                 HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                                 Padding="0,8"/>
                         <TextBlock Text="{Binding TargetStatus}" TextWrapping="Wrap"
                                    Foreground="{Binding TargetConnected, Converter={x:Static v:BoolToBrushConverter.Instance}}"/>
+                        <Expander Header="Options avancées" Margin="0,4,0,0">
+                            <StackPanel Spacing="8" Margin="0,8,0,0">
+                                <TextBlock Text="Tenant ID" Opacity="0.7" FontSize="12"/>
+                                <TextBox Text="{Binding TargetTenantId}"/>
+                                <TextBlock Text="Laisse 'common' pour laisser MSAL résoudre le tenant depuis ton login."
+                                           Opacity="0.55" FontSize="11" TextWrapping="Wrap"/>
+                                <TextBlock Text="Client ID (app Entra utilisée pour l'auth)" Opacity="0.7" FontSize="12" Margin="0,8,0,0"/>
+                                <TextBox Text="{Binding TargetClientId}"/>
+                                <TextBlock Text="Par défaut : PnP Management Shell. Pour cross-tenant, le même ClientId fonctionne si l'app est consentie sur les deux tenants."
+                                           Opacity="0.55" FontSize="11" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Expander>
                     </StackPanel>
                 </Border>
             </Grid>
 
             <Border CornerRadius="6" Padding="16" Background="{DynamicResource SystemRegionBrush}">
                 <TextBlock TextWrapping="Wrap"
-                           Text="Une fois les deux sites connectés (textes en vert), tu peux passer à l'onglet Discovery puis Migration."/>
+                           Text="Une fois les deux sites connectés (textes en vert), tu peux passer à Discovery, Assessment, Mappings et Migration."/>
             </Border>
         </StackPanel>
     </ScrollViewer>
