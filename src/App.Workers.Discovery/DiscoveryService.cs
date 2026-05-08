@@ -31,7 +31,7 @@ public sealed class DiscoveryService : IDiscoveryService
         await ctx.Web.LoadAsync(w => w.Lists.QueryProperties(
             l => l.Id,
             l => l.Title,
-            l => l.RootFolder,
+            l => l.DefaultViewUrl,
             l => l.ItemCount,
             l => l.TemplateType,
             l => l.Hidden,
@@ -44,7 +44,7 @@ public sealed class DiscoveryService : IDiscoveryService
             items.Add(new DiscoveredItem
             {
                 Title = list.Title,
-                Url = list.RootFolder.ServerRelativeUrl,
+                Url = list.DefaultViewUrl ?? "",
                 Kind = isLibrary ? DiscoveredItemKind.Library : DiscoveredItemKind.List,
                 ListId = list.Id,
                 ItemCount = list.ItemCount,

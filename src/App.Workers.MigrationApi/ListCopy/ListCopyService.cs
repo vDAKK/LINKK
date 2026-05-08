@@ -96,6 +96,7 @@ public sealed class ListCopyService : IListCopyService
         await targetList.LoadAsync(
             l => l.Id,
             l => l.RootFolder,
+            l => l.DefaultViewUrl,
             l => l.Fields.QueryProperties(f => f.InternalName, f => f.ReadOnlyField, f => f.Hidden, f => f.FieldTypeKind, f => f.AllowMultipleValues)).ConfigureAwait(false);
 
         // Persist the source-list → target-list id mapping so future lookup-translation works.
@@ -174,7 +175,10 @@ public sealed class ListCopyService : IListCopyService
         }
 
         var targetSiteBase = job.Target.SiteUrl.GetLeftPart(UriPartial.Authority);
-        var targetUrl = targetSiteBase + targetList.RootFolder.ServerRelativeUrl;
+        // DefaultViewUrl is loaded as a scalar property (no nested-load issue) and gives
+        // a server-relative URL like /sites/X/Lists/MyList/AllItems.aspx — good enough
+        // to navigate to the list in a browser.
+        var targetUrl = targetSiteBase + (targetList.DefaultViewUrl ?? "");
 
         _logger.LogInformation("List copy complete: copied={Copied} failed={Failed} skipped={Skipped} duration={Duration}",
             copied, failed, skipped, stopwatch.Elapsed);
