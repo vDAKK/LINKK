@@ -31,6 +31,11 @@
                                 Padding="0,8"/>
                         <TextBlock Text="{Binding SourceStatus}" TextWrapping="Wrap"
                                    Foreground="{Binding SourceConnected, Converter={x:Static v:BoolToBrushConverter.Instance}}"/>
+                        <Button Content="Enregistrer l'app dans le tenant (admin)"
+                                Command="{Binding RegisterSourceAppCommand}"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                IsVisible="{Binding SourceNeedsConsent}"
+                                Background="#FFF3CD" Foreground="#664D03" Padding="0,8"/>
                         <Expander Header="Options avancées" Margin="0,4,0,0">
                             <StackPanel Spacing="8" Margin="0,8,0,0">
                                 <TextBlock Text="Tenant ID" Opacity="0.7" FontSize="12"/>
@@ -39,8 +44,12 @@
                                            Opacity="0.55" FontSize="11" TextWrapping="Wrap"/>
                                 <TextBlock Text="Client ID (app Entra utilisée pour l'auth)" Opacity="0.7" FontSize="12" Margin="0,8,0,0"/>
                                 <TextBox Text="{Binding SourceClientId}"/>
-                                <TextBlock Text="Par défaut : PnP Management Shell (publié par Microsoft, multi-tenant). Si ton tenant n'a pas consenti cette app, mets ici le ClientId de ta propre app reg Entra (Sites.FullControl.All requis)."
+                                <TextBlock Text="Par défaut : PnP Management Shell. Si l'app n'est pas encore consentie sur ton tenant, utilise le bouton ci-dessous (admin requis) ou exécute Register-PnPManagementShellAccess en PowerShell."
                                            Opacity="0.55" FontSize="11" TextWrapping="Wrap"/>
+                                <Button Content="Enregistrer l'app dans le tenant (admin)"
+                                        Command="{Binding RegisterSourceAppCommand}"
+                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                        Margin="0,8,0,0" Padding="0,6"/>
                             </StackPanel>
                         </Expander>
                     </StackPanel>
@@ -58,6 +67,11 @@
                                 Padding="0,8"/>
                         <TextBlock Text="{Binding TargetStatus}" TextWrapping="Wrap"
                                    Foreground="{Binding TargetConnected, Converter={x:Static v:BoolToBrushConverter.Instance}}"/>
+                        <Button Content="Enregistrer l'app dans le tenant (admin)"
+                                Command="{Binding RegisterTargetAppCommand}"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                IsVisible="{Binding TargetNeedsConsent}"
+                                Background="#FFF3CD" Foreground="#664D03" Padding="0,8"/>
                         <Expander Header="Options avancées" Margin="0,4,0,0">
                             <StackPanel Spacing="8" Margin="0,8,0,0">
                                 <TextBlock Text="Tenant ID" Opacity="0.7" FontSize="12"/>
@@ -68,6 +82,10 @@
                                 <TextBox Text="{Binding TargetClientId}"/>
                                 <TextBlock Text="Par défaut : PnP Management Shell. Pour cross-tenant, le même ClientId fonctionne si l'app est consentie sur les deux tenants."
                                            Opacity="0.55" FontSize="11" TextWrapping="Wrap"/>
+                                <Button Content="Enregistrer l'app dans le tenant (admin)"
+                                        Command="{Binding RegisterTargetAppCommand}"
+                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                        Margin="0,8,0,0" Padding="0,6"/>
                             </StackPanel>
                         </Expander>
                     </StackPanel>

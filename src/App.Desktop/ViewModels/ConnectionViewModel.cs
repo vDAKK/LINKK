@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LINKK.Domain;
@@ -9,23 +10,27 @@ namespace LINKK.Desktop.ViewModels;
 
 public partial class ConnectionViewModel : ViewModelBase
 {
+    private const string DefaultClientId = "31359c7f-bd7e-475c-86db-fdb8c937548e";
+
     private readonly IDiscoveryService _discovery;
     private readonly IConnectionStore _store;
     private readonly ILogger<ConnectionViewModel> _logger;
 
     [ObservableProperty] private string _sourceSiteUrl = "";
     [ObservableProperty] private string _sourceTenantId = "common";
-    [ObservableProperty] private string _sourceClientId = "31359c7f-bd7e-475c-86db-fdb8c937548e";
+    [ObservableProperty] private string _sourceClientId = DefaultClientId;
     [ObservableProperty] private string _sourceStatus = "Not connected";
     [ObservableProperty] private bool _sourceConnected;
     [ObservableProperty] private bool _sourceConnecting;
+    [ObservableProperty] private bool _sourceNeedsConsent;
 
     [ObservableProperty] private string _targetSiteUrl = "";
     [ObservableProperty] private string _targetTenantId = "common";
-    [ObservableProperty] private string _targetClientId = "31359c7f-bd7e-475c-86db-fdb8c937548e";
+    [ObservableProperty] private string _targetClientId = DefaultClientId;
     [ObservableProperty] private string _targetStatus = "Not connected";
     [ObservableProperty] private bool _targetConnected;
     [ObservableProperty] private bool _targetConnecting;
+    [ObservableProperty] private bool _targetNeedsConsent;
 
     public TenantConnection? Source { get; private set; }
     public TenantConnection? Target { get; private set; }
@@ -38,7 +43,6 @@ public partial class ConnectionViewModel : ViewModelBase
         _store = store;
         _logger = logger;
 
-        // Fire-and-forget: prefill inputs with last-used connections.
         _ = LoadStoredAsync();
     }
 
@@ -71,6 +75,7 @@ public partial class ConnectionViewModel : ViewModelBase
     {
         SourceConnecting = true;
         SourceStatus = "Connecting…";
+        SourceNeedsConsent = false;
         try
         {
             var conn = BuildConnection(SourceSiteUrl, SourceTenantId, SourceClientId);
@@ -85,7 +90,7 @@ public partial class ConnectionViewModel : ViewModelBase
         {
             _logger.LogError(ex, "Source connection failed");
             SourceConnected = false;
-            SourceStatus = $"Failed: {ex.Message}";
+            (SourceStatus, SourceNeedsConsent) = InterpretError(ex, SourceSiteUrl);
         }
         finally
         {
@@ -98,6 +103,7 @@ public partial class ConnectionViewModel : ViewModelBase
     {
         TargetConnecting = true;
         TargetStatus = "Connecting…";
+        TargetNeedsConsent = false;
         try
         {
             var conn = BuildConnection(TargetSiteUrl, TargetTenantId, TargetClientId);
@@ -112,12 +118,81 @@ public partial class ConnectionViewModel : ViewModelBase
         {
             _logger.LogError(ex, "Target connection failed");
             TargetConnected = false;
-            TargetStatus = $"Failed: {ex.Message}";
+            (TargetStatus, TargetNeedsConsent) = InterpretError(ex, TargetSiteUrl);
         }
         finally
         {
             TargetConnecting = false;
         }
+    }
+
+    /// <summary>
+    /// Opens the Microsoft admin-consent URL for the configured ClientId in the user's
+    /// default browser. The admin signs in with their tenant Global Admin / SP Admin
+    /// account and clicks Accept; the app is then registered for the whole tenant.
+    /// </summary>
+    [RelayCommand]
+    private void RegisterSourceApp() => OpenAdminConsent(SourceSiteUrl, SourceClientId);
+
+    [RelayCommand]
+    private void RegisterTargetApp() => OpenAdminConsent(TargetSiteUrl, TargetClientId);
+
+    private void OpenAdminConsent(string siteUrl, string clientId)
+    {
+        var tenant = InferTenantDomain(siteUrl) ?? "common";
+        var cid = string.IsNullOrWhiteSpace(clientId) ? DefaultClientId : clientId.Trim();
+        var url = $"https://login.microsoftonline.com/{Uri.EscapeDataString(tenant)}/adminconsent?client_id={Uri.EscapeDataString(cid)}&redirect_uri=http://localhost";
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            _logger.LogInformation("Opened admin-consent URL for tenant {Tenant} client {Client}", tenant, cid);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to open admin-consent URL");
+        }
+    }
+
+    private static string? InferTenantDomain(string siteUrl)
+    {
+        if (!Uri.TryCreate(siteUrl, UriKind.Absolute, out var uri))
+        {
+            return null;
+        }
+        var host = uri.Host;
+        const string suffix = ".sharepoint.com";
+        if (!host.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        var tenant = host[..^suffix.Length];
+        return $"{tenant}.onmicrosoft.com";
+    }
+
+    private static (string Status, bool NeedsConsent) InterpretError(Exception ex, string siteUrl)
+    {
+        var msg = ex.Message ?? "";
+        if (msg.Contains("AADSTS700016", StringComparison.OrdinalIgnoreCase))
+        {
+            var tenant = InferTenantDomain(siteUrl) ?? "ce tenant";
+            return (
+                $"L'app PnP Management Shell n'est pas enregistrée dans {tenant}. "
+                + "Clique sur 'Enregistrer l'app dans le tenant' (Options avancées) — un admin du tenant doit accepter une seule fois. "
+                + "Alternative PowerShell : Register-PnPManagementShellAccess.",
+                NeedsConsent: true);
+        }
+        if (msg.Contains("AADSTS65001", StringComparison.OrdinalIgnoreCase))
+        {
+            return (
+                "Consentement requis : ton compte n'a pas (encore) consenti l'app sur ce tenant. "
+                + "Demande à un admin de cliquer sur 'Enregistrer l'app dans le tenant'.",
+                NeedsConsent: true);
+        }
+        if (msg.Contains("AADSTS50105", StringComparison.OrdinalIgnoreCase))
+        {
+            return ("Compte non assigné : ton utilisateur n'est pas autorisé à utiliser cette application sur le tenant.", NeedsConsent: false);
+        }
+        return ($"Failed: {msg}", NeedsConsent: false);
     }
 
     private async Task PersistAsync()
