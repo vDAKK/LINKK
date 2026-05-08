@@ -8,7 +8,16 @@
              x:DataType="vm:MigrationViewModel">
 
     <Grid Margin="32" RowDefinitions="Auto,Auto,Auto,*">
-        <TextBlock Grid.Row="0" Text="Migration d'une liste / bibliothèque" FontSize="28" FontWeight="SemiBold" Margin="0,0,0,16"/>
+        <StackPanel Grid.Row="0" Spacing="4" Margin="0,0,0,16">
+            <TextBlock Text="Migration d'une liste / bibliothèque" FontSize="28" FontWeight="SemiBold"/>
+            <StackPanel Orientation="Horizontal" Spacing="6" Opacity="0.65">
+                <TextBlock Text="Source:" FontWeight="SemiBold"/>
+                <TextBlock Text="{Binding SourceTag}"/>
+                <TextBlock Text=" → "/>
+                <TextBlock Text="Cible:" FontWeight="SemiBold"/>
+                <TextBlock Text="{Binding TargetTag}"/>
+            </StackPanel>
+        </StackPanel>
 
         <Grid Grid.Row="1" ColumnDefinitions="2*,16,*" Margin="0,0,0,16">
             <Border Grid.Column="0" CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource SystemBaseLowColor}" Padding="16">

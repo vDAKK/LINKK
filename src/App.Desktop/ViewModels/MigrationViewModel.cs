@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using LINKK.Application.Jobs;
 using LINKK.Domain;
 using LINKK.Workers.Discovery;
 using LINKK.Workers.MigrationApi.ListCopy;
@@ -14,6 +15,7 @@ public partial class MigrationViewModel : ViewModelBase
     private readonly IDiscoveryService _discovery;
     private readonly IListCopyService _listCopy;
     private readonly IPermissionsCopyService _permissions;
+    private readonly IJobStore _jobStore;
     private readonly ILogger<MigrationViewModel> _logger;
 
     private TenantConnection? _source;
@@ -33,6 +35,8 @@ public partial class MigrationViewModel : ViewModelBase
     [ObservableProperty] private string _phase = "Ready";
     [ObservableProperty] private string _currentItem = "";
     [ObservableProperty] private string _resultText = "";
+    [ObservableProperty] private string _sourceTag = "(no source)";
+    [ObservableProperty] private string _targetTag = "(no target)";
 
     public ObservableCollection<DiscoveredItem> SourceLists { get; } = [];
     public ObservableCollection<string> LogLines { get; } = [];
@@ -42,11 +46,13 @@ public partial class MigrationViewModel : ViewModelBase
         IDiscoveryService discovery,
         IListCopyService listCopy,
         IPermissionsCopyService permissions,
+        IJobStore jobStore,
         ILogger<MigrationViewModel> logger)
     {
         _discovery = discovery;
         _listCopy = listCopy;
         _permissions = permissions;
+        _jobStore = jobStore;
         _logger = logger;
     }
 
@@ -54,9 +60,13 @@ public partial class MigrationViewModel : ViewModelBase
     {
         _source = source;
         _target = target;
+        SourceTag = source is null ? "(no source)" : source.SiteUrl.ToString();
+        TargetTag = target is null ? "(no target)" : target.SiteUrl.ToString();
+        RunMigrationCommand.NotifyCanExecuteChanged();
+        LoadSourceListsCommand.NotifyCanExecuteChanged();
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanLoadSource))]
     public async Task LoadSourceListsAsync()
     {
         if (_source is null)
@@ -114,6 +124,23 @@ public partial class MigrationViewModel : ViewModelBase
             OverrideTargetTitle = string.IsNullOrWhiteSpace(OverrideTargetTitle) ? null : OverrideTargetTitle,
         };
 
+        var job = new Job
+        {
+            Id = Guid.NewGuid(),
+            Name = $"Migrate {SelectedList.Title}",
+            Source = _source,
+            Target = _target,
+            Options = new JobOptions
+            {
+                PreserveVersions = options.PreserveVersions,
+                OnConflict = options.OnConflict,
+            },
+            State = JobState.Running,
+            StartedAt = DateTimeOffset.UtcNow,
+        };
+        await _jobStore.SaveJobAsync(job, _cts.Token).ConfigureAwait(true);
+        AppendLog($"Job {job.Id} created.");
+
         var progress = new Progress<ListCopyProgress>(p =>
         {
             Phase = p.Phase ?? "";
@@ -149,7 +176,6 @@ public partial class MigrationViewModel : ViewModelBase
             if (CopyListPermissions && SelectedList.HasUniqueRoleAssignments)
             {
                 AppendLog("Copying list permissions …");
-                // Re-discover target list id after creation
                 var targetItems = await _discovery.EnumerateListsAsync(_target, _cts.Token).ConfigureAwait(true);
                 var targetListTitle = options.OverrideTargetTitle ?? SelectedList.Title;
                 var targetList = targetItems.FirstOrDefault(t => string.Equals(t.Title, targetListTitle, StringComparison.OrdinalIgnoreCase));
@@ -168,11 +194,22 @@ public partial class MigrationViewModel : ViewModelBase
                 ? "Migration finished."
                 : $"Migration finished. Target: {result.TargetListUrl}";
             Phase = "Done";
+
+            await _jobStore.SaveJobAsync(job with
+            {
+                State = JobState.Completed,
+                CompletedAt = DateTimeOffset.UtcNow,
+            }, CancellationToken.None).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
         {
             ResultText = "Migration cancelled.";
             Phase = "Cancelled";
+            await _jobStore.SaveJobAsync(job with
+            {
+                State = JobState.Cancelled,
+                CompletedAt = DateTimeOffset.UtcNow,
+            }, CancellationToken.None).ConfigureAwait(true);
         }
         catch (Exception ex)
         {
@@ -180,6 +217,12 @@ public partial class MigrationViewModel : ViewModelBase
             ResultText = $"Migration failed: {ex.Message}";
             Phase = "Failed";
             AppendLog($"FATAL: {ex.Message}");
+            await _jobStore.SaveJobAsync(job with
+            {
+                State = JobState.Failed,
+                CompletedAt = DateTimeOffset.UtcNow,
+                FailureReason = ex.Message,
+            }, CancellationToken.None).ConfigureAwait(true);
         }
         finally
         {
@@ -194,6 +237,9 @@ public partial class MigrationViewModel : ViewModelBase
     {
         _cts?.Cancel();
     }
+
+    private bool CanLoadSource() =>
+        _source is not null && !IsLoadingLists;
 
     private bool CanRun() =>
         !IsMigrating && _source is not null && _target is not null && SelectedList?.ListId is not null;
@@ -219,5 +265,10 @@ public partial class MigrationViewModel : ViewModelBase
     {
         RunMigrationCommand.NotifyCanExecuteChanged();
         CancelCommand.NotifyCanExecuteChanged();
+    }
+
+    partial void OnIsLoadingListsChanged(bool value)
+    {
+        LoadSourceListsCommand.NotifyCanExecuteChanged();
     }
 }

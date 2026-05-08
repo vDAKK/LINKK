@@ -1,7 +1,7 @@
-using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LINKK.Domain;
+using LINKK.Infrastructure.Persistence;
 using LINKK.Workers.Discovery;
 using Microsoft.Extensions.Logging;
 
@@ -10,6 +10,7 @@ namespace LINKK.Desktop.ViewModels;
 public partial class ConnectionViewModel : ViewModelBase
 {
     private readonly IDiscoveryService _discovery;
+    private readonly IConnectionStore _store;
     private readonly ILogger<ConnectionViewModel> _logger;
 
     [ObservableProperty] private string _sourceSiteUrl = "";
@@ -31,10 +32,38 @@ public partial class ConnectionViewModel : ViewModelBase
 
     public event EventHandler? ConnectionsChanged;
 
-    public ConnectionViewModel(IDiscoveryService discovery, ILogger<ConnectionViewModel> logger)
+    public ConnectionViewModel(IDiscoveryService discovery, IConnectionStore store, ILogger<ConnectionViewModel> logger)
     {
         _discovery = discovery;
+        _store = store;
         _logger = logger;
+
+        // Fire-and-forget: prefill inputs with last-used connections.
+        _ = LoadStoredAsync();
+    }
+
+    private async Task LoadStoredAsync()
+    {
+        try
+        {
+            var stored = await _store.LoadAsync(CancellationToken.None).ConfigureAwait(true);
+            if (stored?.Source is { } s)
+            {
+                SourceSiteUrl = s.SiteUrl.ToString();
+                SourceTenantId = s.TenantId == Guid.Empty ? "common" : s.TenantId.ToString("D");
+                SourceClientId = s.AppClientId == Guid.Empty ? SourceClientId : s.AppClientId.ToString("D");
+            }
+            if (stored?.Target is { } t)
+            {
+                TargetSiteUrl = t.SiteUrl.ToString();
+                TargetTenantId = t.TenantId == Guid.Empty ? "common" : t.TenantId.ToString("D");
+                TargetClientId = t.AppClientId == Guid.Empty ? TargetClientId : t.AppClientId.ToString("D");
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to load stored connections");
+        }
     }
 
     [RelayCommand]
@@ -49,6 +78,7 @@ public partial class ConnectionViewModel : ViewModelBase
             Source = conn;
             SourceConnected = true;
             SourceStatus = $"Connected to '{title}'";
+            await PersistAsync().ConfigureAwait(true);
             ConnectionsChanged?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception ex)
@@ -75,6 +105,7 @@ public partial class ConnectionViewModel : ViewModelBase
             Target = conn;
             TargetConnected = true;
             TargetStatus = $"Connected to '{title}'";
+            await PersistAsync().ConfigureAwait(true);
             ConnectionsChanged?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception ex)
@@ -87,6 +118,11 @@ public partial class ConnectionViewModel : ViewModelBase
         {
             TargetConnecting = false;
         }
+    }
+
+    private async Task PersistAsync()
+    {
+        await _store.SaveAsync(new StoredConnections { Source = Source, Target = Target }, CancellationToken.None).ConfigureAwait(true);
     }
 
     private static TenantConnection BuildConnection(string siteUrl, string tenantId, string clientId)

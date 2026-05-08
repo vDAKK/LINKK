@@ -9,11 +9,22 @@ namespace LINKK.Workers.MigrationApi.ListCopy;
 
 /// <summary>
 /// Phase 1 implementation: copies a single list/library between two PnPContexts using
-/// direct PnP.Core operations (no Migration API yet — that's Phase 3 for scale). Good
-/// enough to validate the end-to-end flow on small lists.
+/// direct PnP.Core operations (no Migration API yet — that's Phase 3 for scale).
+/// Maps all simple writable fields (text, note, number, boolean, datetime, choice, URL).
+/// Complex types (Lookup, User, Taxonomy) are skipped with a warning — they need
+/// principal/term mapping which lands in Phase 2.
 /// </summary>
 public sealed class ListCopyService : IListCopyService
 {
+    /// <summary>Field types we know how to copy raw without principal/term mapping.</summary>
+    private static readonly HashSet<FieldType> SimpleFieldTypes =
+    [
+        FieldType.Text, FieldType.Note, FieldType.Number, FieldType.Currency,
+        FieldType.Boolean, FieldType.DateTime, FieldType.Choice, FieldType.MultiChoice,
+        FieldType.URL, FieldType.Counter, FieldType.Integer, FieldType.GridChoice,
+        FieldType.AllDayEvent, FieldType.CrossProjectLink, FieldType.Recurrence,
+    ];
+
     private readonly IPnPContextProvider _contexts;
     private readonly ILogger<ListCopyService> _logger;
 
@@ -35,12 +46,17 @@ public sealed class ListCopyService : IListCopyService
         var sourceCtx = await _contexts.GetOrCreateAsync(source, cancellationToken).ConfigureAwait(false);
         var targetCtx = await _contexts.GetOrCreateAsync(target, cancellationToken).ConfigureAwait(false);
 
+        progress?.Report(new ListCopyProgress { Phase = "Loading source schema", Processed = 0, Total = 0 });
+
         var sourceList = await sourceCtx.Web.Lists.GetByIdAsync(
             sourceListId,
             l => l.Title,
             l => l.TemplateType,
             l => l.ItemCount,
-            l => l.RootFolder).ConfigureAwait(false);
+            l => l.RootFolder,
+            l => l.Fields.QueryProperties(
+                f => f.InternalName, f => f.Title, f => f.FieldTypeKind,
+                f => f.Hidden, f => f.ReadOnlyField, f => f.SchemaXml)).ConfigureAwait(false);
 
         var targetTitle = options.OverrideTargetTitle ?? sourceList.Title;
         var totalItems = sourceList.ItemCount;
@@ -56,7 +72,6 @@ public sealed class ListCopyService : IListCopyService
         var targetList = await GetOrCreateTargetListAsync(targetCtx, targetTitle, sourceList.TemplateType, options, cancellationToken).ConfigureAwait(false);
         if (targetList is null)
         {
-            // Skip due to conflict policy.
             return new ListCopyResult
             {
                 ItemsCopied = 0,
@@ -65,7 +80,20 @@ public sealed class ListCopyService : IListCopyService
             };
         }
 
-        await targetList.LoadAsync(l => l.RootFolder).ConfigureAwait(false);
+        await targetList.LoadAsync(
+            l => l.RootFolder,
+            l => l.Fields.QueryProperties(f => f.InternalName, f => f.ReadOnlyField, f => f.Hidden)).ConfigureAwait(false);
+
+        var commonWritableFields = ComputeCommonFields(sourceList, targetList);
+        if (commonWritableFields.Count == 0)
+        {
+            _logger.LogWarning("No common writable fields between source and target list — only Title (if present) will be copied.");
+        }
+        else
+        {
+            _logger.LogInformation("{Count} common writable fields will be copied: {Fields}",
+                commonWritableFields.Count, string.Join(", ", commonWritableFields.Take(20)));
+        }
 
         var camlQuery = "<View Scope='RecursiveAll'><RowLimit>500</RowLimit></View>";
         await sourceList.LoadItemsByCamlQueryAsync(camlQuery).ConfigureAwait(false);
@@ -87,11 +115,11 @@ public sealed class ListCopyService : IListCopyService
             {
                 if (isLibrary)
                 {
-                    await CopyFileItemAsync(sourceCtx, targetList, item, options, cancellationToken).ConfigureAwait(false);
+                    await CopyFileItemAsync(sourceCtx, targetList, item, commonWritableFields, options, cancellationToken).ConfigureAwait(false);
                 }
                 else
                 {
-                    await CopyListItemAsync(targetList, item, options, cancellationToken).ConfigureAwait(false);
+                    await CopyListItemAsync(targetList, item, commonWritableFields, cancellationToken).ConfigureAwait(false);
                 }
                 copied++;
             }
@@ -165,16 +193,53 @@ public sealed class ListCopyService : IListCopyService
         return await targetCtx.Web.Lists.AddAsync(title, templateType).ConfigureAwait(false);
     }
 
-    private static async Task CopyListItemAsync(
+    /// <summary>
+    /// Returns the InternalName of every writable, non-system, simple-typed field that
+    /// exists on BOTH the source and the target list. Fields present only on source are
+    /// silently dropped (the user can pre-create them on the target if needed).
+    /// </summary>
+    private List<string> ComputeCommonFields(IList sourceList, IList targetList)
+    {
+        var targetWritable = targetList.Fields.AsEnumerable()
+            .Where(f => !f.Hidden && !f.ReadOnlyField)
+            .Select(f => f.InternalName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        return sourceList.Fields.AsEnumerable()
+            .Where(f => !f.Hidden && !f.ReadOnlyField)
+            .Where(f => !SystemFields.Skip.Contains(f.InternalName))
+            .Where(f => SimpleFieldTypes.Contains(f.FieldTypeKind))
+            .Select(f => f.InternalName)
+            .Where(name => targetWritable.Contains(name))
+            .ToList();
+    }
+
+    private async Task CopyListItemAsync(
         IList targetList,
         IListItem sourceItem,
-        ListCopyOptions options,
+        IReadOnlyCollection<string> commonFields,
         CancellationToken cancellationToken)
     {
         var values = new Dictionary<string, object>();
-        if (sourceItem.Title is not null)
+        foreach (var fieldName in commonFields)
+        {
+            var raw = sourceItem[fieldName];
+            if (raw is null)
+            {
+                continue;
+            }
+            values[fieldName] = raw;
+        }
+
+        // Always carry Title even if it wasn't in commonFields (e.g. brand new target list).
+        if (!values.ContainsKey("Title") && sourceItem.Title is not null)
         {
             values["Title"] = sourceItem.Title;
+        }
+
+        if (values.Count == 0)
+        {
+            return;
         }
 
         await targetList.Items.AddAsync(values).ConfigureAwait(false);
@@ -184,6 +249,7 @@ public sealed class ListCopyService : IListCopyService
         PnP.Core.Services.PnPContext sourceCtx,
         IList targetList,
         IListItem sourceItem,
+        IReadOnlyCollection<string> commonFields,
         ListCopyOptions options,
         CancellationToken cancellationToken)
     {
@@ -204,6 +270,38 @@ public sealed class ListCopyService : IListCopyService
         var sourceFile = await sourceCtx.Web.GetFileByServerRelativeUrlAsync(fileServerRelativeUrl).ConfigureAwait(false);
         await using var stream = await sourceFile.GetContentAsync(true).ConfigureAwait(false);
 
-        await targetList.RootFolder.Files.AddAsync(fileLeafRef!, stream, overwrite: options.OnConflict == ConflictPolicy.Overwrite).ConfigureAwait(false);
+        var newFile = await targetList.RootFolder.Files.AddAsync(
+            fileLeafRef!,
+            stream,
+            overwrite: options.OnConflict == ConflictPolicy.Overwrite).ConfigureAwait(false);
+
+        // Apply non-file metadata (text/number/etc.) on the new file's list item.
+        if (commonFields.Count > 0)
+        {
+            try
+            {
+                await newFile.LoadAsync(f => f.ListItemAllFields).ConfigureAwait(false);
+                var newItem = newFile.ListItemAllFields;
+                bool dirty = false;
+                foreach (var fieldName in commonFields)
+                {
+                    var raw = sourceItem[fieldName];
+                    if (raw is null)
+                    {
+                        continue;
+                    }
+                    newItem[fieldName] = raw;
+                    dirty = true;
+                }
+                if (dirty)
+                {
+                    await newItem.UpdateAsync().ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to apply metadata to {File}", fileLeafRef);
+            }
+        }
     }
 }

@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:LINKK.Desktop.ViewModels"
+             xmlns:v="using:LINKK.Desktop.Views"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d" d:DesignWidth="1100" d:DesignHeight="600"
@@ -15,7 +16,7 @@
         <StackPanel Margin="32" Spacing="24" MaxWidth="900" HorizontalAlignment="Center">
             <TextBlock Text="Connexions" FontSize="28" FontWeight="SemiBold"/>
             <TextBlock TextWrapping="Wrap" Opacity="0.7"
-                       Text="Saisis l'URL d'un site SharePoint Online source et cible. Clique sur Connecter — un navigateur s'ouvre pour la connexion Microsoft (auth déléguée). Le clientId par défaut est celui de PnP Management Shell ; certains tenants demandent un consentement admin la première fois."/>
+                       Text="Saisis l'URL d'un site SharePoint Online source et cible. Clique sur Connecter — un navigateur s'ouvre pour la connexion Microsoft (auth déléguée). Le clientId par défaut est celui de PnP Management Shell ; certains tenants demandent un consentement admin la première fois. Les valeurs sont sauvegardées entre sessions."/>
 
             <Grid ColumnDefinitions="*,24,*">
                 <!-- Source -->
@@ -32,7 +33,8 @@
                                 IsEnabled="{Binding !SourceConnecting}"
                                 HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                                 Padding="0,8"/>
-                        <TextBlock Text="{Binding SourceStatus}" TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding SourceStatus}" TextWrapping="Wrap"
+                                   Foreground="{Binding SourceConnected, Converter={x:Static v:BoolToBrushConverter.Instance}}"/>
                     </StackPanel>
                 </Border>
 
@@ -50,14 +52,15 @@
                                 IsEnabled="{Binding !TargetConnecting}"
                                 HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                                 Padding="0,8"/>
-                        <TextBlock Text="{Binding TargetStatus}" TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding TargetStatus}" TextWrapping="Wrap"
+                                   Foreground="{Binding TargetConnected, Converter={x:Static v:BoolToBrushConverter.Instance}}"/>
                     </StackPanel>
                 </Border>
             </Grid>
 
             <Border CornerRadius="6" Padding="16" Background="{DynamicResource SystemRegionBrush}">
                 <TextBlock TextWrapping="Wrap"
-                           Text="Une fois les deux sites connectés, tu peux passer à l'onglet Discovery puis Migration."/>
+                           Text="Une fois les deux sites connectés (textes en vert), tu peux passer à l'onglet Discovery puis Migration."/>
             </Border>
         </StackPanel>
     </ScrollViewer>
