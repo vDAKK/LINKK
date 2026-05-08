@@ -55,6 +55,7 @@
                     <NumericUpDown Value="{Binding MaxItems}" Minimum="1" Maximum="100000" FormatString="0"/>
                     <CheckBox Content="Préserver versions (libraries)" IsChecked="{Binding PreserveVersions}"/>
                     <CheckBox Content="Copier permissions liste" IsChecked="{Binding CopyListPermissions}"/>
+                    <CheckBox Content="Copier permissions par item (lent)" IsChecked="{Binding CopyItemPermissions}"/>
                     <CheckBox Content="Copier permissions site" IsChecked="{Binding CopySitePermissions}"/>
                 </StackPanel>
             </Border>

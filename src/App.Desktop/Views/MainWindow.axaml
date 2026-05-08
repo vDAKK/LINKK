@@ -22,13 +22,16 @@
                     <Button Content="2. Discovery" Command="{Binding GoDiscoveryCommand}"
                             Classes="navtab"
                             Classes.active="{Binding ActiveTab, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Discovery}"/>
-                    <Button Content="3. Mappings" Command="{Binding GoMappingsCommand}"
+                    <Button Content="3. Assessment" Command="{Binding GoAssessmentCommand}"
+                            Classes="navtab"
+                            Classes.active="{Binding ActiveTab, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Assessment}"/>
+                    <Button Content="4. Mappings" Command="{Binding GoMappingsCommand}"
                             Classes="navtab"
                             Classes.active="{Binding ActiveTab, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Mappings}"/>
-                    <Button Content="4. Migration" Command="{Binding GoMigrationCommand}"
+                    <Button Content="5. Migration" Command="{Binding GoMigrationCommand}"
                             Classes="navtab"
                             Classes.active="{Binding ActiveTab, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Migration}"/>
-                    <Button Content="5. Historique" Command="{Binding GoHistoryCommand}"
+                    <Button Content="6. Historique" Command="{Binding GoHistoryCommand}"
                             Classes="navtab"
                             Classes.active="{Binding ActiveTab, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=History}"/>
                 </StackPanel>

@@ -29,6 +29,7 @@ public partial class MigrationViewModel : ViewModelBase
     [ObservableProperty] private bool _isMigrating;
     [ObservableProperty] private bool _preserveVersions = true;
     [ObservableProperty] private bool _copyListPermissions = true;
+    [ObservableProperty] private bool _copyItemPermissions;
     [ObservableProperty] private bool _copySitePermissions;
     [ObservableProperty] private int _maxItems = 1000;
     [ObservableProperty] private string _conflictPolicy = "Skip";
@@ -336,16 +337,32 @@ public partial class MigrationViewModel : ViewModelBase
             AppendLog($"Site role assignments: copied={sp.RoleAssignmentsCopied}, unresolved={sp.PrincipalsUnresolved}, skipped={sp.RoleAssignmentsSkipped}");
         }
 
-        if (CopyListPermissions)
+        if (CopyListPermissions || CopyItemPermissions)
         {
             var targetItems = await _discovery.EnumerateListsAsync(job.Target, cancellationToken).ConfigureAwait(true);
-            foreach (var s in selected.Where(x => x.HasUniqueRoleAssignments))
+            foreach (var s in selected)
             {
+                if (s.Item.ListId is not Guid srcId)
+                {
+                    continue;
+                }
                 var targetList = targetItems.FirstOrDefault(t => string.Equals(t.Title, s.Title, StringComparison.OrdinalIgnoreCase));
-                if (targetList?.ListId is Guid targetId && s.Item.ListId is Guid srcId)
+                if (targetList?.ListId is not Guid targetId)
+                {
+                    continue;
+                }
+
+                if (CopyListPermissions && s.HasUniqueRoleAssignments)
                 {
                     var lp = await _permissions.CopyListPermissionsAsync(job.Source, srcId, job.Target, targetId, cancellationToken).ConfigureAwait(true);
                     AppendLog($"List '{s.Title}' role assignments: copied={lp.RoleAssignmentsCopied}, unresolved={lp.PrincipalsUnresolved}");
+                }
+
+                if (CopyItemPermissions)
+                {
+                    AppendLog($"Scanning '{s.Title}' for per-item unique permissions …");
+                    var ip = await _permissions.CopyItemLevelPermissionsAsync(job, srcId, targetId, null, cancellationToken).ConfigureAwait(true);
+                    AppendLog($"List '{s.Title}' per-item: copied={ip.RoleAssignmentsCopied}, skipped={ip.RoleAssignmentsSkipped}, unresolved={ip.PrincipalsUnresolved}, errors={ip.Errors.Count}");
                 }
             }
         }

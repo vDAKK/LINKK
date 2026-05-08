@@ -2,6 +2,7 @@ using LINKK.Desktop.ViewModels;
 using LINKK.Desktop.Views;
 using LINKK.Infrastructure;
 using LINKK.Workers.Discovery;
+using LINKK.Workers.Discovery.Assessment;
 using LINKK.Workers.Identity;
 using LINKK.Workers.MigrationApi.ListCopy;
 using LINKK.Workers.Permissions;
@@ -43,6 +44,7 @@ internal static class AppHost
 
         // Worker services
         builder.Services.AddSingleton<IDiscoveryService, DiscoveryService>();
+        builder.Services.AddSingleton<IAssessmentService, AssessmentService>();
         builder.Services.AddSingleton<TargetSchemaProvisioner>();
         builder.Services.AddSingleton<IListCopyService, ListCopyService>();
         builder.Services.AddSingleton<IListDependencyAnalyzer, ListDependencyAnalyzer>();
@@ -54,6 +56,7 @@ internal static class AppHost
         builder.Services.AddSingleton<ShellViewModel>();
         builder.Services.AddSingleton<ConnectionViewModel>();
         builder.Services.AddSingleton<DiscoveryViewModel>();
+        builder.Services.AddSingleton<AssessmentViewModel>();
         builder.Services.AddSingleton<MappingsViewModel>();
         builder.Services.AddSingleton<MigrationViewModel>();
         builder.Services.AddSingleton<JobHistoryViewModel>();

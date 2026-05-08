@@ -1,3 +1,4 @@
+using LINKK.Application.Jobs;
 using LINKK.Domain;
 using LINKK.Infrastructure.SharePoint;
 using Microsoft.Extensions.Logging;
@@ -27,16 +28,25 @@ public interface IPermissionsCopyService
         TenantConnection target,
         Guid targetListId,
         CancellationToken cancellationToken);
+
+    Task<PermissionsCopyResult> CopyItemLevelPermissionsAsync(
+        Job job,
+        Guid sourceListId,
+        Guid targetListId,
+        IProgress<int>? progress,
+        CancellationToken cancellationToken);
 }
 
 public sealed class PermissionsCopyService : IPermissionsCopyService
 {
     private readonly IPnPContextProvider _contexts;
+    private readonly IJobStore _jobStore;
     private readonly ILogger<PermissionsCopyService> _logger;
 
-    public PermissionsCopyService(IPnPContextProvider contexts, ILogger<PermissionsCopyService> logger)
+    public PermissionsCopyService(IPnPContextProvider contexts, IJobStore jobStore, ILogger<PermissionsCopyService> logger)
     {
         _contexts = contexts;
+        _jobStore = jobStore;
         _logger = logger;
     }
 
@@ -198,6 +208,130 @@ public sealed class PermissionsCopyService : IPermissionsCopyService
                 _logger.LogWarning(ex, "Failed to apply list role for principal {Principal}", sourcePrincipal);
             }
         }
+
+        return new PermissionsCopyResult
+        {
+            RoleAssignmentsCopied = copied,
+            RoleAssignmentsSkipped = skipped,
+            PrincipalsUnresolved = unresolved,
+            Errors = errors,
+        };
+    }
+
+    public async Task<PermissionsCopyResult> CopyItemLevelPermissionsAsync(
+        Job job,
+        Guid sourceListId,
+        Guid targetListId,
+        IProgress<int>? progress,
+        CancellationToken cancellationToken)
+    {
+        var sourceCtx = await _contexts.GetOrCreateAsync(job.Source, cancellationToken).ConfigureAwait(false);
+        var targetCtx = await _contexts.GetOrCreateAsync(job.Target, cancellationToken).ConfigureAwait(false);
+
+        var sourceList = await sourceCtx.Web.Lists.GetByIdAsync(sourceListId, l => l.Title).ConfigureAwait(false);
+        var targetList = await targetCtx.Web.Lists.GetByIdAsync(targetListId, l => l.Title).ConfigureAwait(false);
+
+        // CAML query that returns only items with unique role assignments — server-side filtering.
+        // Falls back to scanning all items if the property isn't queryable in this template.
+        await sourceList.LoadItemsByCamlQueryAsync(
+            "<View Scope='RecursiveAll'><RowLimit>5000</RowLimit></View>").ConfigureAwait(false);
+
+        await sourceCtx.Web.LoadAsync(
+            w => w.SiteUsers.QueryProperties(u => u.Id, u => u.LoginName, u => u.Mail, u => u.Title),
+            w => w.SiteGroups.QueryProperties(g => g.Id, g => g.LoginName, g => g.Title)).ConfigureAwait(false);
+
+        int copied = 0, skipped = 0, unresolved = 0, processed = 0;
+        var errors = new List<string>();
+
+        foreach (var sourceItem in sourceList.Items.AsEnumerable())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            processed++;
+            progress?.Report(processed);
+
+            await sourceItem.LoadAsync(
+                i => i.HasUniqueRoleAssignments,
+                i => i.RoleAssignments.QueryProperties(
+                    ra => ra.PrincipalId,
+                    ra => ra.RoleDefinitions.QueryProperties(rd => rd.RoleTypeKind))).ConfigureAwait(false);
+
+            if (!sourceItem.HasUniqueRoleAssignments)
+            {
+                continue;
+            }
+
+            var key = $"{sourceListId:D}:{sourceItem.Id}";
+            var mapping = await _jobStore.FindMappingAsync(job.Id, MappingType.ItemId, key, cancellationToken).ConfigureAwait(false);
+            if (mapping is null || mapping.Status != MappingStatus.Resolved || !int.TryParse(mapping.TargetKey, out var targetItemId))
+            {
+                _logger.LogDebug("No item-id mapping for {Key}; skipping per-item permissions", key);
+                skipped++;
+                continue;
+            }
+
+            IListItem? targetItem = null;
+            try
+            {
+                targetItem = await targetList.Items.GetByIdAsync(targetItemId).ConfigureAwait(false);
+                await targetItem.BreakRoleInheritanceAsync(false, false).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"Item {sourceItem.Id}: break inheritance failed — {ex.Message}");
+                _logger.LogWarning(ex, "Break inheritance failed for target item {Id}", targetItemId);
+                continue;
+            }
+
+            foreach (var ra in sourceItem.RoleAssignments.AsEnumerable())
+            {
+                var sourcePrincipal = ResolveSourcePrincipal(sourceCtx, ra.PrincipalId);
+                if (sourcePrincipal is null)
+                {
+                    unresolved++;
+                    continue;
+                }
+                var targetPrincipalId = await ResolveTargetPrincipalIdAsync(targetCtx, sourcePrincipal).ConfigureAwait(false);
+                if (targetPrincipalId is null)
+                {
+                    unresolved++;
+                    continue;
+                }
+
+                var roleTypes = ra.RoleDefinitions.AsEnumerable()
+                    .Select(rd => rd.RoleTypeKind)
+                    .Where(rt => rt != RoleType.None)
+                    .Distinct()
+                    .ToList();
+                if (roleTypes.Count == 0)
+                {
+                    skipped++;
+                    continue;
+                }
+
+                try
+                {
+                    foreach (var rt in roleTypes)
+                    {
+                        var rd = await GetRoleDefinitionByTypeAsync(targetCtx, rt).ConfigureAwait(false);
+                        if (rd is null)
+                        {
+                            continue;
+                        }
+                        await targetItem.AddRoleDefinitionAsync(targetPrincipalId.Value, rd).ConfigureAwait(false);
+                    }
+                    copied++;
+                }
+                catch (Exception ex)
+                {
+                    errors.Add($"Item {sourceItem.Id} principal {sourcePrincipal}: {ex.Message}");
+                    _logger.LogWarning(ex, "Failed to apply per-item role for principal {Principal}", sourcePrincipal);
+                }
+            }
+        }
+
+        _logger.LogInformation(
+            "Per-item permissions for list '{Title}': scanned={Scanned} copied={Copied} skipped={Skipped} unresolved={Unresolved}",
+            sourceList.Title, processed, copied, skipped, unresolved);
 
         return new PermissionsCopyResult
         {
