@@ -1,0 +1,132 @@
+using System.Diagnostics;
+using LINKK.Domain;
+using Microsoft.Extensions.Logging;
+
+namespace LINKK.Workers.MigrationApi.ListCopy;
+
+public sealed class MultiListCopyService : IMultiListCopyService
+{
+    private readonly IListCopyService _listCopy;
+    private readonly IListDependencyAnalyzer _analyzer;
+    private readonly ILogger<MultiListCopyService> _logger;
+
+    public MultiListCopyService(
+        IListCopyService listCopy,
+        IListDependencyAnalyzer analyzer,
+        ILogger<MultiListCopyService> logger)
+    {
+        _listCopy = listCopy;
+        _analyzer = analyzer;
+        _logger = logger;
+    }
+
+    public async Task<IReadOnlyList<ListDependency>> PreviewOrderAsync(
+        Job job,
+        IReadOnlyCollection<Guid> sourceListIds,
+        CancellationToken cancellationToken)
+    {
+        var deps = await _analyzer.AnalyzeAsync(job, sourceListIds, cancellationToken).ConfigureAwait(false);
+        return TopoSort(deps);
+    }
+
+    public async Task<MultiListCopyResult> CopySelectionAsync(
+        Job job,
+        IReadOnlyCollection<Guid> sourceListIds,
+        ListCopyOptions options,
+        IProgress<MultiListCopyProgress>? progress,
+        CancellationToken cancellationToken)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        var deps = await _analyzer.AnalyzeAsync(job, sourceListIds, cancellationToken).ConfigureAwait(false);
+        var ordered = TopoSort(deps);
+        var results = new List<NamedListCopyResult>(ordered.Count);
+        var errors = new List<string>();
+
+        for (int i = 0; i < ordered.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var dep = ordered[i];
+
+            var nestedProgress = new Progress<ListCopyProgress>(lp =>
+                progress?.Report(new MultiListCopyProgress
+                {
+                    CurrentListTitle = dep.Title,
+                    CurrentListIndex = i,
+                    TotalLists = ordered.Count,
+                    CurrentListProgress = lp,
+                }));
+
+            try
+            {
+                var result = await _listCopy.CopyListAsync(
+                    job,
+                    dep.SourceListId,
+                    options with { OverrideTargetTitle = null /* keep source title for multi-list */ },
+                    nestedProgress,
+                    cancellationToken).ConfigureAwait(false);
+
+                results.Add(new NamedListCopyResult(dep.SourceListId, dep.Title, result));
+                _logger.LogInformation(
+                    "Multi-list: {Index}/{Total} '{Title}' done — copied={Copied} failed={Failed}",
+                    i + 1, ordered.Count, dep.Title, result.ItemsCopied, result.ItemsFailed);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Multi-list copy failed for {Title}", dep.Title);
+                errors.Add($"{dep.Title}: {ex.Message}");
+            }
+        }
+
+        return new MultiListCopyResult
+        {
+            ListResults = results,
+            ResolvedOrder = ordered.Select(d => d.SourceListId).ToList(),
+            TotalDuration = stopwatch.Elapsed,
+            Errors = errors,
+        };
+    }
+
+    /// <summary>
+    /// Kahn's algorithm: returns lists in dependency order (dependency before dependent).
+    /// Throws on cycle. Lists with deps outside the selection are treated as dep-free.
+    /// </summary>
+    private static IReadOnlyList<ListDependency> TopoSort(IReadOnlyList<ListDependency> deps)
+    {
+        var byId = deps.ToDictionary(d => d.SourceListId);
+        var inDegree = deps.ToDictionary(d => d.SourceListId, d => d.DependsOnSourceListIds.Count(byId.ContainsKey));
+        var dependents = deps.ToDictionary(d => d.SourceListId, _ => new List<Guid>());
+        foreach (var d in deps)
+        {
+            foreach (var dep in d.DependsOnSourceListIds.Where(byId.ContainsKey))
+            {
+                dependents[dep].Add(d.SourceListId);
+            }
+        }
+
+        var queue = new Queue<Guid>(inDegree.Where(kv => kv.Value == 0).Select(kv => kv.Key));
+        var result = new List<ListDependency>(deps.Count);
+        while (queue.Count > 0)
+        {
+            var id = queue.Dequeue();
+            result.Add(byId[id]);
+            foreach (var dependent in dependents[id])
+            {
+                if (--inDegree[dependent] == 0)
+                {
+                    queue.Enqueue(dependent);
+                }
+            }
+        }
+
+        if (result.Count != deps.Count)
+        {
+            throw new InvalidOperationException(
+                $"Cycle detected in list dependencies: {deps.Count - result.Count} list(s) could not be ordered.");
+        }
+        return result;
+    }
+}

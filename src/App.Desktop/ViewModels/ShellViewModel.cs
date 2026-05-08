@@ -28,7 +28,7 @@ public partial class ShellViewModel : ViewModelBase
         _migration = migration;
 
         _connection.ConnectionsChanged += OnConnectionsChanged;
-        _migration.JobScopeChanged += (_, e) => _mappings.SetScope(e.Job, e.ScopedList);
+        _migration.JobScopeChanged += (_, e) => _mappings.SetScope(e.Job, e.SelectedLists);
     }
 
     public void Initialize() => GoConnection();

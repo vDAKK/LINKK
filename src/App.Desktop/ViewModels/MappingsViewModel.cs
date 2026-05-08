@@ -17,10 +17,12 @@ public partial class MappingsViewModel : ViewModelBase
     private TenantConnection? _target;
     private Job? _activeJob;
 
-    [ObservableProperty] private string _status = "Sélectionne une liste source dans Migration puis Pré-scanner les principals.";
+    [ObservableProperty] private string _status = "Sélectionne au moins une liste source dans Migration puis Pré-scanner les principals.";
     [ObservableProperty] private bool _isWorking;
-    [ObservableProperty] private DiscoveredItem? _scopedList;
+    [ObservableProperty] private string _scopeSummary = "(aucune liste sélectionnée)";
     [ObservableProperty] private string _filterText = "";
+
+    private IReadOnlyList<DiscoveredItem> _scopedLists = [];
 
     public ObservableCollection<MappingRowViewModel> Items { get; } = [];
 
@@ -37,23 +39,30 @@ public partial class MappingsViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Called by MigrationViewModel when the user picks a source list — primes this VM
-    /// with the list to scan and the "active" job (created if a migration hasn't started).
+    /// Called by MigrationViewModel when the user picks one or more source lists —
+    /// primes this VM with the active job and the lists to scan.
     /// </summary>
-    public void SetScope(Job activeJob, DiscoveredItem? scopedList)
+    public void SetScope(Job activeJob, IReadOnlyList<DiscoveredItem> scopedLists)
     {
         _activeJob = activeJob;
-        ScopedList = scopedList;
-        Status = scopedList is null
-            ? "Sélectionne une liste source dans Migration."
-            : $"Job {_activeJob.Id:N} — liste '{scopedList.Title}'. Clique sur 'Pré-scanner' puis 'Auto-résoudre'.";
+        _scopedLists = scopedLists;
+        ScopeSummary = scopedLists.Count switch
+        {
+            0 => "(aucune liste sélectionnée)",
+            1 => $"Job {_activeJob.Id:N} — liste '{scopedLists[0].Title}'",
+            _ => $"Job {_activeJob.Id:N} — {scopedLists.Count} listes : " + string.Join(", ", scopedLists.Take(5).Select(l => l.Title)) + (scopedLists.Count > 5 ? ", …" : ""),
+        };
+        Status = scopedLists.Count == 0
+            ? "Sélectionne au moins une liste source dans Migration."
+            : "Clique sur 'Pré-scanner' puis 'Auto-résoudre'.";
+        ScanCommand.NotifyCanExecuteChanged();
         _ = ReloadAsync();
     }
 
     [RelayCommand(CanExecute = nameof(CanScan))]
     public async Task ScanAsync()
     {
-        if (_activeJob is null || ScopedList?.ListId is null)
+        if (_activeJob is null || _scopedLists.Count == 0)
         {
             return;
         }
@@ -61,8 +70,17 @@ public partial class MappingsViewModel : ViewModelBase
         IsWorking = true;
         try
         {
-            var created = await _mappings.ScanListPrincipalsAsync(_activeJob, ScopedList.ListId.Value, CancellationToken.None).ConfigureAwait(true);
-            Status = $"Pré-scan terminé : {created} nouveaux principals.";
+            int total = 0;
+            foreach (var l in _scopedLists)
+            {
+                if (l.ListId is not Guid listId)
+                {
+                    continue;
+                }
+                Status = $"Pré-scan : {l.Title} …";
+                total += await _mappings.ScanListPrincipalsAsync(_activeJob, listId, CancellationToken.None).ConfigureAwait(true);
+            }
+            Status = $"Pré-scan terminé : {total} nouveaux principals sur {_scopedLists.Count} liste(s).";
             await ReloadAsync().ConfigureAwait(true);
         }
         catch (Exception ex)
@@ -144,18 +162,13 @@ public partial class MappingsViewModel : ViewModelBase
         }
     }
 
-    private bool CanScan() => !IsWorking && _activeJob is not null && ScopedList?.ListId is not null;
+    private bool CanScan() => !IsWorking && _activeJob is not null && _scopedLists.Count > 0;
     private bool CanAutoResolve() => !IsWorking && _activeJob is not null && Items.Count > 0;
 
     partial void OnIsWorkingChanged(bool value)
     {
         ScanCommand.NotifyCanExecuteChanged();
         AutoResolveCommand.NotifyCanExecuteChanged();
-    }
-
-    partial void OnScopedListChanged(DiscoveredItem? value)
-    {
-        ScanCommand.NotifyCanExecuteChanged();
     }
 }
 

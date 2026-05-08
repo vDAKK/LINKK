@@ -51,6 +51,10 @@ public enum MappingType
     Url,
     Term,
     Webpart,
+    /// <summary>List GUID (source) → List GUID (target). Filled as each list is migrated.</summary>
+    ListId,
+    /// <summary>Item identity. SourceKey = "&lt;sourceListId&gt;:&lt;sourceItemId&gt;", TargetKey = "&lt;targetItemId&gt;".</summary>
+    ItemId,
 }
 
 public enum MappingStatus

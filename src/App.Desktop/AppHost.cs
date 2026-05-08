@@ -44,6 +44,8 @@ internal static class AppHost
         // Worker services
         builder.Services.AddSingleton<IDiscoveryService, DiscoveryService>();
         builder.Services.AddSingleton<IListCopyService, ListCopyService>();
+        builder.Services.AddSingleton<IListDependencyAnalyzer, ListDependencyAnalyzer>();
+        builder.Services.AddSingleton<IMultiListCopyService, MultiListCopyService>();
         builder.Services.AddSingleton<IPermissionsCopyService, PermissionsCopyService>();
         builder.Services.AddSingleton<IMappingService, MappingService>();
 

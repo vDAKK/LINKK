@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LINKK.Application.Jobs;
@@ -14,6 +15,7 @@ public partial class MigrationViewModel : ViewModelBase
 {
     private readonly IDiscoveryService _discovery;
     private readonly IListCopyService _listCopy;
+    private readonly IMultiListCopyService _multiListCopy;
     private readonly IPermissionsCopyService _permissions;
     private readonly IJobStore _jobStore;
     private readonly ILogger<MigrationViewModel> _logger;
@@ -25,8 +27,6 @@ public partial class MigrationViewModel : ViewModelBase
 
     [ObservableProperty] private bool _isLoadingLists;
     [ObservableProperty] private bool _isMigrating;
-    [ObservableProperty] private DiscoveredItem? _selectedList;
-    [ObservableProperty] private string? _overrideTargetTitle;
     [ObservableProperty] private bool _preserveVersions = true;
     [ObservableProperty] private bool _copyListPermissions = true;
     [ObservableProperty] private bool _copySitePermissions;
@@ -38,8 +38,9 @@ public partial class MigrationViewModel : ViewModelBase
     [ObservableProperty] private string _resultText = "";
     [ObservableProperty] private string _sourceTag = "(no source)";
     [ObservableProperty] private string _targetTag = "(no target)";
+    [ObservableProperty] private string _resolvedOrderText = "(aucune liste sélectionnée)";
 
-    public ObservableCollection<DiscoveredItem> SourceLists { get; } = [];
+    public ObservableCollection<SelectableListItemViewModel> SourceLists { get; } = [];
     public ObservableCollection<string> LogLines { get; } = [];
     public IReadOnlyList<string> ConflictPolicies { get; } = ["Skip", "Overwrite", "Rename"];
 
@@ -48,12 +49,14 @@ public partial class MigrationViewModel : ViewModelBase
     public MigrationViewModel(
         IDiscoveryService discovery,
         IListCopyService listCopy,
+        IMultiListCopyService multiListCopy,
         IPermissionsCopyService permissions,
         IJobStore jobStore,
         ILogger<MigrationViewModel> logger)
     {
         _discovery = discovery;
         _listCopy = listCopy;
+        _multiListCopy = multiListCopy;
         _permissions = permissions;
         _jobStore = jobStore;
         _logger = logger;
@@ -69,6 +72,9 @@ public partial class MigrationViewModel : ViewModelBase
         LoadSourceListsCommand.NotifyCanExecuteChanged();
     }
 
+    public IReadOnlyList<SelectableListItemViewModel> SelectedItems =>
+        SourceLists.Where(l => l.IsSelected).ToList();
+
     [RelayCommand(CanExecute = nameof(CanLoadSource))]
     public async Task LoadSourceListsAsync()
     {
@@ -80,10 +86,16 @@ public partial class MigrationViewModel : ViewModelBase
         try
         {
             var items = await _discovery.EnumerateListsAsync(_source, CancellationToken.None).ConfigureAwait(true);
+            foreach (var prev in SourceLists)
+            {
+                prev.PropertyChanged -= OnSelectableChanged;
+            }
             SourceLists.Clear();
             foreach (var i in items)
             {
-                SourceLists.Add(i);
+                var vm = new SelectableListItemViewModel(i);
+                vm.PropertyChanged += OnSelectableChanged;
+                SourceLists.Add(vm);
             }
             AppendLog($"Loaded {SourceLists.Count} lists from source.");
         }
@@ -97,10 +109,70 @@ public partial class MigrationViewModel : ViewModelBase
         }
     }
 
+    private void OnSelectableChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(SelectableListItemViewModel.IsSelected))
+        {
+            _ = OnSelectionChangedAsync();
+        }
+    }
+
+    private async Task OnSelectionChangedAsync()
+    {
+        var selected = SelectedItems;
+        var firstSelected = selected.FirstOrDefault()?.Item;
+
+        if (_source is not null && _target is not null && firstSelected is not null)
+        {
+            _activeJob = new Job
+            {
+                Id = _activeJob?.Id ?? Guid.NewGuid(),
+                Name = selected.Count == 1
+                    ? $"Migrate {firstSelected.Title}"
+                    : $"Migrate {selected.Count} lists",
+                Source = _source,
+                Target = _target,
+                Options = new JobOptions(),
+                State = JobState.Created,
+            };
+            await _jobStore.SaveJobAsync(_activeJob, CancellationToken.None).ConfigureAwait(true);
+            JobScopeChanged?.Invoke(this, new JobScopeChangedEventArgs(_activeJob, firstSelected, selected.Select(s => s.Item).ToList()));
+        }
+
+        await ComputeResolvedOrderAsync(selected).ConfigureAwait(true);
+        RunMigrationCommand.NotifyCanExecuteChanged();
+    }
+
+    private async Task ComputeResolvedOrderAsync(IReadOnlyList<SelectableListItemViewModel> selected)
+    {
+        if (selected.Count == 0 || _activeJob is null)
+        {
+            ResolvedOrderText = "(aucune liste sélectionnée)";
+            return;
+        }
+        if (selected.Count == 1)
+        {
+            ResolvedOrderText = $"1 liste : {selected[0].Title}";
+            return;
+        }
+        try
+        {
+            var ids = selected.Select(s => s.Item.ListId!.Value).ToList();
+            var ordered = await _multiListCopy.PreviewOrderAsync(_activeJob, ids, CancellationToken.None).ConfigureAwait(true);
+            ResolvedOrderText = $"{ordered.Count} listes (ordre topologique) : "
+                + string.Join(" → ", ordered.Select(o => o.Title));
+        }
+        catch (Exception ex)
+        {
+            ResolvedOrderText = $"Cycle ou erreur : {ex.Message}";
+        }
+    }
+
     [RelayCommand(CanExecute = nameof(CanRun))]
     public async Task RunMigrationAsync()
     {
-        if (_source is null || _target is null || SelectedList?.ListId is null || _activeJob is null)
+        var selected = SelectedItems;
+        if (_source is null || _target is null || selected.Count == 0 || _activeJob is null)
         {
             return;
         }
@@ -124,7 +196,6 @@ public partial class MigrationViewModel : ViewModelBase
             PreserveVersions = PreserveVersions,
             OnConflict = policy,
             MaxItems = MaxItems,
-            OverrideTargetTitle = string.IsNullOrWhiteSpace(OverrideTargetTitle) ? null : OverrideTargetTitle,
         };
 
         var jobToRun = _activeJob with
@@ -138,61 +209,18 @@ public partial class MigrationViewModel : ViewModelBase
             StartedAt = DateTimeOffset.UtcNow,
         };
         await _jobStore.SaveJobAsync(jobToRun, _cts.Token).ConfigureAwait(true);
-        AppendLog($"Job {jobToRun.Id} running.");
-
-        var progress = new Progress<ListCopyProgress>(p =>
-        {
-            Phase = p.Phase ?? "";
-            CurrentItem = p.CurrentItem ?? "";
-            PercentComplete = p.PercentComplete * 100.0;
-        });
+        AppendLog($"Job {jobToRun.Id} running with {selected.Count} list(s).");
 
         try
         {
-            AppendLog($"Starting migration of '{SelectedList.Title}' …");
-
-            var result = await _listCopy.CopyListAsync(
-                jobToRun, SelectedList.ListId.Value,
-                options, progress, _cts.Token).ConfigureAwait(true);
-
-            AppendLog($"Items copied: {result.ItemsCopied}, failed: {result.ItemsFailed}, skipped: {result.ItemsSkipped}, duration: {result.Duration:g}");
-            foreach (var err in result.Errors.Take(10))
+            if (selected.Count == 1)
             {
-                AppendLog($"  ! {err}");
+                await RunSingleAsync(jobToRun, selected[0], options).ConfigureAwait(true);
             }
-            if (result.Errors.Count > 10)
+            else
             {
-                AppendLog($"  … {result.Errors.Count - 10} more errors omitted.");
+                await RunMultiAsync(jobToRun, selected, options).ConfigureAwait(true);
             }
-
-            if (CopySitePermissions)
-            {
-                AppendLog("Copying site permissions …");
-                var sp = await _permissions.CopySitePermissionsAsync(_source, _target, _cts.Token).ConfigureAwait(true);
-                AppendLog($"Site role assignments: copied={sp.RoleAssignmentsCopied}, unresolved={sp.PrincipalsUnresolved}, skipped={sp.RoleAssignmentsSkipped}");
-            }
-
-            if (CopyListPermissions && SelectedList.HasUniqueRoleAssignments)
-            {
-                AppendLog("Copying list permissions …");
-                var targetItems = await _discovery.EnumerateListsAsync(_target, _cts.Token).ConfigureAwait(true);
-                var targetListTitle = options.OverrideTargetTitle ?? SelectedList.Title;
-                var targetList = targetItems.FirstOrDefault(t => string.Equals(t.Title, targetListTitle, StringComparison.OrdinalIgnoreCase));
-                if (targetList?.ListId is Guid targetId)
-                {
-                    var lp = await _permissions.CopyListPermissionsAsync(_source, SelectedList.ListId.Value, _target, targetId, _cts.Token).ConfigureAwait(true);
-                    AppendLog($"List role assignments: copied={lp.RoleAssignmentsCopied}, unresolved={lp.PrincipalsUnresolved}");
-                }
-                else
-                {
-                    AppendLog("Could not locate target list to apply list permissions.");
-                }
-            }
-
-            ResultText = result.TargetListUrl is null
-                ? "Migration finished."
-                : $"Migration finished. Target: {result.TargetListUrl}";
-            Phase = "Done";
 
             await _jobStore.SaveJobAsync(jobToRun with
             {
@@ -231,6 +259,98 @@ public partial class MigrationViewModel : ViewModelBase
         }
     }
 
+    private async Task RunSingleAsync(Job job, SelectableListItemViewModel selectable, ListCopyOptions options)
+    {
+        var progress = new Progress<ListCopyProgress>(p =>
+        {
+            Phase = p.Phase ?? "";
+            CurrentItem = p.CurrentItem ?? "";
+            PercentComplete = p.PercentComplete * 100.0;
+        });
+
+        AppendLog($"Migrating '{selectable.Title}' …");
+        var result = await _listCopy.CopyListAsync(
+            job, selectable.Item.ListId!.Value, options, progress, _cts!.Token).ConfigureAwait(true);
+        AppendLog($"Items copied: {result.ItemsCopied}, failed: {result.ItemsFailed}, skipped: {result.ItemsSkipped}, duration: {result.Duration:g}");
+        foreach (var err in result.Errors.Take(10))
+        {
+            AppendLog($"  ! {err}");
+        }
+        if (result.Errors.Count > 10)
+        {
+            AppendLog($"  … {result.Errors.Count - 10} more errors omitted.");
+        }
+
+        await ApplyOptionalPermissionsAsync(job, [selectable], options, _cts.Token).ConfigureAwait(true);
+
+        ResultText = result.TargetListUrl is null
+            ? "Migration finished."
+            : $"Migration finished. Target: {result.TargetListUrl}";
+        Phase = "Done";
+    }
+
+    private async Task RunMultiAsync(Job job, IReadOnlyList<SelectableListItemViewModel> selected, ListCopyOptions options)
+    {
+        var progress = new Progress<MultiListCopyProgress>(p =>
+        {
+            Phase = $"[{p.CurrentListIndex + 1}/{p.TotalLists}] {p.CurrentListTitle} — {p.CurrentListProgress?.Phase}";
+            CurrentItem = p.CurrentListProgress?.CurrentItem ?? "";
+            PercentComplete = p.CurrentListProgress?.PercentComplete * 100.0 ?? 0;
+        });
+
+        var ids = selected.Select(s => s.Item.ListId!.Value).ToList();
+        AppendLog($"Migrating {ids.Count} lists in dependency order …");
+
+        var result = await _multiListCopy.CopySelectionAsync(job, ids, options, progress, _cts!.Token).ConfigureAwait(true);
+
+        AppendLog($"Order: {string.Join(" → ", result.ResolvedOrder.Select(g => result.ListResults.FirstOrDefault(r => r.SourceListId == g)?.Title ?? g.ToString("N")))}");
+        foreach (var lr in result.ListResults)
+        {
+            AppendLog($"  • {lr.Title}: copied={lr.Result.ItemsCopied} failed={lr.Result.ItemsFailed} duration={lr.Result.Duration:g}");
+            foreach (var err in lr.Result.Errors.Take(3))
+            {
+                AppendLog($"      ! {err}");
+            }
+        }
+        foreach (var err in result.Errors)
+        {
+            AppendLog($"  X {err}");
+        }
+
+        await ApplyOptionalPermissionsAsync(job, selected, options, _cts.Token).ConfigureAwait(true);
+
+        ResultText = $"Migration multi-listes terminée ({result.ListResults.Count}/{ids.Count} OK, durée {result.TotalDuration:g}).";
+        Phase = "Done";
+    }
+
+    private async Task ApplyOptionalPermissionsAsync(
+        Job job,
+        IReadOnlyList<SelectableListItemViewModel> selected,
+        ListCopyOptions options,
+        CancellationToken cancellationToken)
+    {
+        if (CopySitePermissions)
+        {
+            AppendLog("Copying site permissions …");
+            var sp = await _permissions.CopySitePermissionsAsync(job.Source, job.Target, cancellationToken).ConfigureAwait(true);
+            AppendLog($"Site role assignments: copied={sp.RoleAssignmentsCopied}, unresolved={sp.PrincipalsUnresolved}, skipped={sp.RoleAssignmentsSkipped}");
+        }
+
+        if (CopyListPermissions)
+        {
+            var targetItems = await _discovery.EnumerateListsAsync(job.Target, cancellationToken).ConfigureAwait(true);
+            foreach (var s in selected.Where(x => x.HasUniqueRoleAssignments))
+            {
+                var targetList = targetItems.FirstOrDefault(t => string.Equals(t.Title, s.Title, StringComparison.OrdinalIgnoreCase));
+                if (targetList?.ListId is Guid targetId && s.Item.ListId is Guid srcId)
+                {
+                    var lp = await _permissions.CopyListPermissionsAsync(job.Source, srcId, job.Target, targetId, cancellationToken).ConfigureAwait(true);
+                    AppendLog($"List '{s.Title}' role assignments: copied={lp.RoleAssignmentsCopied}, unresolved={lp.PrincipalsUnresolved}");
+                }
+            }
+        }
+    }
+
     [RelayCommand(CanExecute = nameof(CanCancel))]
     private void Cancel()
     {
@@ -241,7 +361,10 @@ public partial class MigrationViewModel : ViewModelBase
         _source is not null && !IsLoadingLists;
 
     private bool CanRun() =>
-        !IsMigrating && _source is not null && _target is not null && SelectedList?.ListId is not null && _activeJob is not null;
+        !IsMigrating
+        && _source is not null && _target is not null
+        && SourceLists.Any(s => s.IsSelected)
+        && _activeJob is not null;
 
     private bool CanCancel() => IsMigrating;
 
@@ -249,32 +372,6 @@ public partial class MigrationViewModel : ViewModelBase
     {
         var ts = DateTime.Now.ToString("HH:mm:ss");
         LogLines.Add($"[{ts}] {line}");
-    }
-
-    partial void OnSelectedListChanged(DiscoveredItem? value)
-    {
-        if (value is not null && string.IsNullOrEmpty(OverrideTargetTitle))
-        {
-            OverrideTargetTitle = value.Title;
-        }
-
-        // Eagerly create (or refresh) the active Job so MappingsView can scan it before user clicks Run.
-        if (_source is not null && _target is not null && value?.ListId is not null)
-        {
-            _activeJob = new Job
-            {
-                Id = _activeJob?.Id ?? Guid.NewGuid(),
-                Name = $"Migrate {value.Title}",
-                Source = _source,
-                Target = _target,
-                Options = new JobOptions(),
-                State = JobState.Created,
-            };
-            _ = _jobStore.SaveJobAsync(_activeJob, CancellationToken.None);
-            JobScopeChanged?.Invoke(this, new JobScopeChangedEventArgs(_activeJob, value));
-        }
-
-        RunMigrationCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnIsMigratingChanged(bool value)
@@ -289,4 +386,4 @@ public partial class MigrationViewModel : ViewModelBase
     }
 }
 
-public sealed record JobScopeChangedEventArgs(Job Job, DiscoveredItem? ScopedList);
+public sealed record JobScopeChangedEventArgs(Job Job, DiscoveredItem? PrimaryList, IReadOnlyList<DiscoveredItem> SelectedLists);

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using LINKK.Application.Jobs;
 using LINKK.Domain;
 using LINKK.Infrastructure.SharePoint;
 using LINKK.Workers.Identity;
@@ -9,10 +10,10 @@ using PnP.Core.QueryModel;
 namespace LINKK.Workers.MigrationApi.ListCopy;
 
 /// <summary>
-/// Phase 1.5+ implementation: copies a single list/library between two PnPContexts using
+/// Phase 2+ implementation: copies a single list/library between two PnPContexts using
 /// direct PnP.Core operations. Maps simple fields by name, resolves User fields against
-/// the job's Mapping table (filled by MappingService and editable in the UI), and
-/// preserves file versions when the option is set.
+/// the job's Mapping table, copies Lookup fields by translating source item IDs through
+/// the per-job item-id mapping, and preserves file versions when the option is set.
 /// </summary>
 public sealed class ListCopyService : IListCopyService
 {
@@ -27,12 +28,18 @@ public sealed class ListCopyService : IListCopyService
 
     private readonly IPnPContextProvider _contexts;
     private readonly IMappingService _mappings;
+    private readonly IJobStore _jobStore;
     private readonly ILogger<ListCopyService> _logger;
 
-    public ListCopyService(IPnPContextProvider contexts, IMappingService mappings, ILogger<ListCopyService> logger)
+    public ListCopyService(
+        IPnPContextProvider contexts,
+        IMappingService mappings,
+        IJobStore jobStore,
+        ILogger<ListCopyService> logger)
     {
         _contexts = contexts;
         _mappings = mappings;
+        _jobStore = jobStore;
         _logger = logger;
     }
 
@@ -57,7 +64,8 @@ public sealed class ListCopyService : IListCopyService
             l => l.RootFolder,
             l => l.Fields.QueryProperties(
                 f => f.InternalName, f => f.Title, f => f.FieldTypeKind,
-                f => f.Hidden, f => f.ReadOnlyField, f => f.SchemaXml)).ConfigureAwait(false);
+                f => f.Hidden, f => f.ReadOnlyField, f => f.SchemaXml,
+                f => f.LookupList, f => f.LookupField)).ConfigureAwait(false);
 
         var targetTitle = options.OverrideTargetTitle ?? sourceList.Title;
         var totalItems = sourceList.ItemCount;
@@ -82,13 +90,17 @@ public sealed class ListCopyService : IListCopyService
         }
 
         await targetList.LoadAsync(
+            l => l.Id,
             l => l.RootFolder,
             l => l.Fields.QueryProperties(f => f.InternalName, f => f.ReadOnlyField, f => f.Hidden, f => f.FieldTypeKind)).ConfigureAwait(false);
 
+        // Persist the source-list → target-list id mapping so future lookup-translation works.
+        await PersistListIdMappingAsync(job.Id, sourceListId, targetList.Id, cancellationToken).ConfigureAwait(false);
+
         var fieldPlan = ComputeFieldPlan(sourceList, targetList);
         _logger.LogInformation(
-            "Field plan: {Simple} simple, {User} user fields will be copied (skipped: {Skipped}).",
-            fieldPlan.SimpleFields.Count, fieldPlan.UserFields.Count, fieldPlan.SkippedComplex.Count);
+            "Field plan: {Simple} simple, {User} user, {Lookup} lookup fields will be copied (skipped: {Skipped}).",
+            fieldPlan.SimpleFields.Count, fieldPlan.UserFields.Count, fieldPlan.LookupFields.Count, fieldPlan.SkippedComplex.Count);
 
         var camlQuery = "<View Scope='RecursiveAll'><RowLimit>500</RowLimit></View>";
         await sourceList.LoadItemsByCamlQueryAsync(camlQuery).ConfigureAwait(false);
@@ -110,11 +122,11 @@ public sealed class ListCopyService : IListCopyService
             {
                 if (isLibrary)
                 {
-                    await CopyFileItemAsync(job, sourceCtx, targetCtx, targetList, item, fieldPlan, options, cancellationToken).ConfigureAwait(false);
+                    await CopyFileItemAsync(job, sourceCtx, targetCtx, sourceListId, targetList, item, fieldPlan, options, cancellationToken).ConfigureAwait(false);
                 }
                 else
                 {
-                    await CopyListItemAsync(job, targetCtx, targetList, item, fieldPlan, cancellationToken).ConfigureAwait(false);
+                    await CopyListItemAsync(job, targetCtx, sourceListId, targetList, item, fieldPlan, cancellationToken).ConfigureAwait(false);
                 }
                 copied++;
             }
@@ -196,6 +208,7 @@ public sealed class ListCopyService : IListCopyService
 
         var simple = new List<string>();
         var user = new List<string>();
+        var lookup = new List<LookupFieldInfo>();
         var skipped = new List<string>();
 
         foreach (var f in sourceList.Fields.AsEnumerable())
@@ -217,18 +230,30 @@ public sealed class ListCopyService : IListCopyService
             {
                 user.Add(f.InternalName);
             }
+            else if (f.FieldTypeKind == FieldType.Lookup)
+            {
+                if (Guid.TryParse(f.LookupList?.Trim('{', '}'), out var sourceLookupListId))
+                {
+                    lookup.Add(new LookupFieldInfo(f.InternalName, sourceLookupListId));
+                }
+                else
+                {
+                    skipped.Add($"{f.InternalName}(Lookup-no-target)");
+                }
+            }
             else
             {
                 skipped.Add($"{f.InternalName}({f.FieldTypeKind})");
             }
         }
 
-        return new FieldPlan(simple, user, skipped, targetByName);
+        return new FieldPlan(simple, user, lookup, skipped, targetByName);
     }
 
     private async Task CopyListItemAsync(
         Job job,
         PnP.Core.Services.PnPContext targetCtx,
+        Guid sourceListId,
         IList targetList,
         IListItem sourceItem,
         FieldPlan plan,
@@ -236,7 +261,9 @@ public sealed class ListCopyService : IListCopyService
     {
         var simpleValues = BuildSimpleValueDictionary(sourceItem, plan);
         var newItem = await targetList.Items.AddAsync(simpleValues).ConfigureAwait(false);
+        await PersistItemIdMappingAsync(job.Id, sourceListId, sourceItem.Id, newItem.Id, cancellationToken).ConfigureAwait(false);
         await ApplyUserFieldsAsync(job, targetCtx, newItem, sourceItem, plan, cancellationToken).ConfigureAwait(false);
+        await ApplyLookupFieldsAsync(job, newItem, sourceItem, plan, cancellationToken).ConfigureAwait(false);
     }
 
     private static Dictionary<string, object> BuildSimpleValueDictionary(IListItem sourceItem, FieldPlan plan)
@@ -272,9 +299,7 @@ public sealed class ListCopyService : IListCopyService
             return;
         }
 
-        // Need the target IField objects to construct user values via PnP factories.
         var targetFieldsByName = plan.TargetFieldsByName;
-
         bool dirty = false;
         foreach (var fieldName in plan.UserFields)
         {
@@ -319,10 +344,69 @@ public sealed class ListCopyService : IListCopyService
         }
     }
 
+    private async Task ApplyLookupFieldsAsync(
+        Job job,
+        IListItem targetItem,
+        IListItem sourceItem,
+        FieldPlan plan,
+        CancellationToken cancellationToken)
+    {
+        if (plan.LookupFields.Count == 0)
+        {
+            return;
+        }
+
+        var targetFieldsByName = plan.TargetFieldsByName;
+        bool dirty = false;
+
+        foreach (var info in plan.LookupFields)
+        {
+            var raw = sourceItem[info.FieldName];
+            if (raw is not IFieldLookupValue lookupValue || lookupValue.LookupId <= 0)
+            {
+                continue;
+            }
+            if (!targetFieldsByName.TryGetValue(info.FieldName, out var targetField))
+            {
+                continue;
+            }
+
+            var sourceKey = $"{info.SourceLookupListId:D}:{lookupValue.LookupId}";
+            var mapping = await _mappings.ResolveAsync(job.Id, MappingType.ItemId, sourceKey, cancellationToken).ConfigureAwait(false);
+            if (mapping is null || mapping.Status == MappingStatus.Unresolved || string.IsNullOrEmpty(mapping.TargetKey))
+            {
+                _logger.LogDebug(
+                    "Lookup field {Field} value (sourceItemId={SrcId}) has no resolved mapping — referenced list may not have been copied yet.",
+                    info.FieldName, lookupValue.LookupId);
+                continue;
+            }
+            if (!int.TryParse(mapping.TargetKey, out var targetItemId))
+            {
+                continue;
+            }
+
+            try
+            {
+                targetItem[info.FieldName] = targetItem.NewFieldLookupValue(targetField, targetItemId);
+                dirty = true;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to apply lookup value on field {Field}", info.FieldName);
+            }
+        }
+
+        if (dirty)
+        {
+            await targetItem.UpdateAsync().ConfigureAwait(false);
+        }
+    }
+
     private async Task CopyFileItemAsync(
         Job job,
         PnP.Core.Services.PnPContext sourceCtx,
         PnP.Core.Services.PnPContext targetCtx,
+        Guid sourceListId,
         IList targetList,
         IListItem sourceItem,
         FieldPlan plan,
@@ -344,7 +428,6 @@ public sealed class ListCopyService : IListCopyService
 
         var sourceFile = await sourceCtx.Web.GetFileByServerRelativeUrlAsync(fileServerRelativeUrl).ConfigureAwait(false);
 
-        // Optionally walk historical versions oldest-first so target file ends with matching count.
         if (options.PreserveVersions)
         {
             try
@@ -366,37 +449,69 @@ public sealed class ListCopyService : IListCopyService
             }
         }
 
-        // Always upload the current version last (even if versions loop succeeded — ensures latest wins).
         await using var stream = await sourceFile.GetContentAsync(true).ConfigureAwait(false);
         var newFile = await targetList.RootFolder.Files.AddAsync(
             fileLeafRef!,
             stream,
             overwrite: true).ConfigureAwait(false);
 
-        if (plan.SimpleFields.Count > 0 || plan.UserFields.Count > 0)
+        try
         {
-            try
+            await newFile.LoadAsync(f => f.ListItemAllFields).ConfigureAwait(false);
+            var newItem = newFile.ListItemAllFields;
+            await PersistItemIdMappingAsync(job.Id, sourceListId, sourceItem.Id, newItem.Id, cancellationToken).ConfigureAwait(false);
+
+            if (plan.SimpleFields.Count > 0)
             {
-                await newFile.LoadAsync(f => f.ListItemAllFields).ConfigureAwait(false);
-                var newItem = newFile.ListItemAllFields;
                 var simpleValues = BuildSimpleValueDictionary(sourceItem, plan);
-                bool dirty = false;
-                foreach (var (k, v) in simpleValues)
+                if (simpleValues.Count > 0)
                 {
-                    newItem[k] = v;
-                    dirty = true;
-                }
-                if (dirty)
-                {
+                    foreach (var (k, v) in simpleValues)
+                    {
+                        newItem[k] = v;
+                    }
                     await newItem.UpdateAsync().ConfigureAwait(false);
                 }
-                await ApplyUserFieldsAsync(job, targetCtx, newItem, sourceItem, plan, cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to apply metadata to {File}", fileLeafRef);
-            }
+            await ApplyUserFieldsAsync(job, targetCtx, newItem, sourceItem, plan, cancellationToken).ConfigureAwait(false);
+            await ApplyLookupFieldsAsync(job, newItem, sourceItem, plan, cancellationToken).ConfigureAwait(false);
         }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to apply metadata to {File}", fileLeafRef);
+        }
+    }
+
+    private async Task PersistItemIdMappingAsync(
+        Guid jobId,
+        Guid sourceListId,
+        int sourceItemId,
+        int targetItemId,
+        CancellationToken cancellationToken)
+    {
+        var sourceKey = $"{sourceListId:D}:{sourceItemId}";
+        await _jobStore.SaveMappingAsync(new Mapping
+        {
+            Id = Guid.NewGuid(),
+            JobId = jobId,
+            Type = MappingType.ItemId,
+            SourceKey = sourceKey,
+            TargetKey = targetItemId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            Status = MappingStatus.Resolved,
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task PersistListIdMappingAsync(Guid jobId, Guid sourceListId, Guid targetListId, CancellationToken cancellationToken)
+    {
+        await _jobStore.SaveMappingAsync(new Mapping
+        {
+            Id = Guid.NewGuid(),
+            JobId = jobId,
+            Type = MappingType.ListId,
+            SourceKey = sourceListId.ToString("D"),
+            TargetKey = targetListId.ToString("D"),
+            Status = MappingStatus.Resolved,
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     private static double ParseVersion(string? label) =>
@@ -404,9 +519,12 @@ public sealed class ListCopyService : IListCopyService
             ? v
             : 0d;
 
+    private sealed record LookupFieldInfo(string FieldName, Guid SourceLookupListId);
+
     private sealed record FieldPlan(
         IReadOnlyList<string> SimpleFields,
         IReadOnlyList<string> UserFields,
+        IReadOnlyList<LookupFieldInfo> LookupFields,
         IReadOnlyList<string> SkippedComplex,
         IReadOnlyDictionary<string, IField> TargetFieldsByName);
 }
