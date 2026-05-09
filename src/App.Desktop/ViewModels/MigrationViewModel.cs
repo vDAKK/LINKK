@@ -20,6 +20,7 @@ public partial class MigrationViewModel : ViewModelBase
     private readonly IListDependencyAnalyzer _depAnalyzer;
     private readonly IPermissionsCopyService _permissions;
     private readonly ISiteSchemaCopyService _siteSchema;
+    private readonly ISitePagesCopyService _sitePages;
     private readonly IJobStore _jobStore;
     private readonly AssessmentViewModel _assessment;
     private readonly MappingsViewModel _mappingsVm;
@@ -51,7 +52,17 @@ public partial class MigrationViewModel : ViewModelBase
     [ObservableProperty] private bool _copySitePermissions;
     [ObservableProperty] private bool _copySiteColumns = true;
     [ObservableProperty] private bool _copySiteContentTypes = true;
-    [ObservableProperty] private bool _copySiteNavigation = true;
+    [ObservableProperty] private bool _copySiteGroups = true;
+    [ObservableProperty] private bool _copySiteBranding = true;
+    [ObservableProperty] private bool _copyModernPages;
+    [ObservableProperty] private bool _copySubSites;
+    // CopySiteNavigation default is FALSE: PnP.Core 1.13's Web.Navigation
+    // LoadAsync emits an unresolved {Id} REST URL that, even when caught,
+    // leaves the shared PnPContext in a state where subsequent Web.* calls
+    // (= every list copy that follows) fail with the same "Unresolved tokens"
+    // error. Until we have a stable nav-copy path (likely RawRequestAsync or
+    // a context-isolated helper) this stays opt-in with a warning.
+    [ObservableProperty] private bool _copySiteNavigation;
     [ObservableProperty] private int _maxItems = 1000;
     [ObservableProperty] private string _conflictPolicy = "Skip";
     [ObservableProperty] private double _percentComplete;
@@ -65,6 +76,22 @@ public partial class MigrationViewModel : ViewModelBase
     [ObservableProperty] private string _filterText = "";
     [ObservableProperty] private string _selectionSummary = "0 sélectionnée(s)";
     [ObservableProperty] private string _runEstimate = "";
+    [ObservableProperty] private MigrationStep _currentStep = MigrationStep.Selection;
+
+    /// <summary>True on the very first wizard step — hides the Précédent button.</summary>
+    public bool IsFirstStep => CurrentStep == MigrationStep.Selection;
+
+    /// <summary>True on the very last wizard step — hides the Suivant button (the Lancer button takes over there).</summary>
+    public bool IsLastStep => CurrentStep == MigrationStep.Launch;
+
+    /// <summary>
+    /// Drives the ProgressBar's <c>IsIndeterminate</c>: true while migration is
+    /// running but no per-item progress has been reported yet (= during the
+    /// site-level steps + first item enqueue), so the bar shows the moving stripes
+    /// animation instead of looking frozen at 0%. Flips to false (= determinate)
+    /// as soon as items start reporting actual progress.
+    /// </summary>
+    public bool IsProgressIndeterminate => IsMigrating && PercentComplete < 1.0;
 
     /// <summary>Master collection of every source list/library returned by Discovery.</summary>
     public ObservableCollection<SelectableListItemViewModel> SourceLists { get; } = [];
@@ -85,6 +112,7 @@ public partial class MigrationViewModel : ViewModelBase
         IListDependencyAnalyzer depAnalyzer,
         IPermissionsCopyService permissions,
         ISiteSchemaCopyService siteSchema,
+        ISitePagesCopyService sitePages,
         IJobStore jobStore,
         AssessmentViewModel assessment,
         MappingsViewModel mappings,
@@ -96,6 +124,7 @@ public partial class MigrationViewModel : ViewModelBase
         _depAnalyzer = depAnalyzer;
         _permissions = permissions;
         _siteSchema = siteSchema;
+        _sitePages = sitePages;
         _jobStore = jobStore;
         _assessment = assessment;
         _mappingsVm = mappings;
@@ -429,6 +458,8 @@ public partial class MigrationViewModel : ViewModelBase
         if (e.PropertyName == nameof(SelectableListItemViewModel.IsSelected))
         {
             UpdateSelectionSummary();
+            // Step 1 → Step 2 enable/disable depends on whether anything is checked.
+            GoNextStepCommand.NotifyCanExecuteChanged();
             _ = OnSelectionChangedAsync();
         }
         else if (e.PropertyName == nameof(SelectableListItemViewModel.CopyItems))
@@ -571,21 +602,119 @@ public partial class MigrationViewModel : ViewModelBase
             }
         }
 
-        // Site navigation — top bar + quick launch. Best done at the end of the
-        // site-shell phase so the lists have already been created and their
-        // links resolve. URLs pointing inside the source site root are
-        // rewritten to the target site root.
+        // Site navigation — disabled by default in this version. PnP.Core 1.13's
+        // Web.Navigation LoadAsync emits an unresolved {Id} token that poisons
+        // the shared context. The service itself is a no-op stub for now; user
+        // toggle stays available so when the API is fixed in Phase 7.4 we just
+        // flip the default back on.
         if (CopySiteNavigation)
+        {
+            AppendLog("⚠ Copie de navigation activée mais désactivée dans cette version (limitation PnP.Core 1.13). À ré-activer en Phase 7.4.");
+        }
+
+        // Site groups — replicates custom SP groups to target. OOB groups
+        // (Owners/Members/Visitors and the publishing/approval/etc. groups)
+        // are skipped. Membership is NOT copied here — the existing user-
+        // mapping flow handles that via the role-assignment copy step.
+        if (CopySiteGroups)
         {
             try
             {
-                var navResult = await _siteSchema.CopyNavigationAsync(_source, _target, _cts.Token).ConfigureAwait(true);
-                AppendLog($"Navigation: top {navResult.TopNodesCreated} créés / {navResult.TopNodesAlreadyPresent} présents, quick-launch {navResult.QuickLaunchNodesCreated} créés / {navResult.QuickLaunchNodesAlreadyPresent} présents, {navResult.Failed} échec(s).");
+                var groupResult = await _siteSchema.CopySiteGroupsAsync(_source, _target, _cts.Token).ConfigureAwait(true);
+                AppendLog($"Site groups: {groupResult.GroupsCreated} créés, {groupResult.GroupsAlreadyPresent} déjà présents, {groupResult.GroupsSkippedOob} OOB ignorés, {groupResult.GroupsFailed} échec(s).");
+                foreach (var err in groupResult.Errors.Take(3))
+                {
+                    AppendLog($"  ! {err}");
+                }
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Navigation copy failed — site nav will be left as the target's default.");
-                AppendLog($"⚠ Copie de la navigation échouée : {ex.Message}");
+                _logger.LogWarning(ex, "Site groups copy failed — continuing without them.");
+                AppendLog($"⚠ Copie des groupes de site échouée : {ex.Message}");
+            }
+        }
+
+        // Modern client-side pages — Phase 7.7. OFF by default because the
+        // current implementation only carries Text web parts faithfully; non-text
+        // web parts (Hero, News, Image, custom SPFx) are dropped with a placeholder
+        // and the user might prefer to keep their target pages untouched until
+        // we close that gap.
+        if (CopyModernPages)
+        {
+            try
+            {
+                var pageResult = await _sitePages.CopyModernPagesAsync(_source, _target, _cts.Token).ConfigureAwait(true);
+                AppendLog($"Pages modernes : {pageResult.PagesCreated} créées, {pageResult.PagesAlreadyPresent} déjà présentes, {pageResult.PagesFailed} échec(s) — {pageResult.TextBlocksCopied} bloc(s) texte, {pageResult.WebPartsCopied} web part(s) copié(s), {pageResult.WebPartsSkipped} skippé(s).");
+                if (pageResult.WebPartsSkipped > 0)
+                {
+                    AppendLog($"  ↳ Web parts skippés : composant non disponible sur le tenant cible (typique : SPFx custom non déployé). Un placeholder textuel est posé à leur emplacement.");
+                }
+                foreach (var err in pageResult.Errors.Take(3))
+                {
+                    AppendLog($"  ! {err}");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Modern page copy failed.");
+                AppendLog($"⚠ Copie des pages modernes échouée : {ex.Message}");
+            }
+        }
+
+        // Sub-sites — Phase 7.8 opt-in. Creates empty shells (Title/URL/template)
+        // matching the source's sub-webs. Their CONTENT is not recursively copied
+        // here; the user gets the URL list to re-run a migration against each.
+        if (CopySubSites)
+        {
+            try
+            {
+                var subResult = await _siteSchema.CopySubSitesAsync(_source, _target, _cts.Token).ConfigureAwait(true);
+                AppendLog($"Sous-sites : {subResult.SubSitesCreated} créés, {subResult.SubSitesAlreadyPresent} déjà présents, {subResult.SubSitesFailed} échec(s).");
+                if (subResult.ContentToMigrateSeparately.Count > 0)
+                {
+                    AppendLog($"  ↳ Pour migrer le contenu de chaque sous-site, lance une migration séparée avec la source pointant sur :");
+                    foreach (var url in subResult.ContentToMigrateSeparately.Take(10))
+                    {
+                        AppendLog($"      • {url}");
+                    }
+                    if (subResult.ContentToMigrateSeparately.Count > 10)
+                    {
+                        AppendLog($"      … {subResult.ContentToMigrateSeparately.Count - 10} autre(s) — tous listés dans le rapport CSV.");
+                    }
+                }
+                foreach (var err in subResult.Errors.Take(3))
+                {
+                    AppendLog($"  ! {err}");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Sub-sites copy failed.");
+                AppendLog($"⚠ Copie des sous-sites échouée : {ex.Message}");
+            }
+        }
+
+        // Site branding — header layout, header emphasis, site logo, megamenu /
+        // quick-launch toggles. Pure cosmetic but key for "site identique" feel.
+        // Tenant custom themes are NOT copied (would need SP admin API).
+        if (CopySiteBranding)
+        {
+            try
+            {
+                var brandResult = await _siteSchema.CopySiteBrandingAsync(_source, _target, _cts.Token).ConfigureAwait(true);
+                if (brandResult.AppliedProperties.Count > 0)
+                {
+                    AppendLog($"Branding du site : {brandResult.AppliedProperties.Count} propriété(s) appliquée(s) ({string.Join(", ", brandResult.AppliedProperties)}).");
+                }
+                if (brandResult.SkippedProperties.Count > 0)
+                {
+                    AppendLog($"  ↳ skippées (non-chargées côté source) : {string.Join(", ", brandResult.SkippedProperties)}");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Site branding copy failed — target keeps its visual defaults.");
+                AppendLog($"⚠ Copie du branding échouée : {ex.Message}");
             }
         }
 
@@ -695,6 +824,10 @@ public partial class MigrationViewModel : ViewModelBase
         // alongside multi-list runs, with a uniform schema.
         await WriteJobReportAsync(job, [new NamedListCopyResult(selectable.Item.ListId!.Value, selectable.Title, result)]).ConfigureAwait(true);
         AppendLog($"Items copied: {result.ItemsCopied}, failed: {result.ItemsFailed}, skipped: {result.ItemsSkipped}, duration: {result.Duration:g}");
+        if (result.FieldsCreated > 0 || result.FieldsFailed > 0 || result.FieldsSkipped > 0)
+        {
+            AppendLog($"Schéma : {result.FieldsCreated} colonne(s) créée(s), {result.FieldsSkipped} skippée(s), {result.FieldsFailed} échec(s).");
+        }
         if (result.ColumnFormattersCopied > 0 || result.ViewsCopied > 0)
         {
             AppendLog($"Schema extras: {result.ColumnFormattersCopied} column formatter(s), {result.ViewsCopied} view(s) replayed.");
@@ -766,6 +899,14 @@ public partial class MigrationViewModel : ViewModelBase
         foreach (var lr in result.ListResults)
         {
             AppendLog($"  • {lr.Title}: copied={lr.Result.ItemsCopied} failed={lr.Result.ItemsFailed} duration={lr.Result.Duration:g}");
+            if (lr.Result.FieldsCreated > 0 || lr.Result.FieldsFailed > 0)
+            {
+                AppendLog($"      schéma: {lr.Result.FieldsCreated} colonne(s) créée(s), {lr.Result.FieldsFailed} échec(s)");
+            }
+            if (lr.Result.ViewsCopied > 0 || lr.Result.ColumnFormattersCopied > 0)
+            {
+                AppendLog($"      extras: {lr.Result.ViewsCopied} vue(s), {lr.Result.ColumnFormattersCopied} formatter(s)");
+            }
             foreach (var err in lr.Result.Errors.Take(3))
             {
                 AppendLog($"      ! {err}");
@@ -797,7 +938,21 @@ public partial class MigrationViewModel : ViewModelBase
 
         if (CopyListPermissions || CopyItemPermissions)
         {
-            var targetItems = await _discovery.EnumerateListsAsync(job.Target, cancellationToken).ConfigureAwait(true);
+            // EnumerateListsAsync on the target can throw on PnP.Core 1.13 enum
+            // deserialization quirks (e.g. "FORMS" template). The discovery service
+            // already has a fallback path, but if even that fails we don't want the
+            // permissions step to torch the whole migration as FATAL — log and skip.
+            IReadOnlyList<DiscoveredItem> targetItems;
+            try
+            {
+                targetItems = await _discovery.EnumerateListsAsync(job.Target, cancellationToken).ConfigureAwait(true);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not enumerate target lists for permissions step — skipping list/item permissions.");
+                AppendLog($"⚠ Permissions skippées : impossible d'énumérer les listes cible ({ex.Message}).");
+                return;
+            }
             foreach (var s in selected)
             {
                 if (s.Item.ListId is not Guid srcId)
@@ -835,6 +990,54 @@ public partial class MigrationViewModel : ViewModelBase
     private void Cancel()
     {
         _cts?.Cancel();
+    }
+
+    /// <summary>Move to the next wizard step. Bound to "Suivant" buttons.</summary>
+    [RelayCommand(CanExecute = nameof(CanGoNextStep))]
+    private void GoNextStep()
+    {
+        CurrentStep = CurrentStep switch
+        {
+            MigrationStep.Selection => MigrationStep.SiteStructure,
+            MigrationStep.SiteStructure => MigrationStep.Content,
+            MigrationStep.Content => MigrationStep.Permissions,
+            MigrationStep.Permissions => MigrationStep.Launch,
+            _ => CurrentStep,
+        };
+    }
+
+    /// <summary>Move to the previous wizard step. Bound to "Précédent" buttons.</summary>
+    [RelayCommand(CanExecute = nameof(CanGoPreviousStep))]
+    private void GoPreviousStep()
+    {
+        CurrentStep = CurrentStep switch
+        {
+            MigrationStep.SiteStructure => MigrationStep.Selection,
+            MigrationStep.Content => MigrationStep.SiteStructure,
+            MigrationStep.Permissions => MigrationStep.Content,
+            MigrationStep.Launch => MigrationStep.Permissions,
+            _ => CurrentStep,
+        };
+    }
+
+    private bool CanGoNextStep() =>
+        CurrentStep switch
+        {
+            // Step 1 → 2 requires at least one selection (otherwise the user has nothing to migrate).
+            MigrationStep.Selection => SourceLists.Any(s => s.IsSelected),
+            // Steps 2-4 are always allowed forward; only the Launch step has no Next.
+            MigrationStep.SiteStructure or MigrationStep.Content or MigrationStep.Permissions => true,
+            _ => false,
+        };
+
+    private bool CanGoPreviousStep() => CurrentStep != MigrationStep.Selection;
+
+    partial void OnCurrentStepChanged(MigrationStep value)
+    {
+        OnPropertyChanged(nameof(IsFirstStep));
+        OnPropertyChanged(nameof(IsLastStep));
+        GoNextStepCommand.NotifyCanExecuteChanged();
+        GoPreviousStepCommand.NotifyCanExecuteChanged();
     }
 
     /// <summary>
@@ -969,10 +1172,30 @@ public partial class MigrationViewModel : ViewModelBase
     {
         RunMigrationCommand.NotifyCanExecuteChanged();
         CancelCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(IsProgressIndeterminate));
+    }
+
+    partial void OnPercentCompleteChanged(double value)
+    {
+        OnPropertyChanged(nameof(IsProgressIndeterminate));
     }
 
     partial void OnIsLoadingListsChanged(bool value)
     {
         LoadSourceListsCommand.NotifyCanExecuteChanged();
     }
+}
+
+/// <summary>
+/// Steps of the migration wizard. The order is fixed; each step shows only its
+/// own options to keep the page focused. The user navigates with Précédent /
+/// Suivant on each step; the final step exposes the Lancer button + journal.
+/// </summary>
+public enum MigrationStep
+{
+    Selection,
+    SiteStructure,
+    Content,
+    Permissions,
+    Launch,
 }

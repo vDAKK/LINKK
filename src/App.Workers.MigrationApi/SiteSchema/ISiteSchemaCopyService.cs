@@ -31,6 +31,33 @@ public sealed record SiteNavigationCopyResult
     public IReadOnlyList<string> Errors { get; init; } = [];
 }
 
+public sealed record SiteGroupsCopyResult
+{
+    public required int GroupsCreated { get; init; }
+    public int GroupsAlreadyPresent { get; init; }
+    public int GroupsSkippedOob { get; init; }
+    public int GroupsFailed { get; init; }
+    public IReadOnlyList<string> Errors { get; init; } = [];
+}
+
+public sealed record SiteBrandingCopyResult
+{
+    public required IReadOnlyList<string> AppliedProperties { get; init; }
+    public IReadOnlyList<string> SkippedProperties { get; init; } = [];
+    public IReadOnlyList<string> Errors { get; init; } = [];
+}
+
+public sealed record SubSitesCopyResult
+{
+    public required int SubSitesCreated { get; init; }
+    public int SubSitesAlreadyPresent { get; init; }
+    public int SubSitesFailed { get; init; }
+    /// <summary>URLs of source sub-sites whose content the user still has to migrate
+    /// separately (pointing the source to the sub-site URL and re-running).</summary>
+    public IReadOnlyList<string> ContentToMigrateSeparately { get; init; } = [];
+    public IReadOnlyList<string> Errors { get; init; } = [];
+}
+
 public interface ISiteSchemaCopyService
 {
     /// <summary>
@@ -68,6 +95,50 @@ public interface ISiteSchemaCopyService
     /// links land on the migrated lists, not the source ones.
     /// </summary>
     Task<SiteNavigationCopyResult> CopyNavigationAsync(
+        TenantConnection source,
+        TenantConnection target,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Replicates source web's custom SharePoint groups onto target. OOB groups
+    /// (Owners / Members / Visitors auto-created on every site, plus the publishing /
+    /// approval / hierarchy management groups SP adds when those features are
+    /// activated) are skipped — they already exist on the target's equivalent.
+    ///
+    /// Group MEMBERSHIP is not copied here: it would need the per-job User mapping
+    /// table which is the responsibility of the existing PermissionsCopyService /
+    /// MappingService. This step focuses on creating the empty groups so role
+    /// assignments downstream can attach to them by name.
+    /// </summary>
+    Task<SiteGroupsCopyResult> CopySiteGroupsAsync(
+        TenantConnection source,
+        TenantConnection target,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Mirrors the visual branding of the source site onto target — header layout
+    /// (Standard / Compact), header emphasis (Light / Soft / Strong / Dark), site
+    /// logo URL, megamenu and quick-launch toggles, hide-title-in-header. Tenant-
+    /// scoped custom themes (color palettes uploaded via <c>Add-SPOTheme</c>)
+    /// require the SP admin API and are out of scope here — only the page-chrome
+    /// settings exposed on <c>IWeb</c> are copied.
+    /// Each property is applied through its own try/catch so a failure on one
+    /// property doesn't take the others down with it.
+    /// </summary>
+    Task<SiteBrandingCopyResult> CopySiteBrandingAsync(
+        TenantConnection source,
+        TenantConnection target,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Detects sub-sites under the source web and creates matching empty shells
+    /// under the target web (same Title / URL slug / WebTemplate / Language).
+    /// CONTENT (lists, pages, sub-sub-sites) is NOT recursively copied here —
+    /// that would require a fresh PnPContext per sub-site and re-running the
+    /// whole migration pipeline. The user gets the URL of each sub-site to
+    /// re-run a migration against.
+    /// </summary>
+    Task<SubSitesCopyResult> CopySubSitesAsync(
         TenantConnection source,
         TenantConnection target,
         CancellationToken cancellationToken);

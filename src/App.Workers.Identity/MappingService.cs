@@ -40,6 +40,20 @@ public sealed class MappingService : IMappingService
             return 0;
         }
 
+        // Pre-load source SiteUsers so we can resolve IFieldUserValue.LookupId →
+        // LoginName ourselves. Touching IFieldUserValue.Principal directly throws
+        // "Property Principal was not yet loaded" — same issue we already fixed in
+        // ListCopyService. Resolve through the cached collection by Id instead.
+        try
+        {
+            await sourceCtx.Web.LoadAsync(w => w.SiteUsers.QueryProperties(
+                u => u.Id, u => u.LoginName, u => u.Mail, u => u.Title)).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to pre-load source SiteUsers; principal scan will fall back to display names.");
+        }
+
         await list.LoadItemsByCamlQueryAsync("<View Scope='RecursiveAll'><RowLimit>5000</RowLimit></View>").ConfigureAwait(false);
 
         var unique = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -49,7 +63,7 @@ public sealed class MappingService : IMappingService
             foreach (var fieldName in userFields)
             {
                 var raw = item[fieldName];
-                ExtractPrincipals(raw, unique);
+                ExtractPrincipals(raw, unique, sourceCtx);
             }
         }
 
@@ -143,7 +157,7 @@ public sealed class MappingService : IMappingService
         }, cancellationToken).ConfigureAwait(false);
     }
 
-    private static void ExtractPrincipals(object? value, IDictionary<string, string> into)
+    private static void ExtractPrincipals(object? value, IDictionary<string, string> into, PnP.Core.Services.PnPContext sourceCtx)
     {
         if (value is null)
         {
@@ -153,14 +167,14 @@ public sealed class MappingService : IMappingService
         switch (value)
         {
             case IFieldUserValue u:
-                AddUser(u, into);
+                AddUser(u, into, sourceCtx);
                 break;
             case IFieldValueCollection collection:
                 foreach (var v in collection.Values)
                 {
                     if (v is IFieldUserValue uu)
                     {
-                        AddUser(uu, into);
+                        AddUser(uu, into, sourceCtx);
                     }
                 }
                 break;
@@ -169,17 +183,36 @@ public sealed class MappingService : IMappingService
                 {
                     if (v is IFieldUserValue uu)
                     {
-                        AddUser(uu, into);
+                        AddUser(uu, into, sourceCtx);
                     }
                 }
                 break;
         }
     }
 
-    private static void AddUser(IFieldUserValue u, IDictionary<string, string> into)
+    private static void AddUser(IFieldUserValue u, IDictionary<string, string> into, PnP.Core.Services.PnPContext sourceCtx)
     {
-        // PnP returns LookupValue (display) + LookupId (site user id) + a few claim-formatted variants.
-        var key = u.Principal?.LoginName ?? u.LookupValue;
+        // Resolve via cached source SiteUsers (loaded before iteration). Touching
+        // u.Principal directly throws "Property Principal was not yet loaded" —
+        // PnP.Core 1.13 doesn't hydrate the nested entity for items returned from
+        // CAML queries. The lookup-by-LookupId path avoids that entirely.
+        string? key = null;
+        if (u.LookupId > 0)
+        {
+            try
+            {
+                var su = sourceCtx.Web.SiteUsers.AsEnumerable().FirstOrDefault(x => x.Id == u.LookupId);
+                if (su is not null)
+                {
+                    key = !string.IsNullOrEmpty(su.LoginName) ? su.LoginName : su.Mail;
+                }
+            }
+            catch
+            {
+                // Fall through to LookupValue below.
+            }
+        }
+        key ??= u.LookupValue;
         if (string.IsNullOrEmpty(key))
         {
             return;

@@ -28,13 +28,39 @@ public sealed class DiscoveryService : IDiscoveryService
     public async Task<IReadOnlyList<DiscoveredItem>> EnumerateListsAsync(TenantConnection connection, CancellationToken cancellationToken)
     {
         var ctx = await _contexts.GetOrCreateAsync(connection, cancellationToken).ConfigureAwait(false);
-        await ctx.Web.LoadAsync(w => w.Lists.QueryProperties(
-            l => l.Id,
-            l => l.Title,
-            l => l.ItemCount,
-            l => l.TemplateType,
-            l => l.Hidden,
-            l => l.HasUniqueRoleAssignments)).ConfigureAwait(false);
+
+        // Two-tier load: full property set first, fall back to a minimal one if
+        // PnP.Core 1.13 chokes on enum deserialization (e.g. "Requested value
+        // 'FORMS' was not found" when a list returns a non-standard template/base
+        // type). The minimal load drops every enum so the caller still gets a
+        // populated list — just with default Template/HasUniqueRoleAssignments.
+        try
+        {
+            await ctx.Web.LoadAsync(w => w.Lists.QueryProperties(
+                l => l.Id,
+                l => l.Title,
+                l => l.ItemCount,
+                l => l.TemplateType,
+                l => l.Hidden,
+                l => l.HasUniqueRoleAssignments)).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex,
+                "Full-property list enumeration failed (likely PnP.Core 1.13 enum deserialization). Retrying with a minimal property set so the user still sees the lists.");
+            try
+            {
+                await ctx.Web.LoadAsync(w => w.Lists.QueryProperties(
+                    l => l.Id,
+                    l => l.Title,
+                    l => l.Hidden)).ConfigureAwait(false);
+            }
+            catch (Exception ex2)
+            {
+                _logger.LogError(ex2, "Minimal list enumeration also failed — returning empty.");
+                return [];
+            }
+        }
 
         // Build a lightweight client-side URL hint from the connection's site URL +
         // the list title. PnP.Core 1.13's expression visitor doesn't cleanly load

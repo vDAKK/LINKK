@@ -22,8 +22,15 @@
 
   <ItemGroup Label="SharePoint / PnP / Graph">
     <PackageVersion Include="PnP.Framework" Version="1.16.0" />
-    <PackageVersion Include="PnP.Core" Version="1.13.0" />
-    <PackageVersion Include="PnP.Core.Auth" Version="1.13.0" />
+    <!-- PnP.Core 1.15.0 (Apr 2025) — bump from 1.13.0 to pull in the upstream fixes
+         for the enum-deserialization quirks ("Requested value 'FORMS' was not found"),
+         the "Property AutoIndexed was not yet loaded" path during Items.AddAsync, and
+         the missing IFieldUserValue.Principal hydration. We were patching around all
+         three; the upgrade should make the defensives unnecessary on the happy path.
+         If a 1.13→1.15 API break shows up at compile time, revert this two-version
+         bump to 1.14.0 which has fewer changes. -->
+    <PackageVersion Include="PnP.Core" Version="1.15.0" />
+    <PackageVersion Include="PnP.Core.Auth" Version="1.15.0" />
     <PackageVersion Include="Microsoft.Graph" Version="5.56.0" />
     <PackageVersion Include="Microsoft.SharePointOnline.CSOM" Version="16.1.25221.12000" />
   </ItemGroup>

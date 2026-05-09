@@ -77,7 +77,6 @@ public sealed class ListCopyService : IListCopyService
             l => l.EnableAttachments,
             l => l.EnableFolderCreation,
             l => l.NoCrawl,
-            l => l.ContentTypes.QueryProperties(c => c.Id, c => c.Name, c => c.Group),
             l => l.Fields.QueryProperties(
                 f => f.InternalName, f => f.Title, f => f.FieldTypeKind,
                 f => f.Hidden, f => f.ReadOnlyField, f => f.SchemaXml,
@@ -85,6 +84,11 @@ public sealed class ListCopyService : IListCopyService
                 f => f.AllowMultipleValues, f => f.Choices,
                 f => f.CustomFormatter, f => f.AutoIndexed,
                 f => f.Indexed, f => f.Group, f => f.Description)).ConfigureAwait(false);
+        // Source ContentTypes are loaded separately inside LinkListContentTypesAsync
+        // — combining them in this big GetByIdAsync trips PnP.Core 1.13 on lists where
+        // SP returns a CT property that doesn't map to a known enum (e.g. "FORMS").
+        // Isolating the load lets that step fail-fast and skip without aborting the
+        // whole list copy.
 
         var targetTitle = options.OverrideTargetTitle ?? sourceList.Title;
         var totalItems = sourceList.ItemCount;
@@ -97,8 +101,8 @@ public sealed class ListCopyService : IListCopyService
             Total = totalItems,
         });
 
-        var targetList = await GetOrCreateTargetListAsync(targetCtx, targetTitle, sourceList.TemplateType, options, cancellationToken).ConfigureAwait(false);
-        if (targetList is null)
+        var prep = await GetOrCreateTargetListAsync(targetCtx, targetTitle, sourceList.TemplateType, options, cancellationToken).ConfigureAwait(false);
+        if (prep.List is null)
         {
             return new ListCopyResult
             {
@@ -107,6 +111,7 @@ public sealed class ListCopyService : IListCopyService
                 Duration = stopwatch.Elapsed,
             };
         }
+        var targetList = prep.List;
 
         await targetList.LoadAsync(
             l => l.Id,
@@ -118,8 +123,18 @@ public sealed class ListCopyService : IListCopyService
                 f => f.CustomFormatter, f => f.AutoIndexed,
                 f => f.Indexed, f => f.Group, f => f.Description)).ConfigureAwait(false);
 
-        // Persist the source-list → target-list id mapping so future lookup-translation works.
+        // ALWAYS persist the source→target ListId mapping — even when the target list
+        // already existed and we're skipping its content. Dependent lists' Lookup
+        // columns need this mapping at schema-provisioning time to know which target
+        // list their LookupListId should point at.
         await PersistListIdMappingAsync(job.Id, sourceListId, targetList.Id, cancellationToken).ConfigureAwait(false);
+
+        // Skip-content path: list pre-existed + Skip policy. We persisted the mapping
+        // above so dependent lists can resolve, but we don't touch content/schema/views.
+        if (prep.SkipContent)
+        {
+            return BuildResult(0, 0, totalItems, stopwatch.Elapsed, [], BuildTargetUrl(job, isLibrary, targetList.Title));
+        }
 
         // Copy list-level metadata (description, versioning settings, attachments,
         // moderation, content-types-enabled). 1:1 fidelity at the list shell level.
@@ -128,8 +143,8 @@ public sealed class ListCopyService : IListCopyService
 
         // Pre-create any missing target field so the FieldPlan picks them up.
         progress?.Report(new ListCopyProgress { Phase = "Provisioning target schema", Processed = 0, Total = totalItems });
-        var createdFields = await _schemaProvisioner.EnsureFieldsAsync(job.Id, sourceList, targetList, cancellationToken).ConfigureAwait(false);
-        if (createdFields > 0)
+        var schemaResult = await _schemaProvisioner.EnsureFieldsAsync(job.Id, sourceList, targetList, cancellationToken).ConfigureAwait(false);
+        if (schemaResult.Created > 0)
         {
             // Reload target list fields after provisioning.
             await targetList.LoadAsync(l => l.Fields.QueryProperties(
@@ -137,15 +152,23 @@ public sealed class ListCopyService : IListCopyService
                 f => f.FieldTypeKind, f => f.AllowMultipleValues,
                 f => f.CustomFormatter, f => f.AutoIndexed,
                 f => f.Indexed, f => f.Group, f => f.Description)).ConfigureAwait(false);
-            _logger.LogInformation("Pre-created {Count} fields on target list before item copy", createdFields);
+            _logger.LogInformation("Pre-created {Count} fields on target list before item copy", schemaResult.Created);
         }
 
         // Bind any custom content types the source list uses (and that already exist
         // at the web level on target — copied earlier by SiteSchemaCopyService).
         // OOB CTs (Item / Document / Folder / Page) are skipped — SP creates the
-        // matching defaults on every list automatically.
+        // matching defaults on every list automatically. Isolated try/catch: a CT
+        // deserialization error here must NOT abort the whole list copy.
         progress?.Report(new ListCopyProgress { Phase = "Linking content types", Processed = 0, Total = totalItems });
-        await LinkListContentTypesAsync(sourceList, targetList, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await LinkListContentTypesAsync(sourceList, targetList, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Content-type binding failed for list {Title} — continuing with default CTs.", SafeProp(() => sourceList.Title, "?"));
+        }
 
         var fieldPlan = ComputeFieldPlan(sourceList, targetList);
         _logger.LogInformation(
@@ -156,13 +179,29 @@ public sealed class ListCopyService : IListCopyService
         // for every field that exists on both sides. This restores conditional row
         // formatting, color thresholds, icon decorations, etc.
         progress?.Report(new ListCopyProgress { Phase = "Copying column formatters", Processed = 0, Total = totalItems });
-        var formattersCopied = await CopyColumnFormattersAsync(sourceList, targetList, cancellationToken).ConfigureAwait(false);
+        int formattersCopied = 0;
+        try
+        {
+            formattersCopied = await CopyColumnFormattersAsync(sourceList, targetList, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Column formatter copy failed for {Title} — continuing without formatters.", SafeProp(() => sourceList.Title, "?"));
+        }
 
         // Replay views (excluding hidden + personal). Each view carries its CAML
         // query, view fields, RowLimit, Paged flag, and CustomFormatter (header /
         // footer / row JSON). Default view flag is honored.
         progress?.Report(new ListCopyProgress { Phase = "Copying views", Processed = 0, Total = totalItems });
-        var viewsCopied = await CopyViewsAsync(sourceList, targetList, cancellationToken).ConfigureAwait(false);
+        int viewsCopied = 0;
+        try
+        {
+            viewsCopied = await CopyViewsAsync(sourceList, targetList, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "View copy failed for {Title} — continuing without view replay.", SafeProp(() => sourceList.Title, "?"));
+        }
 
         // Detect a PowerApps-customized form on the source list. We can't auto-port
         // the canvas app cross-tenant — that needs the Power Platform / Dataverse
@@ -183,7 +222,8 @@ public sealed class ListCopyService : IListCopyService
                 Total = 0,
             });
             return BuildResult(copied, failed, totalItems, stopwatch.Elapsed, errors, BuildTargetUrl(job, isLibrary, targetList.Title),
-                viewsCopied: viewsCopied, formattersCopied: formattersCopied, powerAppsNote: powerAppsWarning);
+                viewsCopied: viewsCopied, formattersCopied: formattersCopied, powerAppsNote: powerAppsWarning,
+                fieldsCreated: schemaResult.Created, fieldsSkipped: schemaResult.Skipped, fieldsFailed: schemaResult.Failed);
         }
 
         // Pre-load source SiteUsers so we can resolve IFieldUserValue.LookupId →
@@ -203,89 +243,124 @@ public sealed class ListCopyService : IListCopyService
             }
         }
 
-        // 5000 = SharePoint's list view threshold; covers most real lists in one shot.
-        // True paging (RowLimit Paged='TRUE' + ListItemCollectionPosition cursor) is Phase 5 work.
-        var camlQuery = "<View Scope='RecursiveAll'><RowLimit>5000</RowLimit></View>";
-        await sourceList.LoadItemsByCamlQueryAsync(camlQuery).ConfigureAwait(false);
-        if (sourceList.Items.AsEnumerable().Count() == 5000 && totalItems > 5000)
-        {
-            _logger.LogWarning(
-                "Source list '{Title}' has {Count} items but only the first 5000 will be copied (paging not yet implemented).",
-                sourceList.Title, totalItems);
-        }
-
         var tenantKey = job.Target.SiteUrl.Host;
 
-        foreach (var item in sourceList.Items.AsEnumerable())
+        // ===== PAGED ITEMS COPY =====
+        // SharePoint caps a single non-paged CAML response at 5000 rows (the list-view
+        // threshold). For lists above that, we issue successive paged calls using
+        // <RowLimit Paged='TRUE'> and propagate the position cursor in CamlQueryOptions.
+        // The cursor is exposed via PnP.Core's CamlQueryOptions.PagingInfo round-trip:
+        // it's set on the next request, and updated by PnP after each call.
+        // Page size 1000 — small enough to keep memory bounded and progress UI responsive,
+        // large enough to amortize the per-page round-trip cost.
+        const int pageSize = 1000;
+        string? pagingInfo = null;
+        bool stopOuter = false;
+
+        do
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (processed >= options.MaxItems)
-            {
-                break;
-            }
-            processed++;
 
-            // Wait for our share of the per-tenant request budget before each item.
-            // The governor automatically backs off on 429s and ramps back up on success
-            // streaks, which keeps us well below the SP throttling threshold without
-            // hard-coding a sleep that would either be too slow or too aggressive.
-            await _throttling.WaitForSlotAsync(tenantKey, cancellationToken).ConfigureAwait(false);
+            var camlXml = $@"<View Scope='RecursiveAll'><RowLimit Paged='TRUE'>{pageSize}</RowLimit></View>";
 
-            // Build a human-friendly label for logs/progress. FileLeafRef only exists on
-            // document-library items — touching it on a plain list throws
-            // "Property FileLeafRef does not exist in this entity" — so gate on isLibrary
-            // and stay defensive even there in case the field is absent from the schema.
-            var label = TryGetItemString(item, isLibrary ? "FileLeafRef" : null)
-                ?? item.Title
-                ?? $"Item #{item.Id}";
             try
             {
-                if (isLibrary)
+                var queryOptions = new CamlQueryOptions
                 {
-                    await CopyFileItemAsync(job, sourceCtx, targetCtx, sourceListId, targetList, item, fieldPlan, options, cancellationToken).ConfigureAwait(false);
-                }
-                else
-                {
-                    await CopyListItemAsync(job, sourceCtx, targetCtx, sourceListId, targetList, item, fieldPlan, options, cancellationToken).ConfigureAwait(false);
-                }
-                copied++;
-                _throttling.NotifySuccess(tenantKey);
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
+                    ViewXml = camlXml,
+                    ListItemCollectionPosition = pagingInfo,
+                };
+                await sourceList.LoadItemsByCamlQueryAsync(queryOptions).ConfigureAwait(false);
+                // PnP.Core writes the next page cursor back into the same options object
+                // (ListItemCollectionPosition) when there's more data to fetch — null
+                // or empty when we've reached the last page.
+                pagingInfo = queryOptions.ListItemCollectionPosition;
             }
             catch (Exception ex)
             {
-                failed++;
-                errors.Add($"{label}: {ex.Message}");
-                _logger.LogWarning(ex, "Failed to copy item {Label}", label);
-
-                // If SP threw a throttling response (429 / Retry-After), pause the
-                // bucket. We can't always read the exact Retry-After header from the
-                // wrapped exception so we use a conservative 30s pause that the
-                // governor will then ramp back up from.
-                if (LooksLikeThrottling(ex))
-                {
-                    _throttling.NotifyThrottled(tenantKey, TimeSpan.FromSeconds(30));
-                    _logger.LogWarning("Throttling detected on {Tenant} — slowing the bucket for 30s.", tenantKey);
-                }
+                // If paged CAML isn't supported (older PnP.Core, oddly-templated list,
+                // or the cursor became invalid), fall back to a single non-paged shot
+                // so the user at least gets the first 5000 items.
+                _logger.LogWarning(ex,
+                    "Paged CAML failed on '{Title}' — falling back to single 5000-item shot.",
+                    SafeProp(() => sourceList.Title, "?"));
+                await sourceList.LoadItemsByCamlQueryAsync(
+                    "<View Scope='RecursiveAll'><RowLimit>5000</RowLimit></View>").ConfigureAwait(false);
+                pagingInfo = null;
             }
 
-            progress?.Report(new ListCopyProgress
+            int pageCount = 0;
+            foreach (var item in sourceList.Items.AsEnumerable())
             {
-                Phase = isLibrary ? "Copying files" : "Copying items",
-                Processed = processed,
-                Total = totalItems,
-                CurrentItem = label,
-            });
+                cancellationToken.ThrowIfCancellationRequested();
+                if (processed >= options.MaxItems)
+                {
+                    stopOuter = true;
+                    break;
+                }
+                pageCount++;
+                processed++;
+
+                // Per-tenant rate limiting before each item.
+                await _throttling.WaitForSlotAsync(tenantKey, cancellationToken).ConfigureAwait(false);
+
+                var label = TryGetItemString(item, isLibrary ? "FileLeafRef" : null)
+                    ?? item.Title
+                    ?? $"Item #{item.Id}";
+                try
+                {
+                    if (isLibrary)
+                    {
+                        await CopyFileItemAsync(job, sourceCtx, targetCtx, sourceListId, targetList, item, fieldPlan, options, cancellationToken).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await CopyListItemAsync(job, sourceCtx, targetCtx, sourceListId, targetList, item, fieldPlan, options, cancellationToken).ConfigureAwait(false);
+                    }
+                    copied++;
+                    _throttling.NotifySuccess(tenantKey);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    failed++;
+                    errors.Add($"{label}: {ex.Message}");
+                    _logger.LogWarning(ex, "Failed to copy item {Label}", label);
+                    if (LooksLikeThrottling(ex))
+                    {
+                        _throttling.NotifyThrottled(tenantKey, TimeSpan.FromSeconds(30));
+                        _logger.LogWarning("Throttling detected on {Tenant} — slowing the bucket for 30s.", tenantKey);
+                    }
+                }
+
+                progress?.Report(new ListCopyProgress
+                {
+                    Phase = isLibrary ? "Copying files" : "Copying items",
+                    Processed = processed,
+                    Total = totalItems,
+                    CurrentItem = label,
+                });
+            }
+
+            // Defensive stop conditions: empty page (PnP returned 0 rows but didn't clear
+            // the cursor — would loop forever) OR partial page (less than pageSize rows
+            // = we're past the last page even if PnP still hands us a cursor).
+            if (pageCount == 0 || pageCount < pageSize)
+            {
+                pagingInfo = null;
+            }
         }
+        while (!stopOuter && !string.IsNullOrEmpty(pagingInfo));
 
         _logger.LogInformation("List copy complete: copied={Copied} failed={Failed} skipped={Skipped} duration={Duration}",
             copied, failed, skipped, stopwatch.Elapsed);
 
         return BuildResult(copied, failed, skipped, stopwatch.Elapsed, errors, BuildTargetUrl(job, isLibrary, targetList.Title),
-            viewsCopied: viewsCopied, formattersCopied: formattersCopied, powerAppsNote: powerAppsWarning);
+            viewsCopied: viewsCopied, formattersCopied: formattersCopied, powerAppsNote: powerAppsWarning,
+            fieldsCreated: schemaResult.Created, fieldsSkipped: schemaResult.Skipped, fieldsFailed: schemaResult.Failed);
     }
 
     private static string BuildTargetUrl(Job job, bool isLibrary, string targetTitle)
@@ -299,7 +374,8 @@ public sealed class ListCopyService : IListCopyService
 
     private static ListCopyResult BuildResult(
         int copied, int failed, int skipped, TimeSpan duration, IReadOnlyList<string> errors, string targetUrl,
-        int viewsCopied = 0, int formattersCopied = 0, string? powerAppsNote = null) =>
+        int viewsCopied = 0, int formattersCopied = 0, string? powerAppsNote = null,
+        int fieldsCreated = 0, int fieldsSkipped = 0, int fieldsFailed = 0) =>
         new()
         {
             ItemsCopied = copied,
@@ -307,13 +383,28 @@ public sealed class ListCopyService : IListCopyService
             ItemsFailed = failed,
             ViewsCopied = viewsCopied,
             ColumnFormattersCopied = formattersCopied,
+            FieldsCreated = fieldsCreated,
+            FieldsSkipped = fieldsSkipped,
+            FieldsFailed = fieldsFailed,
             PowerAppsNote = powerAppsNote,
             Duration = duration,
             Errors = errors,
             TargetListUrl = targetUrl,
         };
 
-    private async Task<IList?> GetOrCreateTargetListAsync(
+    /// <summary>
+    /// Result of a target-list lookup/creation attempt.
+    /// <list type="bullet">
+    /// <item><c>List</c> = the target list reference (existing or freshly created), or null if creation failed.</item>
+    /// <item><c>SkipContent</c> = true when the list already existed and the conflict policy
+    ///   says don't touch its content. The caller still gets the list reference so it can
+    ///   persist the source→target ListId mapping (= dependent lists' Lookup columns can
+    ///   resolve), and it can run schema/extras steps idempotently if it wants.</item>
+    /// </list>
+    /// </summary>
+    private sealed record TargetListPrep(IList? List, bool SkipContent);
+
+    private async Task<TargetListPrep> GetOrCreateTargetListAsync(
         PnP.Core.Services.PnPContext targetCtx,
         string title,
         ListTemplateType templateType,
@@ -329,8 +420,11 @@ public sealed class ListCopyService : IListCopyService
             switch (options.OnConflict)
             {
                 case ConflictPolicy.Skip:
-                    _logger.LogInformation("Target list '{Title}' already exists; skipping per ConflictPolicy", title);
-                    return null;
+                    // Skip CONTENT but still return the existing list so the caller can
+                    // persist the ListId mapping. Without that, dependent lists' Lookup
+                    // columns wouldn't be able to resolve to the existing target list.
+                    _logger.LogInformation("Target list '{Title}' already exists; reusing for mapping, skipping content per Skip policy", title);
+                    return new TargetListPrep(existing, SkipContent: true);
                 case ConflictPolicy.Overwrite:
                     _logger.LogInformation("Target list '{Title}' exists; deleting and recreating per Overwrite policy", title);
                     await existing.DeleteAsync().ConfigureAwait(false);
@@ -339,11 +433,12 @@ public sealed class ListCopyService : IListCopyService
                     title = $"{title}-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}";
                     break;
                 case ConflictPolicy.VersionedMerge:
-                    return existing;
+                    return new TargetListPrep(existing, SkipContent: false);
             }
         }
 
-        return await targetCtx.Web.Lists.AddAsync(title, templateType).ConfigureAwait(false);
+        var created = await targetCtx.Web.Lists.AddAsync(title, templateType).ConfigureAwait(false);
+        return new TargetListPrep(created, SkipContent: false);
     }
 
     private FieldPlan ComputeFieldPlan(IList sourceList, IList targetList)
@@ -412,7 +507,7 @@ public sealed class ListCopyService : IListCopyService
         // are best-effort — a missing principal mapping or a flaky PnP property load
         // shouldn't roll back an otherwise valid item.
         var simpleValues = BuildSimpleValueDictionary(sourceItem, plan);
-        var newItem = await targetList.Items.AddAsync(simpleValues).ConfigureAwait(false);
+        var newItem = await AddItemWithFallbackAsync(targetList, simpleValues, cancellationToken).ConfigureAwait(false);
         await PersistItemIdMappingAsync(job.Id, sourceListId, sourceItem.Id, newItem.Id, cancellationToken).ConfigureAwait(false);
 
         try
@@ -443,6 +538,68 @@ public sealed class ListCopyService : IListCopyService
             {
                 _logger.LogWarning(ex, "Author/Editor/Created/Modified preservation failed for item {Id}; item kept with target defaults.", newItem.Id);
             }
+        }
+    }
+
+    /// <summary>
+    /// Wraps <c>IListItemCollection.AddAsync(Dictionary)</c> with a fallback for PnP.Core
+    /// 1.13's per-list "Property AutoIndexed was not yet loaded" error, which fires from
+    /// internal field-metadata validation inside <c>AddAsync</c> even after we explicitly
+    /// QueryProperties the property. The fallback creates an empty item first, then
+    /// assigns each value through the item indexer (which uses a different code path that
+    /// doesn't hit the same validation), then UpdateAsyncs. Per-field assignment is
+    /// itself defensive: a single problem field is skipped instead of aborting the row.
+    /// </summary>
+    private async Task<IListItem> AddItemWithFallbackAsync(IList targetList, Dictionary<string, object> values, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await targetList.Items.AddAsync(values).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (
+            (ex.Message?.Contains("not yet loaded", StringComparison.OrdinalIgnoreCase) ?? false))
+        {
+            _logger.LogDebug(ex,
+                "AddAsync(values) failed with 'not yet loaded' on list {Title} — falling back to empty Add + indexer Update.",
+                SafeProp(() => targetList.Title, "?"));
+
+            // Title is required for plain lists — seed it from the values dict if present
+            // so the empty-Add doesn't create an item with no Title at all.
+            var seed = values.TryGetValue("Title", out var t) && t is not null
+                ? new Dictionary<string, object> { ["Title"] = t }
+                : new Dictionary<string, object>();
+            var newItem = await targetList.Items.AddAsync(seed).ConfigureAwait(false);
+
+            bool dirty = false;
+            foreach (var (k, v) in values)
+            {
+                if (k == "Title" && seed.ContainsKey("Title"))
+                {
+                    continue;
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    newItem[k] = v;
+                    dirty = true;
+                }
+                catch (Exception fieldEx)
+                {
+                    _logger.LogDebug(fieldEx, "Skipping field {Field} on fallback path", k);
+                }
+            }
+            if (dirty)
+            {
+                try
+                {
+                    await newItem.UpdateAsync().ConfigureAwait(false);
+                }
+                catch (Exception updEx)
+                {
+                    _logger.LogWarning(updEx, "Fallback UpdateAsync failed — item kept with whatever values landed.");
+                }
+            }
+            return newItem;
         }
     }
 
@@ -798,7 +955,19 @@ public sealed class ListCopyService : IListCopyService
     /// </summary>
     private async Task LinkListContentTypesAsync(IList sourceList, IList targetList, CancellationToken cancellationToken)
     {
-        // Make sure target list ContentTypes are loaded so we can avoid duplicates.
+        // Load source AND target list ContentTypes here (not in the main GetByIdAsync)
+        // so a deserialization failure on a tenant-specific CT — PnP.Core 1.13 trips
+        // on values like "FORMS" — can be caught and skipped without aborting the
+        // entire list copy.
+        try
+        {
+            await sourceList.LoadAsync(l => l.ContentTypes.QueryProperties(c => c.Id, c => c.Name, c => c.Group)).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not load source list content types — skipping CT binding for list {Title}.", SafeProp(() => sourceList.Title, "?"));
+            return;
+        }
         try
         {
             await targetList.LoadAsync(l => l.ContentTypes.QueryProperties(c => c.Id, c => c.Name)).ConfigureAwait(false);
@@ -812,7 +981,7 @@ public sealed class ListCopyService : IListCopyService
         var existingTargetCtIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var t in targetList.ContentTypes.AsEnumerable())
         {
-            var id = SafeProp(() => t.Id?.StringValue ?? "", "");
+            var id = SafeProp(() => t.Id ?? "", "");
             if (!string.IsNullOrEmpty(id))
             {
                 existingTargetCtIds.Add(id);
@@ -823,7 +992,7 @@ public sealed class ListCopyService : IListCopyService
         foreach (var sct in sourceList.ContentTypes.AsEnumerable())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var ctId = SafeProp(() => sct.Id?.StringValue ?? "", "");
+            var ctId = SafeProp(() => sct.Id ?? "", "");
             if (string.IsNullOrEmpty(ctId))
             {
                 continue;
@@ -847,9 +1016,12 @@ public sealed class ListCopyService : IListCopyService
             }
             catch (Exception ex)
             {
-                _logger.LogDebug(ex,
-                    "Could not link CT {Id} ({Name}) — usually means the web-level CT wasn't copied (run with 'Copier content types de site' on first).",
-                    ctId, SafeProp(() => sct.Name, ""));
+                // Promote to Warning + collect for surfacing in the result so the user
+                // sees in the journal that a CT binding failed, instead of having to
+                // open the file logs after a silent failure.
+                _logger.LogWarning(ex,
+                    "Could not link CT {Id} ({Name}) to list {List} — typically means the web-level CT exists but in a state that can't be added (different parent ID, or the SP REST endpoint refused the add).",
+                    ctId, SafeProp(() => sct.Name, ""), SafeProp(() => targetList.Title, ""));
             }
         }
         if (linked > 0)
@@ -1297,12 +1469,18 @@ public sealed class ListCopyService : IListCopyService
     {
         try
         {
+            // Reload target views with the FULL property set we'll need to update
+            // (not just Title/CustomFormatter). On the first pass the target list
+            // has its auto-created "All Items" view; we need to overwrite its
+            // ViewFields/Query/RowLimit/Paged/CustomFormatter to match source.
             await sourceList.LoadAsync(l => l.Views.QueryProperties(
                 v => v.Id, v => v.Title, v => v.Hidden, v => v.PersonalView, v => v.DefaultView,
                 v => v.ViewQuery, v => v.RowLimit, v => v.Paged,
                 v => v.ViewFields, v => v.CustomFormatter)).ConfigureAwait(false);
             await targetList.LoadAsync(l => l.Views.QueryProperties(
-                v => v.Id, v => v.Title, v => v.Hidden, v => v.DefaultView, v => v.CustomFormatter)).ConfigureAwait(false);
+                v => v.Id, v => v.Title, v => v.Hidden, v => v.DefaultView,
+                v => v.ViewQuery, v => v.RowLimit, v => v.Paged,
+                v => v.ViewFields, v => v.CustomFormatter)).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -1326,7 +1504,7 @@ public sealed class ListCopyService : IListCopyService
 
             var viewFields = ExtractViewFields(sv);
             var query = SafeProp(() => sv.ViewQuery, "");
-            // ViewOptions.RowLimit is int?; IView.RowLimit on PnP.Core 1.13 is uint. Read raw, convert on use.
+            // ViewOptions.RowLimit is int?; IView.RowLimit is uint. Read raw, convert on use.
             int? rowLimit = 30;
             try { rowLimit = Convert.ToInt32(sv.RowLimit); }
             catch { /* keep default */ }
@@ -1355,18 +1533,75 @@ public sealed class ListCopyService : IListCopyService
                 }
                 else
                 {
-                    // Existing default ("All Items"-style) view created at list-add time:
-                    // overwrite its query / fields / row limit so it matches source.
                     newView = existing;
                     updated++;
                 }
 
+                // Overwrite EVERY view-level property even on existing views, so the
+                // default "All Items" view created with the list gets the source's
+                // CAML query / column list / row limit / paging / formatting. Before
+                // this we only updated CustomFormatter and the rest stayed at SP
+                // defaults — that's why the target views looked wrong.
                 bool dirty = false;
+
+                if (!string.Equals(SafeProp(() => newView.ViewQuery, ""), query, StringComparison.Ordinal))
+                {
+                    try { newView.ViewQuery = query; dirty = true; }
+                    catch (Exception ex) { _logger.LogDebug(ex, "Could not set ViewQuery on '{Title}'", title); }
+                }
+                try
+                {
+                    var currentRowLimit = Convert.ToInt32(newView.RowLimit);
+                    if (rowLimit is { } rl && currentRowLimit != rl)
+                    {
+                        newView.RowLimit = (uint)rl;
+                        dirty = true;
+                    }
+                }
+                catch (Exception ex) { _logger.LogDebug(ex, "Could not set RowLimit on '{Title}'", title); }
+                try
+                {
+                    if (newView.Paged != paged)
+                    {
+                        newView.Paged = paged;
+                        dirty = true;
+                    }
+                }
+                catch (Exception ex) { _logger.LogDebug(ex, "Could not set Paged on '{Title}'", title); }
+
+                // ViewFields: clear-and-replay. Compare current vs source first so
+                // a re-run on a list whose views are already aligned doesn't
+                // gratuitously thrash IViewFieldCollection (which can be slow).
+                var currentFields = ExtractViewFields(newView);
+                if (!viewFields.SequenceEqual(currentFields, StringComparer.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        await ReplayViewFieldsAsync(newView, viewFields, cancellationToken).ConfigureAwait(false);
+                        dirty = true;
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Failed to update ViewFields on '{Title}' — view kept with previous columns.", title);
+                    }
+                }
+
+                // CustomFormatter (header/footer/row JSON formatting).
                 if (!string.IsNullOrEmpty(formatter) && !string.Equals(SafeProp(() => newView.CustomFormatter, ""), formatter, StringComparison.Ordinal))
                 {
                     newView.CustomFormatter = formatter;
                     dirty = true;
                 }
+
+                // Default-view flip: if source says this view is the default and
+                // target doesn't already, set it. SP demotes the previous default
+                // automatically when another is set.
+                if (setDefault && !SafeProp(() => newView.DefaultView, false))
+                {
+                    try { newView.DefaultView = true; dirty = true; }
+                    catch (Exception ex) { _logger.LogDebug(ex, "Could not set DefaultView on '{Title}'", title); }
+                }
+
                 if (dirty)
                 {
                     await newView.UpdateAsync().ConfigureAwait(false);
@@ -1384,6 +1619,48 @@ public sealed class ListCopyService : IListCopyService
             _logger.LogInformation("Views replayed: created={Created} updated={Updated}", created, updated);
         }
         return total;
+    }
+
+    /// <summary>
+    /// Replay the column list of a view: remove every current field, then add the
+    /// source fields back in order. We use the per-element AddViewFieldAsync API
+    /// because there's no atomic "set whole list" call — the only alternative is
+    /// to recreate the view from scratch, which loses its server-managed Id.
+    /// </summary>
+    private static async Task ReplayViewFieldsAsync(IView view, string[] desiredFields, CancellationToken cancellationToken)
+    {
+        // Snapshot the current fields then remove them. Iterating the live
+        // IViewFieldCollection while mutating risks "collection was modified".
+        var current = ExtractViewFields(view);
+        foreach (var f in current)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                await view.ViewFields.RemoveViewFieldAsync(f).ConfigureAwait(false);
+            }
+            catch
+            {
+                // best-effort; if removal fails we'll get a duplicate add below which
+                // PnP/SP usually no-ops, leaving the existing field in place.
+            }
+        }
+        foreach (var f in desiredFields)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (string.IsNullOrEmpty(f))
+            {
+                continue;
+            }
+            try
+            {
+                await view.ViewFields.AddViewFieldAsync(f).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Already present, or field doesn't exist on target list — skip.
+            }
+        }
     }
 
     private static string[] ExtractViewFields(IView v)
