@@ -33,6 +33,7 @@ public sealed class MultiListCopyService : IMultiListCopyService
         Job job,
         IReadOnlyCollection<Guid> sourceListIds,
         ListCopyOptions options,
+        IReadOnlyDictionary<Guid, PerListOverride>? overrides,
         IProgress<MultiListCopyProgress>? progress,
         CancellationToken cancellationToken)
     {
@@ -56,12 +57,25 @@ public sealed class MultiListCopyService : IMultiListCopyService
                     CurrentListProgress = lp,
                 }));
 
+            // Layer the per-list override on top of the bulk options. The override
+            // is optional and may fill only a subset of fields — anything left null
+            // inherits from the bulk options for this list.
+            var perListOptions = options;
+            if (overrides is not null && overrides.TryGetValue(dep.SourceListId, out var ov))
+            {
+                perListOptions = options with
+                {
+                    OverrideTargetTitle = ov.TargetTitle ?? options.OverrideTargetTitle,
+                    CopyItems = ov.CopyItems ?? options.CopyItems,
+                };
+            }
+
             try
             {
                 var result = await _listCopy.CopyListAsync(
                     job,
                     dep.SourceListId,
-                    options with { OverrideTargetTitle = null /* keep source title for multi-list */ },
+                    perListOptions,
                     nestedProgress,
                     cancellationToken).ConfigureAwait(false);
 
