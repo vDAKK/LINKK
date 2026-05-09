@@ -12,7 +12,7 @@
             <TextBlock Text="Historique" Classes="h1"/>
             <TextBlock Text="{Binding Status}" Classes="muted"/>
             <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,8,0,0">
-                <Button Content="Rafraîchir" Command="{Binding RefreshCommand}" IsEnabled="{Binding !IsLoading}" Classes="primary"/>
+                <Button Content="Rafraîchir" Command="{Binding RefreshCommand}" IsEnabled="{Binding !IsLoading}" Classes="primary-solid"/>
                 <ProgressBar IsIndeterminate="True" Width="160" IsVisible="{Binding IsLoading}" VerticalAlignment="Center"/>
             </StackPanel>
         </StackPanel>

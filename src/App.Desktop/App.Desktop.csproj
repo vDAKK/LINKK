@@ -6,10 +6,17 @@
     <AssemblyName>LINKK.Desktop</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <!-- Windows: embeds linkk-logo.ico as the executable's icon resource so
+         File Explorer / taskbar / start menu show the LINKK badge. macOS app
+         bundle icon (.icns) is wired by the packager (Velopack) using
+         Assets/linkk-logo.icns. -->
+    <ApplicationIcon>Assets/linkk-logo.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
-    <AvaloniaResource Include="Assets\**" />
+    <!-- Exclude the .iconset folder (build intermediate for iconutil → .icns)
+         and the legacy Avalonia template ico, which is no longer referenced. -->
+    <AvaloniaResource Include="Assets\**" Exclude="Assets\linkk-logo.iconset\**;Assets\avalonia-logo.ico"/>
   </ItemGroup>
 
   <ItemGroup>

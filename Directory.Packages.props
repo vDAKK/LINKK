@@ -35,10 +35,17 @@
     <PackageVersion Include="Microsoft.SharePointOnline.CSOM" Version="16.1.25221.12000" />
   </ItemGroup>
 
+  <ItemGroup Label="Tooling (icon generator)">
+    <PackageVersion Include="SkiaSharp" Version="3.119.4-preview.1.1" />
+    <PackageVersion Include="SkiaSharp.NativeAssets.macOS" Version="3.119.4-preview.1.1" />
+    <PackageVersion Include="SkiaSharp.NativeAssets.Linux" Version="3.119.4-preview.1.1" />
+    <PackageVersion Include="SkiaSharp.NativeAssets.Win32" Version="3.119.4-preview.1.1" />
+  </ItemGroup>
+
   <ItemGroup Label="Auth (MSAL)">
-    <PackageVersion Include="Microsoft.Identity.Client" Version="4.66.2" />
-    <PackageVersion Include="Microsoft.Identity.Client.Broker" Version="4.66.2" />
-    <PackageVersion Include="Microsoft.Identity.Client.Extensions.Msal" Version="4.66.2" />
+    <PackageVersion Include="Microsoft.Identity.Client" Version="4.70.2" />
+    <PackageVersion Include="Microsoft.Identity.Client.Broker" Version="4.70.2" />
+    <PackageVersion Include="Microsoft.Identity.Client.Extensions.Msal" Version="4.70.2" />
   </ItemGroup>
 
   <ItemGroup Label="Storage / Migration">

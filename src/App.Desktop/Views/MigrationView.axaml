@@ -4,339 +4,445 @@
              xmlns:v="using:LINKK.Desktop.Views"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-             mc:Ignorable="d" d:DesignWidth="1100" d:DesignHeight="900"
+             mc:Ignorable="d" d:DesignWidth="1280" d:DesignHeight="800"
              x:Class="LINKK.Desktop.Views.MigrationView"
              x:DataType="vm:MigrationViewModel">
 
     <UserControl.Styles>
-        <!-- Stepper dots: filled when active or done, hollow when pending -->
-        <Style Selector="Border.step">
-            <Setter Property="Width" Value="14"/>
-            <Setter Property="Height" Value="14"/>
+        <!-- Section number badge (Stripe Checkout-style left-rail numerals).
+             Displayed at the top-left of each form section to give the long
+             scroll a clear sense of progression without a click-driven wizard. -->
+        <Style Selector="Border.section-number">
+            <Setter Property="Width" Value="28"/>
+            <Setter Property="Height" Value="28"/>
             <Setter Property="CornerRadius" Value="999"/>
-            <Setter Property="Background" Value="{StaticResource BorderStrong}"/>
+            <Setter Property="Background" Value="{StaticResource BrandSubtle}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BrandSubtleBorder}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="VerticalAlignment" Value="Top"/>
+        </Style>
+        <Style Selector="Border.section-number TextBlock">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Foreground" Value="{StaticResource BrandPrimaryPressed}"/>
+            <Setter Property="HorizontalAlignment" Value="Center"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
-        <Style Selector="Border.step.active">
-            <Setter Property="Background" Value="{StaticResource BrandPrimary}"/>
-        </Style>
-        <Style Selector="TextBlock.step-label">
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="Foreground" Value="{StaticResource TextMuted}"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-        </Style>
-        <Style Selector="TextBlock.step-label.active">
-            <Setter Property="Foreground" Value="{StaticResource TextStrong}"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-        </Style>
-        <Style Selector="Border.step-link">
-            <Setter Property="Width" Value="32"/>
-            <Setter Property="Height" Value="2"/>
+        <!-- Section divider line — subtle separator between stacked sections. -->
+        <Style Selector="Border.section-divider">
+            <Setter Property="Height" Value="1"/>
             <Setter Property="Background" Value="{StaticResource BorderSoft}"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="0,4,0,4"/>
+        </Style>
+        <!-- Summary stat block in the right rail (large value + tiny label). -->
+        <Style Selector="StackPanel.summary-stat TextBlock.value">
+            <Setter Property="FontSize" Value="28"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Foreground" Value="{StaticResource TextStrong}"/>
+            <Setter Property="LetterSpacing" Value="-0.5"/>
         </Style>
     </UserControl.Styles>
 
-    <ScrollViewer>
-        <Grid Margin="48,40,48,40" RowDefinitions="Auto,Auto,Auto,*,Auto">
+    <!-- Two-column layout (60/40). Left = stacked form sections, scrolls
+         independently. Right = sticky preview rail that summarises the run
+         live and hosts the gradient CTA. The split kills the old wizard
+         click flow: user scrolls top→bottom to review every section, then
+         clicks the persistent "Lancer" CTA when satisfied. -->
+    <Grid ColumnDefinitions="*,400">
 
-            <!-- Page header -->
-            <StackPanel Grid.Row="0" Spacing="6" Margin="0,0,0,24">
-                <TextBlock Text="Migration" Classes="h1"/>
-                <Border Classes="surface" Margin="0,8,0,0" Padding="14,10">
-                    <Grid ColumnDefinitions="Auto,*,Auto,Auto,*">
-                        <TextBlock Grid.Column="0" Text="Source" Classes="label" VerticalAlignment="Center"/>
-                        <TextBlock Grid.Column="1" Text="{Binding SourceTag}" Classes="body" Margin="10,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Grid.Column="2" Text="→" Foreground="{StaticResource TextFaint}" FontSize="14" Margin="16,0" VerticalAlignment="Center"/>
-                        <TextBlock Grid.Column="3" Text="Cible" Classes="label" VerticalAlignment="Center"/>
-                        <TextBlock Grid.Column="4" Text="{Binding TargetTag}" Classes="body" Margin="10,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+        <!-- ========== LEFT COLUMN (form sections) ========== -->
+        <ScrollViewer Grid.Column="0">
+            <StackPanel Margin="48,40,40,40" Spacing="32" MaxWidth="780" HorizontalAlignment="Stretch">
+
+                <!-- Page header -->
+                <StackPanel Spacing="6">
+                    <TextBlock Text="Migration" Classes="h1"/>
+                    <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto">
+                        <TextBlock Grid.Column="0" Text="{Binding SourceTag}" FontSize="13"
+                                   Foreground="{StaticResource TextMuted}" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="1" Text="  →  " Foreground="{StaticResource TextFaint}"
+                                   FontSize="13" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="2" Text="{Binding TargetTag}" FontSize="13"
+                                   Foreground="{StaticResource TextMuted}" VerticalAlignment="Center"/>
                     </Grid>
-                </Border>
-            </StackPanel>
-
-            <!-- Stepper indicator -->
-            <Border Grid.Row="1" Classes="card" Padding="20,14" Margin="0,0,0,16">
-                <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
-                    <Border Classes="step" Classes.active="{Binding CurrentStep, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Selection}"/>
-                    <TextBlock Text="1 · Sélection" Classes="step-label"
-                               Classes.active="{Binding CurrentStep, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Selection}"/>
-                    <Border Classes="step-link"/>
-                    <Border Classes="step" Classes.active="{Binding CurrentStep, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=SiteStructure}"/>
-                    <TextBlock Text="2 · Structure du site" Classes="step-label"
-                               Classes.active="{Binding CurrentStep, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=SiteStructure}"/>
-                    <Border Classes="step-link"/>
-                    <Border Classes="step" Classes.active="{Binding CurrentStep, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Content}"/>
-                    <TextBlock Text="3 · Contenu" Classes="step-label"
-                               Classes.active="{Binding CurrentStep, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Content}"/>
-                    <Border Classes="step-link"/>
-                    <Border Classes="step" Classes.active="{Binding CurrentStep, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Permissions}"/>
-                    <TextBlock Text="4 · Permissions" Classes="step-label"
-                               Classes.active="{Binding CurrentStep, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Permissions}"/>
-                    <Border Classes="step-link"/>
-                    <Border Classes="step" Classes.active="{Binding CurrentStep, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Launch}"/>
-                    <TextBlock Text="5 · Lancer" Classes="step-label"
-                               Classes.active="{Binding CurrentStep, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Launch}"/>
                 </StackPanel>
-            </Border>
 
-            <!-- Step body -->
-            <Grid Grid.Row="3" Margin="0,0,0,18">
-
-                <!-- ===== Step 1: Sélection ===== -->
-                <StackPanel Spacing="12"
-                            IsVisible="{Binding CurrentStep, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Selection}">
-                    <StackPanel Spacing="2">
-                        <TextBlock Text="Que veux-tu copier ?" Classes="h2"/>
-                        <TextBlock Classes="muted" Text="Coche les listes / bibliothèques. Les dépendances Lookup seront auto-incluses au lancement. Tu peux renommer chaque liste à l'arrivée."/>
-                    </StackPanel>
-
-                    <Border Classes="card" Padding="0">
-                        <DockPanel>
-                            <DockPanel DockPanel.Dock="Top" Margin="20,18,20,8">
-                                <TextBlock Text="{Binding SelectionSummary}" Classes="faint" VerticalAlignment="Center"/>
-                                <Button DockPanel.Dock="Right" Content="Recharger"
-                                        HorizontalAlignment="Right"
-                                        Command="{Binding LoadSourceListsCommand}"
-                                        IsEnabled="{Binding !IsLoadingLists}"
-                                        Classes="ghost"/>
-                            </DockPanel>
-
-                            <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto,Auto" Margin="20,4,20,12">
-                                <TextBox Grid.Column="0" Text="{Binding FilterText}"
-                                         Watermark="🔎  Filtrer par nom…"
-                                         Margin="0,0,8,0"/>
-                                <Button Grid.Column="1" Content="Site entier"
-                                        Command="{Binding SelectEntireSiteCommand}"
-                                        Classes="primary" Margin="0,0,4,0"/>
-                                <Button Grid.Column="2" Content="Filtre ✓"
-                                        Command="{Binding SelectAllFilteredCommand}"
-                                        Classes="ghost" Margin="0,0,4,0"/>
-                                <Button Grid.Column="3" Content="Décocher"
-                                        Command="{Binding DeselectAllFilteredCommand}"
-                                        Classes="ghost"/>
-                            </Grid>
-
-                            <Grid DockPanel.Dock="Top" ColumnDefinitions="40,72,*,180,90,80" Margin="20,4,20,8">
-                                <TextBlock Grid.Column="1" Text="Type" Classes="label"/>
-                                <TextBlock Grid.Column="2" Text="Source" Classes="label" Margin="6,0,0,0"/>
-                                <TextBlock Grid.Column="3" Text="Nom cible" Classes="label" Margin="6,0,0,0"/>
-                                <TextBlock Grid.Column="4" Text="Items" Classes="label" HorizontalAlignment="Center"/>
-                                <TextBlock Grid.Column="5" Text="Source items" Classes="label" HorizontalAlignment="Right"/>
-                            </Grid>
-                            <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource BorderSoft}"/>
-                            <Grid Height="380">
-                                <ScrollViewer>
-                                    <ItemsControl ItemsSource="{Binding FilteredSourceLists}">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate x:DataType="vm:SelectableListItemViewModel">
-                                                <Border BorderBrush="{StaticResource BorderSoft}" BorderThickness="0,0,0,1" Padding="20,8">
-                                                    <Grid ColumnDefinitions="40,72,*,180,90,80">
-                                                        <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}" VerticalAlignment="Center"/>
-                                                        <Border Grid.Column="1" Classes="pill neutral" HorizontalAlignment="Left" VerticalAlignment="Center">
-                                                            <TextBlock Text="{Binding Kind}" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource NeutralFg}"/>
-                                                        </Border>
-                                                        <TextBlock Grid.Column="2" Text="{Binding Title}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="10,0,0,0" TextTrimming="CharacterEllipsis"
-                                                                   ToolTip.Tip="{Binding Title}"/>
-                                                        <StackPanel Grid.Column="3" Orientation="Vertical" Spacing="2" Margin="6,0,0,0" VerticalAlignment="Center">
-                                                            <TextBox Text="{Binding TargetTitle}" Watermark="(même que source)"/>
-                                                            <Border Classes="pill warn" HorizontalAlignment="Left" IsVisible="{Binding TargetExists}">
-                                                                <TextBlock Text="⚠ existe déjà" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource WarnFg}"/>
-                                                            </Border>
-                                                        </StackPanel>
-                                                        <CheckBox Grid.Column="4" IsChecked="{Binding CopyItems}" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                                  ToolTip.Tip="Décocher pour ne migrer que la structure de cette liste."/>
-                                                        <TextBlock Grid.Column="5" Text="{Binding ItemCount}" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}"/>
-                                                    </Grid>
-                                                </Border>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </ScrollViewer>
-                                <Border Background="{StaticResource CardBg}" IsVisible="{Binding IsLoadingLists}">
-                                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
-                                        <ProgressBar IsIndeterminate="True" Width="220"/>
-                                        <TextBlock Text="Chargement des listes…" Classes="muted" HorizontalAlignment="Center"/>
-                                    </StackPanel>
-                                </Border>
-                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6"
-                                            IsVisible="{Binding SourceLists.Count, Converter={x:Static v:CountToBoolConverter.IsZero}}">
-                                    <TextBlock Text="Aucune liste chargée" FontWeight="SemiBold" Classes="muted" HorizontalAlignment="Center"
-                                               IsVisible="{Binding !IsLoadingLists}"/>
-                                    <TextBlock Text="Vérifie la connexion source ou clique sur Recharger." Classes="faint" HorizontalAlignment="Center"
-                                               IsVisible="{Binding !IsLoadingLists}"/>
-                                </StackPanel>
-                            </Grid>
-                        </DockPanel>
+                <!-- ===== Section 1: Sélection ===== -->
+                <Grid ColumnDefinitions="44,*">
+                    <Border Grid.Column="0" Classes="section-number" Margin="0,2,0,0">
+                        <TextBlock Text="1"/>
                     </Border>
-
-                    <!-- Inline assessment + mappings, kept on Selection step since they relate to the chosen scope -->
-                    <Expander>
-                        <Expander.Header>
-                            <StackPanel Orientation="Horizontal" Spacing="10">
-                                <TextBlock Text="🔍" FontSize="14" VerticalAlignment="Center"/>
-                                <StackPanel>
-                                    <TextBlock Text="Analyser le périmètre avant migration" Classes="h2" FontSize="14"/>
-                                    <TextBlock Text="Détecte items hors seuil, types non supportés, dépendances Lookup hors périmètre." Classes="faint"/>
-                                </StackPanel>
-                            </StackPanel>
-                        </Expander.Header>
-                        <Border Padding="12,4">
-                            <ContentControl Content="{Binding Assessment}" MinHeight="280"/>
-                        </Border>
-                    </Expander>
-                    <Expander>
-                        <Expander.Header>
-                            <StackPanel Orientation="Horizontal" Spacing="10">
-                                <TextBlock Text="👥" FontSize="14" VerticalAlignment="Center"/>
-                                <StackPanel>
-                                    <TextBlock Text="Mappings utilisateurs / groupes" Classes="h2" FontSize="14"/>
-                                    <TextBlock Text="Aligne les principals source vers la cible." Classes="faint"/>
-                                </StackPanel>
-                            </StackPanel>
-                        </Expander.Header>
-                        <Border Padding="12,4">
-                            <ContentControl Content="{Binding Mappings}" MinHeight="280"/>
-                        </Border>
-                    </Expander>
-                </StackPanel>
-
-                <!-- ===== Step 2: Structure du site ===== -->
-                <StackPanel Spacing="12"
-                            IsVisible="{Binding CurrentStep, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=SiteStructure}">
-                    <StackPanel Spacing="2">
-                        <TextBlock Text="Structure du site" Classes="h2"/>
-                        <TextBlock Classes="muted" Text="L'architecture d'information SharePoint partagée par toutes les listes — colonnes réutilisables, content types, navigation. Recommandé pour une copie de site fidèle."/>
-                    </StackPanel>
-                    <Border Classes="card">
-                        <StackPanel Spacing="14">
-                            <CheckBox Content="Copier les colonnes de site" IsChecked="{Binding CopySiteColumns}"
-                                      ToolTip.Tip="Réplique les colonnes définies au niveau du site source vers la galerie du site cible AVANT les listes. OOB ignorées par groupe."/>
-                            <CheckBox Content="Copier les content types de site" IsChecked="{Binding CopySiteContentTypes}"
-                                      ToolTip.Tip="Réplique les CTs personnalisés avec leurs FieldLinks. Nécessite que les colonnes de site soient copiées."/>
-                            <CheckBox Content="Copier la navigation (top + quick launch)" IsChecked="{Binding CopySiteNavigation}"
-                                      ToolTip.Tip="⚠ Désactivé dans cette version — limitation PnP.Core 1.13. À ré-activer en Phase 7.4."/>
-                            <CheckBox Content="Copier le branding (logo, header, megamenu)" IsChecked="{Binding CopySiteBranding}"
-                                      ToolTip.Tip="Réplique l'apparence du site : URL du logo, layout du header (Standard/Compact), emphase de couleur (Light/Soft/Strong/Dark), megamenu activé, quick-launch visible. Les thèmes custom du tenant (palettes uploadées via Add-SPOTheme) ne sont PAS couverts — ils nécessitent l'API admin SP."/>
-                            <CheckBox Content="Copier les pages modernes (expérimental)" IsChecked="{Binding CopyModernPages}"
-                                      ToolTip.Tip="Recopie les pages client-side du site avec leur structure (sections / colonnes) et les blocs texte. Les web parts non-text (Hero, News, Image, QuickLinks, SPFx custom) ne sont PAS migrés dans cette version — un placeholder est posé à leur emplacement pour t'indiquer où les recréer manuellement."/>
-                            <CheckBox Content="Créer les sous-sites (shells)" IsChecked="{Binding CopySubSites}"
-                                      ToolTip.Tip="Détecte les sous-sites de la source et crée des shells vides correspondants sur la cible (titre / URL / template / langue). Le CONTENU de chaque sous-site (listes, pages, sous-sous-sites) n'est pas migré ici — le journal liste les URLs à migrer séparément en relançant une migration avec chaque sous-site comme source."/>
+                    <StackPanel Grid.Column="1" Spacing="12">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Éléments à inclure" Classes="h2"/>
+                            <TextBlock Classes="muted" Text="Sélectionnez les listes et bibliothèques à copier. Les dépendances Lookup sont incluses automatiquement au lancement, ainsi que leurs items (afin que les valeurs Lookup soient résolues côté cible)."/>
                         </StackPanel>
-                    </Border>
-                </StackPanel>
 
-                <!-- ===== Step 3: Contenu ===== -->
-                <StackPanel Spacing="12"
-                            IsVisible="{Binding CurrentStep, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Content}">
-                    <StackPanel Spacing="2">
-                        <TextBlock Text="Contenu des listes" Classes="h2"/>
-                        <TextBlock Classes="muted" Text="Items, versions, métadonnées d'authorship. Décocher 'items' fait une migration schéma-only."/>
-                    </StackPanel>
-                    <Border Classes="card">
-                        <StackPanel Spacing="14">
-                            <CheckBox Content="Copier le contenu (items)" IsChecked="{Binding CopyItems}"
-                                      ToolTip.Tip="Décocher pour ne migrer que la structure (colonnes, vues, formats) — sans le contenu."/>
-                            <CheckBox Content="Préserver les versions (libraries)" IsChecked="{Binding PreserveVersions}"/>
-                            <CheckBox Content="Préserver Auteur / Éditeur / dates" IsChecked="{Binding PreserveAuthorEditor}"
-                                      ToolTip.Tip="Replace les valeurs Author/Editor/Created/Modified par celles de la source (mappings utilisateurs requis)."/>
-
-                            <Border Height="1" Background="{StaticResource BorderSoft}"/>
-
-                            <StackPanel Spacing="6">
-                                <TextBlock Text="Politique de conflit" Classes="label"/>
-                                <ComboBox ItemsSource="{Binding ConflictPolicies}" SelectedItem="{Binding ConflictPolicy}" HorizontalAlignment="Stretch"/>
-                            </StackPanel>
-
-                            <StackPanel Spacing="6">
-                                <TextBlock Text="Items max par liste (test)" Classes="label"/>
-                                <NumericUpDown Value="{Binding MaxItems}" Minimum="1" Maximum="100000" FormatString="0"/>
-                            </StackPanel>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-
-                <!-- ===== Step 4: Permissions ===== -->
-                <StackPanel Spacing="12"
-                            IsVisible="{Binding CurrentStep, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Permissions}">
-                    <StackPanel Spacing="2">
-                        <TextBlock Text="Permissions" Classes="h2"/>
-                        <TextBlock Classes="muted" Text="Rôles SharePoint à recopier. Les principals sont résolus via les mappings utilisateurs (étape 1, panneau Mappings)."/>
-                    </StackPanel>
-                    <Border Classes="card">
-                        <StackPanel Spacing="14">
-                            <CheckBox Content="Groupes SharePoint de site" IsChecked="{Binding CopySiteGroups}"
-                                      ToolTip.Tip="Recrée les groupes custom du site source sur la cible (titre + description). Les OOB (Owners/Members/Visitors et les groupes de feature) sont ignorés. La composition des groupes (membres) reste copiée par le mapping utilisateurs."/>
-                            <CheckBox Content="Permissions de liste" IsChecked="{Binding CopyListPermissions}"
-                                      ToolTip.Tip="Pour chaque liste sélectionnée, recopie ses role assignments si elle a une permission unique."/>
-                            <CheckBox Content="Permissions par item" IsChecked="{Binding CopyItemPermissions}"
-                                      ToolTip.Tip="Très lent — un appel par item avec rôle unique."/>
-                            <CheckBox Content="Permissions de site" IsChecked="{Binding CopySitePermissions}"
-                                      ToolTip.Tip="Recopie les role assignments au niveau du site (en plus des sites listes)."/>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-
-                <!-- ===== Step 5: Lancer ===== -->
-                <StackPanel Spacing="12"
-                            IsVisible="{Binding CurrentStep, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Launch}">
-                    <StackPanel Spacing="2">
-                        <TextBlock Text="Lancer la migration" Classes="h2"/>
-                        <TextBlock Classes="muted" Text="Vérifie le périmètre puis clique sur Lancer."/>
-                    </StackPanel>
-
-                    <Border Classes="surface">
-                        <StackPanel Spacing="6">
-                            <StackPanel Spacing="3">
-                                <TextBlock Text="Ordre d'exécution résolu (dépendances Lookup)" Classes="label"/>
-                                <TextBlock Text="{Binding ResolvedOrderText}" TextWrapping="Wrap" Classes="body"/>
-                            </StackPanel>
-                            <TextBlock Text="{Binding RunEstimate}" Classes="muted"
-                                       IsVisible="{Binding RunEstimate, Converter={x:Static v:BoolToBrushConverter.NotEmptyInstance}}"/>
-                        </StackPanel>
-                    </Border>
-
-                    <Grid ColumnDefinitions="*,Auto,Auto">
-                        <ProgressBar Grid.Column="0"
-                                     Value="{Binding PercentComplete}"
-                                     IsIndeterminate="{Binding IsProgressIndeterminate}"
-                                     Margin="0,0,16,0" VerticalAlignment="Center"/>
-                        <Button Grid.Column="1" Content="Lancer la migration" Command="{Binding RunMigrationCommand}" Classes="primary" Margin="0,0,8,0"/>
-                        <Button Grid.Column="2" Content="Annuler" Command="{Binding CancelCommand}" Classes="ghost"/>
-                    </Grid>
-
-                    <Grid ColumnDefinitions="*,16,*" Height="380">
-                        <Border Grid.Column="0" Classes="card">
-                            <StackPanel Spacing="12">
-                                <TextBlock Text="État" Classes="h2"/>
-                                <StackPanel Spacing="3">
-                                    <TextBlock Text="PHASE" Classes="label"/>
-                                    <TextBlock Text="{Binding Phase}" FontWeight="SemiBold" TextWrapping="Wrap" Classes="body"/>
-                                </StackPanel>
-                                <StackPanel Spacing="3">
-                                    <TextBlock Text="ITEM COURANT" Classes="label"/>
-                                    <TextBlock Text="{Binding CurrentItem}" TextTrimming="CharacterEllipsis" Classes="body"/>
-                                </StackPanel>
-                                <StackPanel Spacing="3">
-                                    <TextBlock Text="RÉSULTAT" Classes="label"/>
-                                    <TextBlock Text="{Binding ResultText}" TextWrapping="Wrap" Classes="body"/>
-                                    <Button Content="Ouvrir la liste cible ↗" Command="{Binding OpenTargetUrlCommand}"
-                                            Classes="ghost" Margin="0,6,0,0" HorizontalAlignment="Left"
-                                            IsVisible="{Binding LastTargetUrl, Converter={x:Static v:BoolToBrushConverter.NotEmptyInstance}}"/>
-                                </StackPanel>
-                            </StackPanel>
-                        </Border>
-                        <Border Grid.Column="2" Classes="card" Padding="0">
+                        <Border Classes="card" Padding="0">
                             <DockPanel>
-                                <Border DockPanel.Dock="Top" Padding="20,16,20,12" BorderBrush="{StaticResource BorderSoft}" BorderThickness="0,0,0,1">
-                                    <TextBlock Text="Journal" Classes="h2"/>
+                                <DockPanel DockPanel.Dock="Top" Margin="20,18,20,8">
+                                    <TextBlock Text="{Binding SelectionSummary}" Classes="faint" VerticalAlignment="Center"/>
+                                    <Button DockPanel.Dock="Right" Content="Recharger"
+                                            HorizontalAlignment="Right"
+                                            Command="{Binding LoadSourceListsCommand}"
+                                            IsEnabled="{Binding !IsLoadingLists}"
+                                            Classes="ghost"/>
+                                </DockPanel>
+
+                                <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto,Auto" Margin="20,4,20,12">
+                                    <TextBox Grid.Column="0" Text="{Binding FilterText}"
+                                             Watermark="Filtrer par nom"
+                                             Margin="0,0,8,0"/>
+                                    <Button Grid.Column="1" Content="Tout le site"
+                                            Command="{Binding SelectEntireSiteCommand}"
+                                            Classes="primary-solid" Margin="0,0,4,0"/>
+                                    <Button Grid.Column="2" Content="Cocher le filtre"
+                                            Command="{Binding SelectAllFilteredCommand}"
+                                            Classes="ghost" Margin="0,0,4,0"/>
+                                    <Button Grid.Column="3" Content="Décocher"
+                                            Command="{Binding DeselectAllFilteredCommand}"
+                                            Classes="ghost"/>
+                                </Grid>
+
+                                <Grid DockPanel.Dock="Top" ColumnDefinitions="40,72,*,180,90,80" Margin="20,4,20,8">
+                                    <TextBlock Grid.Column="1" Text="Type" Classes="label"/>
+                                    <TextBlock Grid.Column="2" Text="Source" Classes="label" Margin="6,0,0,0"/>
+                                    <TextBlock Grid.Column="3" Text="Nom cible" Classes="label" Margin="6,0,0,0"/>
+                                    <TextBlock Grid.Column="4" Text="Items" Classes="label" HorizontalAlignment="Center"/>
+                                    <TextBlock Grid.Column="5" Text="Source items" Classes="label" HorizontalAlignment="Right"/>
+                                </Grid>
+                                <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource BorderSoft}"/>
+                                <Grid Height="380">
+                                    <ScrollViewer>
+                                        <ItemsControl ItemsSource="{Binding FilteredSourceLists}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:SelectableListItemViewModel">
+                                                    <Border BorderBrush="{StaticResource BorderSoft}" BorderThickness="0,0,0,1" Padding="20,8">
+                                                        <Grid ColumnDefinitions="40,72,*,180,90,80">
+                                                            <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}" VerticalAlignment="Center"/>
+                                                            <Border Grid.Column="1" Classes="pill neutral" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding Kind}" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource NeutralFg}"/>
+                                                            </Border>
+                                                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" Margin="10,0,0,0" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" VerticalAlignment="Center"
+                                                                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}"/>
+                                                                <Border Classes="pill brand" IsVisible="{Binding IsAutoIncluded}"
+                                                                        ToolTip.Tip="Cette liste a été incluse automatiquement parce qu'une autre liste sélectionnée a un Lookup vers celle-ci.">
+                                                                    <TextBlock Text="dépendance" FontSize="10" FontWeight="SemiBold"
+                                                                               Foreground="{StaticResource TopbarActiveText}"/>
+                                                                </Border>
+                                                            </StackPanel>
+                                                            <StackPanel Grid.Column="3" Orientation="Vertical" Spacing="2" Margin="6,0,0,0" VerticalAlignment="Center">
+                                                                <TextBox Text="{Binding TargetTitle}" Watermark="(identique à la source)"/>
+                                                                <Border Classes="pill warn" HorizontalAlignment="Left" IsVisible="{Binding TargetExists}">
+                                                                    <TextBlock Text="présent sur la cible" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource WarnFg}"/>
+                                                                </Border>
+                                                            </StackPanel>
+                                                            <CheckBox Grid.Column="4" IsChecked="{Binding CopyItems}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                      ToolTip.Tip="Décocher pour ne migrer que la structure de cette liste, sans son contenu."/>
+                                                            <TextBlock Grid.Column="5" Text="{Binding ItemCount}" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}"/>
+                                                        </Grid>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                    <Border Background="{StaticResource CardBg}" IsVisible="{Binding IsLoadingLists}">
+                                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
+                                            <ProgressBar IsIndeterminate="True" Width="220"/>
+                                            <TextBlock Text="Chargement des listes…" Classes="muted" HorizontalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6"
+                                                IsVisible="{Binding SourceLists.Count, Converter={x:Static v:CountToBoolConverter.IsZero}}">
+                                        <TextBlock Text="Aucune liste chargée" FontWeight="SemiBold" Classes="muted" HorizontalAlignment="Center"
+                                                   IsVisible="{Binding !IsLoadingLists}"/>
+                                        <TextBlock Text="Vérifiez la connexion source ou cliquez sur Recharger." Classes="faint" HorizontalAlignment="Center"
+                                                   IsVisible="{Binding !IsLoadingLists}"/>
+                                    </StackPanel>
+                                </Grid>
+                            </DockPanel>
+                        </Border>
+
+                        <!-- Inline assessment + mappings panels — collapsed by default. -->
+                        <Expander>
+                            <Expander.Header>
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="Analyse du périmètre" Classes="h3"/>
+                                    <TextBlock Text="Détection des items au-delà du seuil de la liste, des types non pris en charge et des dépendances Lookup hors périmètre." Classes="faint"/>
+                                </StackPanel>
+                            </Expander.Header>
+                            <Border Padding="12,4">
+                                <ContentControl Content="{Binding Assessment}" MinHeight="280"/>
+                            </Border>
+                        </Expander>
+                        <Expander>
+                            <Expander.Header>
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="Mappings utilisateurs et groupes" Classes="h3"/>
+                                    <TextBlock Text="Correspondance des principals source vers les comptes équivalents sur la cible." Classes="faint"/>
+                                </StackPanel>
+                            </Expander.Header>
+                            <Border Padding="12,4">
+                                <ContentControl Content="{Binding Mappings}" MinHeight="280"/>
+                            </Border>
+                        </Expander>
+                    </StackPanel>
+                </Grid>
+
+                <Border Classes="section-divider"/>
+
+                <!-- ===== Section 2: Structure du site ===== -->
+                <Grid ColumnDefinitions="44,*">
+                    <Border Grid.Column="0" Classes="section-number" Margin="0,2,0,0">
+                        <TextBlock Text="2"/>
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="12">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Structure du site" Classes="h2"/>
+                            <TextBlock Classes="muted" Text="L'architecture d'information SharePoint partagée par toutes les listes — colonnes réutilisables, content types, navigation."/>
+                        </StackPanel>
+                        <Border Classes="card">
+                            <StackPanel Spacing="14">
+                                <CheckBox Content="Copier les colonnes de site" IsChecked="{Binding CopySiteColumns}"
+                                          ToolTip.Tip="Réplique les colonnes définies au niveau du site source vers la galerie du site cible AVANT les listes. OOB ignorées par groupe."/>
+                                <CheckBox Content="Copier les content types de site" IsChecked="{Binding CopySiteContentTypes}"
+                                          ToolTip.Tip="Réplique les CTs personnalisés avec leurs FieldLinks. Nécessite que les colonnes de site soient copiées."/>
+                                <CheckBox Content="Copier la navigation (top + quick launch)" IsChecked="{Binding CopySiteNavigation}"
+                                          ToolTip.Tip="⚠ Désactivé dans cette version — limitation PnP.Core 1.13. À ré-activer en Phase 7.4."/>
+                                <CheckBox Content="Copier le branding (logo, header, megamenu)" IsChecked="{Binding CopySiteBranding}"
+                                          ToolTip.Tip="Réplique l'apparence du site : URL du logo, layout du header, emphase de couleur, megamenu activé."/>
+                                <CheckBox Content="Copier les pages modernes (expérimental)" IsChecked="{Binding CopyModernPages}"
+                                          ToolTip.Tip="Recopie les pages client-side avec leur structure. Les web parts non-text (Hero, News, Image, custom SPFx) ne sont PAS migrés — un placeholder est posé."/>
+                                <CheckBox Content="Créer les sous-sites (shells)" IsChecked="{Binding CopySubSites}"
+                                          ToolTip.Tip="Détecte les sous-sites de la source et crée des shells vides. Le contenu des sous-sites n'est pas migré ici."/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Grid>
+
+                <Border Classes="section-divider"/>
+
+                <!-- ===== Section 3: Contenu ===== -->
+                <Grid ColumnDefinitions="44,*">
+                    <Border Grid.Column="0" Classes="section-number" Margin="0,2,0,0">
+                        <TextBlock Text="3"/>
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="12">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Contenu des listes" Classes="h2"/>
+                            <TextBlock Classes="muted" Text="Items, versions, métadonnées d'authorship. Désactiver « Copier le contenu » produit une migration schéma uniquement (sans données)."/>
+                        </StackPanel>
+                        <Border Classes="card">
+                            <StackPanel Spacing="14">
+                                <CheckBox Content="Copier le contenu (items)" IsChecked="{Binding CopyItems}"
+                                          ToolTip.Tip="Désactiver pour ne migrer que la structure (colonnes, vues, formats) sans le contenu."/>
+                                <CheckBox Content="Préserver les versions (libraries)" IsChecked="{Binding PreserveVersions}"/>
+                                <CheckBox Content="Préserver Auteur / Éditeur / dates" IsChecked="{Binding PreserveAuthorEditor}"
+                                          ToolTip.Tip="Replace les valeurs Author/Editor/Created/Modified par celles de la source (mappings utilisateurs requis)."/>
+
+                                <Border Height="1" Background="{StaticResource BorderSoft}"/>
+
+                                <Grid ColumnDefinitions="*,16,*">
+                                    <StackPanel Grid.Column="0" Spacing="6">
+                                        <TextBlock Text="Politique de conflit" Classes="label"/>
+                                        <ComboBox ItemsSource="{Binding ConflictPolicies}" SelectedItem="{Binding ConflictPolicy}" HorizontalAlignment="Stretch"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Spacing="6">
+                                        <TextBlock Text="Items max par liste (test)" Classes="label"/>
+                                        <NumericUpDown Value="{Binding MaxItems}" Minimum="1" Maximum="100000" FormatString="0"/>
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Grid>
+
+                <Border Classes="section-divider"/>
+
+                <!-- ===== Section 4: Permissions ===== -->
+                <Grid ColumnDefinitions="44,*">
+                    <Border Grid.Column="0" Classes="section-number" Margin="0,2,0,0">
+                        <TextBlock Text="4"/>
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="12">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Permissions" Classes="h2"/>
+                            <TextBlock Classes="muted" Text="Rôles SharePoint à recopier. Les principals sont résolus via les mappings utilisateurs."/>
+                        </StackPanel>
+                        <Border Classes="card">
+                            <StackPanel Spacing="14">
+                                <CheckBox Content="Groupes SharePoint de site" IsChecked="{Binding CopySiteGroups}"
+                                          ToolTip.Tip="Recrée les groupes custom du site source sur la cible."/>
+                                <CheckBox Content="Permissions de liste" IsChecked="{Binding CopyListPermissions}"
+                                          ToolTip.Tip="Pour chaque liste sélectionnée, recopie ses role assignments si elle a une permission unique."/>
+                                <CheckBox Content="Permissions par item" IsChecked="{Binding CopyItemPermissions}"
+                                          ToolTip.Tip="Très lent — un appel par item avec rôle unique."/>
+                                <CheckBox Content="Permissions de site" IsChecked="{Binding CopySitePermissions}"
+                                          ToolTip.Tip="Recopie les role assignments au niveau du site."/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Grid>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- ========== RIGHT COLUMN (sticky preview rail) ========== -->
+        <Border Grid.Column="1"
+                BorderBrush="{StaticResource BorderSoft}"
+                BorderThickness="1,0,0,0"
+                Background="{StaticResource SubtleSurface}">
+            <DockPanel>
+
+                <!-- Header band -->
+                <Border DockPanel.Dock="Top" Padding="28,24,28,18"
+                        BorderBrush="{StaticResource BorderSoft}"
+                        BorderThickness="0,0,0,1">
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="SYNTHÈSE" Classes="label"/>
+                        <TextBlock Text="Aperçu de la migration" FontSize="18" FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextStrong}" LetterSpacing="-0.2"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Sticky CTA at the bottom — always reachable. -->
+                <Border DockPanel.Dock="Bottom" Padding="24,16,24,24"
+                        BorderBrush="{StaticResource BorderSoft}"
+                        BorderThickness="0,1,0,0"
+                        Background="{StaticResource CardBg}">
+                    <StackPanel Spacing="10">
+                        <ProgressBar Value="{Binding PercentComplete}"
+                                     IsIndeterminate="{Binding IsProgressIndeterminate}"
+                                     IsVisible="{Binding IsMigrating}"/>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Button Grid.Column="0"
+                                    Content="Lancer la migration"
+                                    Command="{Binding RunMigrationCommand}"
+                                    Classes="primary"
+                                    FontSize="14"
+                                    Padding="16,12"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                    IsVisible="{Binding !IsMigrating}"/>
+                            <Button Grid.Column="0"
+                                    Content="Annuler"
+                                    Command="{Binding CancelCommand}"
+                                    Classes="danger"
+                                    FontSize="14"
+                                    Padding="16,12"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                    IsVisible="{Binding IsMigrating}"/>
+                        </Grid>
+                        <TextBlock Text="{Binding RunEstimate}" Classes="faint"
+                                   HorizontalAlignment="Center"
+                                   IsVisible="{Binding RunEstimate, Converter={x:Static v:BoolToBrushConverter.NotEmptyInstance}}"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Body scrolls if content overflows -->
+                <ScrollViewer>
+                    <StackPanel Margin="28,18,28,18" Spacing="20">
+
+                        <!-- Idle/edit state: live counters + selection summary -->
+                        <StackPanel Spacing="20" IsVisible="{Binding !IsMigrating}">
+
+                            <!-- Big counters -->
+                            <Grid ColumnDefinitions="*,*">
+                                <StackPanel Grid.Column="0" Classes="summary-stat" Spacing="2">
+                                    <TextBlock Classes="value" Text="{Binding SelectedCount}"/>
+                                    <TextBlock Classes="label" Text="LISTES"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Classes="summary-stat" Spacing="2">
+                                    <TextBlock Classes="value" Text="{Binding EstimatedItemCount}"/>
+                                    <TextBlock Classes="label" Text="ITEMS"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <Border Classes="section-divider"/>
+
+                            <!-- Toggles summary as inline chips -->
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="OPTIONS ACTIVES" Classes="label"/>
+                                <ItemsControl ItemsSource="{Binding ActiveOptionTags}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel Orientation="Horizontal" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Classes="pill neutral" Margin="0,0,6,6">
+                                                <TextBlock Text="{Binding}" FontSize="11" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource NeutralFg}"/>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock Text="Aucune option active." Classes="faint"
+                                           IsVisible="{Binding ActiveOptionTags.Count, Converter={x:Static v:CountToBoolConverter.IsZero}}"/>
+                            </StackPanel>
+
+                            <Border Classes="section-divider"/>
+
+                            <!-- Conflict alert — affiché quand une ou plusieurs listes
+                                 sélectionnées portent un nom déjà présent côté cible. -->
+                            <Border Classes="card-flat" Padding="14"
+                                    IsVisible="{Binding HasClashes}">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="{Binding ClashSummary}" FontWeight="SemiBold" FontSize="13"
+                                               Foreground="{StaticResource WarnFg}" TextWrapping="Wrap"/>
+                                    <TextBlock Text="Politique de conflit appliquée :" Classes="faint"/>
+                                    <Border Classes="pill warn" HorizontalAlignment="Left">
+                                        <TextBlock Text="{Binding ConflictPolicy}" FontSize="11" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource WarnFg}"/>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Run order (resolved deps) -->
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="ORDRE D'EXÉCUTION" Classes="label"/>
+                                <TextBlock Text="{Binding ResolvedOrderText}" TextWrapping="Wrap" FontSize="13"
+                                           Foreground="{StaticResource TextDefault}"/>
+                            </StackPanel>
+                        </StackPanel>
+
+                        <!-- Running/done state: progress + log -->
+                        <StackPanel Spacing="16" IsVisible="{Binding IsMigrating}">
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="PHASE" Classes="label"/>
+                                <TextBlock Text="{Binding Phase}" FontWeight="SemiBold"
+                                           TextWrapping="Wrap" FontSize="14"
+                                           Foreground="{StaticResource TextStrong}"/>
+                            </StackPanel>
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="ITEM COURANT" Classes="label"/>
+                                <TextBlock Text="{Binding CurrentItem}" TextTrimming="CharacterEllipsis"
+                                           FontFamily="Cascadia Mono, Consolas, monospace" FontSize="12"
+                                           Foreground="{StaticResource TextDefault}"/>
+                            </StackPanel>
+                        </StackPanel>
+
+                        <!-- Result + log (also visible when migration is done) -->
+                        <StackPanel Spacing="12" IsVisible="{Binding HasResult}">
+                            <Border Classes="section-divider"/>
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="RÉSULTAT" Classes="label"/>
+                                <TextBlock Text="{Binding ResultText}" TextWrapping="Wrap" FontSize="13"
+                                           Foreground="{StaticResource TextDefault}"/>
+                                <Button Content="Ouvrir la liste cible" Command="{Binding OpenTargetUrlCommand}"
+                                        Classes="ghost" Margin="0,4,0,0" HorizontalAlignment="Left"
+                                        IsVisible="{Binding LastTargetUrl, Converter={x:Static v:BoolToBrushConverter.NotEmptyInstance}}"/>
+                            </StackPanel>
+                        </StackPanel>
+
+                        <!-- Live log — visible during/after run. Bounded height so it doesn't push the CTA off-screen. -->
+                        <Border Classes="card-flat" Padding="0" IsVisible="{Binding LogLines.Count, Converter={x:Static v:CountToBoolConverter.IsNonZero}}">
+                            <DockPanel>
+                                <Border DockPanel.Dock="Top" Padding="14,12,14,8"
+                                        BorderBrush="{StaticResource BorderSoft}" BorderThickness="0,0,0,1">
+                                    <TextBlock Text="JOURNAL" Classes="label"/>
                                 </Border>
-                                <!-- Explicit Bring-Into-View + AllowAutoHide=False so the inner ScrollViewer
-                                     captures the wheel events even when the outer page ScrollViewer is the
-                                     focused one. Avalonia's default is to bubble wheel up if the inner
-                                     content doesn't overflow yet — but here LogLines grow unbounded, so we
-                                     bound them via the parent Grid's Height + the ScrollViewer's intrinsic
-                                     size, and the inner one starts scrolling as soon as content exceeds it. -->
-                                <ScrollViewer Padding="20,12"
+                                <ScrollViewer Padding="14,8" Height="280"
                                               VerticalScrollBarVisibility="Auto"
                                               HorizontalScrollBarVisibility="Disabled"
                                               AllowAutoHide="False">
@@ -344,7 +450,7 @@
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
                                                 <TextBlock Text="{Binding}"
-                                                           FontFamily="Cascadia Mono, Consolas, monospace" FontSize="12"
+                                                           FontFamily="Cascadia Mono, Consolas, monospace" FontSize="11"
                                                            Foreground="{Binding ., Converter={x:Static v:LogLineToBrushConverter.Instance}}"
                                                            Margin="0,1" TextWrapping="Wrap"/>
                                             </DataTemplate>
@@ -353,21 +459,9 @@
                                 </ScrollViewer>
                             </DockPanel>
                         </Border>
-                    </Grid>
-                </StackPanel>
-            </Grid>
-
-            <!-- Wizard footer: Précédent / Suivant. Hidden on the first / last step. -->
-            <Grid Grid.Row="4" ColumnDefinitions="Auto,*,Auto">
-                <Button Grid.Column="0" Content="◀ Précédent"
-                        Command="{Binding GoPreviousStepCommand}"
-                        Classes="ghost"
-                        IsVisible="{Binding !IsFirstStep}"/>
-                <Button Grid.Column="2" Content="Suivant ▶"
-                        Command="{Binding GoNextStepCommand}"
-                        Classes="primary"
-                        IsVisible="{Binding !IsLastStep}"/>
-            </Grid>
-        </Grid>
-    </ScrollViewer>
+                    </StackPanel>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+    </Grid>
 </UserControl>

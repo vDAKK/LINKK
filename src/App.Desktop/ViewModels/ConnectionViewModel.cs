@@ -35,7 +35,22 @@ public partial class ConnectionViewModel : ViewModelBase
     public TenantConnection? Source { get; private set; }
     public TenantConnection? Target { get; private set; }
 
+    /// <summary>True only when both Source and Target are connected. Drives the
+    /// "Continuer vers Migration" hero CTA on the Connexions page.</summary>
+    public bool BothConnected => SourceConnected && TargetConnected;
+
     public event EventHandler? ConnectionsChanged;
+
+    /// <summary>Raised when the user clicks the hero "Continuer vers Migration"
+    /// CTA on the Connexions page. ShellViewModel listens and switches tabs.</summary>
+    public event EventHandler? ContinueToMigrationRequested;
+
+    partial void OnSourceConnectedChanged(bool value) => OnPropertyChanged(nameof(BothConnected));
+    partial void OnTargetConnectedChanged(bool value) => OnPropertyChanged(nameof(BothConnected));
+
+    [RelayCommand]
+    private void ContinueToMigration() =>
+        ContinueToMigrationRequested?.Invoke(this, EventArgs.Empty);
 
     public ConnectionViewModel(IDiscoveryService discovery, IConnectionStore store, ILogger<ConnectionViewModel> logger)
     {
@@ -148,9 +163,9 @@ public partial class ConnectionViewModel : ViewModelBase
             _logger.LogInformation("Opened admin-consent URL for tenant {Tenant} client {Client}", tenant, cid);
 
             const string hint =
-                "Le navigateur s'ouvre. Connecte-toi avec un compte admin et clique Accepter. "
-                + "Le navigateur affichera ensuite une page 'localhost can't connect' — c'est NORMAL, le consentement est validé. "
-                + "Reviens ici et clique sur Connecter.";
+                "Le navigateur s'ouvre. Connectez-vous avec un compte administrateur et cliquez sur Accepter. "
+                + "Le navigateur affichera ensuite une page « localhost can't connect » — ce comportement est normal et le consentement est validé. "
+                + "Revenez ensuite ici puis cliquez sur Connecter.";
             if (forSource)
             {
                 SourceStatus = hint;
@@ -192,7 +207,7 @@ public partial class ConnectionViewModel : ViewModelBase
             var tenant = InferTenantDomain(siteUrl) ?? "ce tenant";
             return (
                 $"L'app PnP Management Shell n'est pas enregistrée dans {tenant}. "
-                + "Clique sur 'Enregistrer l'app dans le tenant' (Options avancées) — un admin du tenant doit accepter une seule fois. "
+                + "Cliquez sur « Enregistrer l'application dans le tenant » (Options avancées) — un administrateur du tenant doit accepter une seule fois. "
                 + "Alternative PowerShell : Register-PnPManagementShellAccess.",
                 NeedsConsent: true);
         }
@@ -200,7 +215,7 @@ public partial class ConnectionViewModel : ViewModelBase
         {
             return (
                 "Consentement requis : ton compte n'a pas (encore) consenti l'app sur ce tenant. "
-                + "Demande à un admin de cliquer sur 'Enregistrer l'app dans le tenant'.",
+                + "Un administrateur doit cliquer sur « Enregistrer l'application dans le tenant ».",
                 NeedsConsent: true);
         }
         if (msg.Contains("AADSTS50105", StringComparison.OrdinalIgnoreCase))

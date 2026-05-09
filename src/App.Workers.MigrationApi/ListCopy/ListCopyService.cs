@@ -268,13 +268,14 @@ public sealed class ListCopyService : IListCopyService
                 var queryOptions = new CamlQueryOptions
                 {
                     ViewXml = camlXml,
-                    ListItemCollectionPosition = pagingInfo,
+                    PagingInfo = pagingInfo,
                 };
                 await sourceList.LoadItemsByCamlQueryAsync(queryOptions).ConfigureAwait(false);
-                // PnP.Core writes the next page cursor back into the same options object
-                // (ListItemCollectionPosition) when there's more data to fetch — null
-                // or empty when we've reached the last page.
-                pagingInfo = queryOptions.ListItemCollectionPosition;
+                // PnP.Core 1.15 writes the next page cursor back into the same options
+                // object (PagingInfo, renamed from ListItemCollectionPosition in 1.13)
+                // when there's more data to fetch — null or empty when we've reached
+                // the last page.
+                pagingInfo = queryOptions.PagingInfo;
             }
             catch (Exception ex)
             {
@@ -655,11 +656,16 @@ public sealed class ListCopyService : IListCopyService
     /// </summary>
     private static string? ResolveSourcePrincipalKey(PnP.Core.Services.PnPContext sourceCtx, IFieldUserValue u)
     {
-        if (u.LookupId > 0)
+        // PnP.Core 1.15 throws "property X was not yet loaded" on bare access to
+        // LookupId / LookupValue for IFieldUserValue instances from CAML-loaded
+        // items. Read each defensively so one un-hydrated row doesn't fail the
+        // whole field copy.
+        int lookupId = SafeProp(() => u.LookupId, 0);
+        if (lookupId > 0)
         {
             try
             {
-                var su = sourceCtx.Web.SiteUsers.AsEnumerable().FirstOrDefault(x => x.Id == u.LookupId);
+                var su = sourceCtx.Web.SiteUsers.AsEnumerable().FirstOrDefault(x => x.Id == lookupId);
                 if (su is not null)
                 {
                     return !string.IsNullOrEmpty(su.LoginName) ? su.LoginName : su.Mail;
@@ -670,7 +676,8 @@ public sealed class ListCopyService : IListCopyService
                 // Fall through to display-name fallback below.
             }
         }
-        return string.IsNullOrEmpty(u.LookupValue) ? null : u.LookupValue;
+        var fallback = SafeProp(() => u.LookupValue, "");
+        return string.IsNullOrEmpty(fallback) ? null : fallback;
     }
 
     private async Task ApplyUserFieldsAsync(
@@ -1551,10 +1558,10 @@ public sealed class ListCopyService : IListCopyService
                 }
                 try
                 {
-                    var currentRowLimit = Convert.ToInt32(newView.RowLimit);
+                    var currentRowLimit = newView.RowLimit;
                     if (rowLimit is { } rl && currentRowLimit != rl)
                     {
-                        newView.RowLimit = (uint)rl;
+                        newView.RowLimit = rl;
                         dirty = true;
                     }
                 }
@@ -1637,7 +1644,8 @@ public sealed class ListCopyService : IListCopyService
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                await view.ViewFields.RemoveViewFieldAsync(f).ConfigureAwait(false);
+                // PnP.Core 1.15: Add/RemoveViewFieldAsync moved from IViewFieldCollection up to IView itself.
+                await view.RemoveViewFieldAsync(f).ConfigureAwait(false);
             }
             catch
             {
@@ -1654,7 +1662,7 @@ public sealed class ListCopyService : IListCopyService
             }
             try
             {
-                await view.ViewFields.AddViewFieldAsync(f).ConfigureAwait(false);
+                await view.AddViewFieldAsync(f).ConfigureAwait(false);
             }
             catch
             {
@@ -1665,33 +1673,22 @@ public sealed class ListCopyService : IListCopyService
 
     private static string[] ExtractViewFields(IView v)
     {
-        // IViewFieldCollection in PnP.Core 1.13 is non-generic IEnumerable; iterate
-        // manually and box-to-string so we don't depend on a specific element type.
+        // PnP.Core 1.15: IViewFieldCollection exposes Items (List<string>) directly.
+        // Returns empty if ViewFields wasn't loaded; the caller treats that as
+        // "create the view with the default field set".
         var list = new List<string>();
         try
         {
-            var coll = (System.Collections.IEnumerable)v.ViewFields;
-            foreach (var f in coll)
+            foreach (var f in v.ViewFields.Items)
             {
-                if (f is string s && !string.IsNullOrEmpty(s))
+                if (!string.IsNullOrEmpty(f))
                 {
-                    list.Add(s);
-                }
-                else if (f is not null)
-                {
-                    var asStr = f.ToString();
-                    if (!string.IsNullOrEmpty(asStr))
-                    {
-                        list.Add(asStr);
-                    }
+                    list.Add(f);
                 }
             }
         }
         catch
         {
-            // ViewFields not loaded; fall back to an empty list — the new view will
-            // be created with the default field set, which the caller can refine
-            // via the SP UI later.
         }
         return list.ToArray();
     }

@@ -78,6 +78,30 @@ public partial class MigrationViewModel : ViewModelBase
     [ObservableProperty] private string _runEstimate = "";
     [ObservableProperty] private MigrationStep _currentStep = MigrationStep.Selection;
 
+    /// <summary>Number of currently-selected source rows. Drives the big "LISTES"
+    /// counter on the preview rail.</summary>
+    [ObservableProperty] private int _selectedCount;
+
+    /// <summary>Pretty-printed sum of source item counts across the selection
+    /// (thin-space thousand separator). Drives the "ITEMS" counter on the rail.</summary>
+    [ObservableProperty] private string _estimatedItemCount = "0";
+
+    /// <summary>True when at least one selected row clashes with an existing
+    /// target list title — surfaces the warning block on the preview rail.</summary>
+    [ObservableProperty] private bool _hasClashes;
+
+    /// <summary>Human-readable clash count for the warning block ("1 conflit détecté").</summary>
+    [ObservableProperty] private string _clashSummary = "";
+
+    /// <summary>True after the migration produces a <see cref="ResultText"/> —
+    /// drives the "RÉSULTAT" panel visibility on the preview rail.</summary>
+    [ObservableProperty] private bool _hasResult;
+
+    /// <summary>Live list of "what's enabled" chip labels — recomputed every
+    /// time a Copy* / Preserve* toggle flips. Bound to a WrapPanel-backed
+    /// ItemsControl so the preview rail reads as a glance summary.</summary>
+    public ObservableCollection<string> ActiveOptionTags { get; } = [];
+
     /// <summary>True on the very first wizard step — hides the Précédent button.</summary>
     public bool IsFirstStep => CurrentStep == MigrationStep.Selection;
 
@@ -129,6 +153,8 @@ public partial class MigrationViewModel : ViewModelBase
         _assessment = assessment;
         _mappingsVm = mappings;
         _logger = logger;
+
+        RecomputeActiveOptionTags();
     }
 
     public void UpdateConnections(TenantConnection? source, TenantConnection? target)
@@ -302,7 +328,72 @@ public partial class MigrationViewModel : ViewModelBase
             _ => $"{n} sélectionnées",
         };
         RunEstimate = ComputeRunEstimate(selected);
+
+        // Preview-rail counters — kept in sync with the same selection snapshot.
+        SelectedCount = n;
+        long itemTotal = 0;
+        foreach (var s in selected)
+        {
+            if (s.Item.ItemCount is int c && c > 0)
+            {
+                itemTotal += c;
+            }
+        }
+        EstimatedItemCount = FormatThousand(itemTotal);
+
+        var clashes = selected.Count(s => s.TargetExists);
+        HasClashes = clashes > 0;
+        ClashSummary = clashes switch
+        {
+            0 => "",
+            1 => "1 liste existe déjà sur la cible",
+            _ => $"{clashes} listes existent déjà sur la cible",
+        };
     }
+
+    private static string FormatThousand(long n) =>
+        n.ToString("#,##0", System.Globalization.CultureInfo.InvariantCulture).Replace(",", " ");
+
+    /// <summary>
+    /// Refresh the chip list shown on the preview rail. Called every time one
+    /// of the migration toggles flips. The order matches the form sections so
+    /// the chips read top-to-bottom in the same logical grouping the user just
+    /// configured.
+    /// </summary>
+    private void RecomputeActiveOptionTags()
+    {
+        ActiveOptionTags.Clear();
+        if (CopySiteColumns) ActiveOptionTags.Add("Colonnes site");
+        if (CopySiteContentTypes) ActiveOptionTags.Add("Content types");
+        if (CopySiteNavigation) ActiveOptionTags.Add("Navigation");
+        if (CopySiteBranding) ActiveOptionTags.Add("Branding");
+        if (CopyModernPages) ActiveOptionTags.Add("Pages");
+        if (CopySubSites) ActiveOptionTags.Add("Sous-sites");
+        if (CopyItems) ActiveOptionTags.Add("Items");
+        if (PreserveVersions) ActiveOptionTags.Add("Versions");
+        if (PreserveAuthorEditor) ActiveOptionTags.Add("Author/Editor");
+        if (CopySiteGroups) ActiveOptionTags.Add("Groupes");
+        if (CopyListPermissions) ActiveOptionTags.Add("Perms liste");
+        if (CopyItemPermissions) ActiveOptionTags.Add("Perms items");
+        if (CopySitePermissions) ActiveOptionTags.Add("Perms site");
+    }
+
+    partial void OnCopySiteColumnsChanged(bool value) => RecomputeActiveOptionTags();
+    partial void OnCopySiteContentTypesChanged(bool value) => RecomputeActiveOptionTags();
+    partial void OnCopySiteNavigationChanged(bool value) => RecomputeActiveOptionTags();
+    partial void OnCopySiteBrandingChanged(bool value) => RecomputeActiveOptionTags();
+    partial void OnCopyModernPagesChanged(bool value) => RecomputeActiveOptionTags();
+    partial void OnCopySubSitesChanged(bool value) => RecomputeActiveOptionTags();
+    partial void OnCopyItemsChanged(bool value) => RecomputeActiveOptionTags();
+    partial void OnPreserveVersionsChanged(bool value) => RecomputeActiveOptionTags();
+    partial void OnPreserveAuthorEditorChanged(bool value) => RecomputeActiveOptionTags();
+    partial void OnCopySiteGroupsChanged(bool value) => RecomputeActiveOptionTags();
+    partial void OnCopyListPermissionsChanged(bool value) => RecomputeActiveOptionTags();
+    partial void OnCopyItemPermissionsChanged(bool value) => RecomputeActiveOptionTags();
+    partial void OnCopySitePermissionsChanged(bool value) => RecomputeActiveOptionTags();
+
+    partial void OnResultTextChanged(string value) =>
+        HasResult = !string.IsNullOrEmpty(value);
 
     /// <summary>
     /// Rough ETA before the user clicks Run. Uses the per-tenant throttling baseline
@@ -382,6 +473,15 @@ public partial class MigrationViewModel : ViewModelBase
         var byId = SourceLists.Where(s => s.Item.ListId is not null)
             .ToDictionary(s => s.Item.ListId!.Value);
 
+        // Reset stale flags from previous runs — IsAutoIncluded represents "added by
+        // dep expansion in THIS run", not history. Clearing here means a list that
+        // was auto-added previously, then manually deselected, then manually
+        // re-selected, is treated as a normal user pick this run.
+        foreach (var s in SourceLists)
+        {
+            s.IsAutoIncluded = false;
+        }
+
         var addedNames = new List<string>();
         // Fixed-point loop — keep expanding until no new dep is added in a pass.
         // Caps at 5 passes to bound work in case of weird cycles.
@@ -412,6 +512,7 @@ public partial class MigrationViewModel : ViewModelBase
                 if (!byId.TryGetValue(depId, out var row)) continue;
                 if (row.IsSelected) continue;
                 row.IsSelected = true;
+                row.IsAutoIncluded = true;
                 addedNames.Add(row.Title);
                 grew = true;
             }
@@ -878,7 +979,12 @@ public partial class MigrationViewModel : ViewModelBase
             var renamed = s.EffectiveTargetTitleOverride;
             // Per-list copy-items only matters as an override when it differs
             // from the bulk default (true → omit, false → suppress for this list).
-            bool? perListCopyItems = s.CopyItems ? null : false;
+            // Exception: auto-included Lookup-target lists ALWAYS force items=true,
+            // because the user-selected list's Lookup values would resolve to nothing
+            // if the dep list were schema-only.
+            bool? perListCopyItems = s.IsAutoIncluded
+                ? true
+                : (s.CopyItems ? null : false);
             if (renamed is not null || perListCopyItems is not null)
             {
                 overrides[id] = new PerListOverride

@@ -456,17 +456,24 @@ public sealed class SiteSchemaCopyService : ISiteSchemaCopyService
 
             try
             {
-                var opts = new GroupOptions
+                // PnP.Core 1.15 dropped GroupOptions: SiteGroups.AddAsync now takes a
+                // bare title; everything else has to be set on the returned group and
+                // pushed via UpdateAsync.
+                var newGroup = await targetCtx.Web.SiteGroups.AddAsync(title).ConfigureAwait(false);
+                try
                 {
-                    Title = title,
-                    Description = description,
-                    AllowMembersEditMembership = SafeProp(() => sg.AllowMembersEditMembership, false),
-                    OnlyAllowMembersViewMembership = SafeProp(() => sg.OnlyAllowMembersViewMembership, false),
-                    AllowRequestToJoinLeave = SafeProp(() => sg.AllowRequestToJoinLeave, false),
-                    AutoAcceptRequestToJoinLeave = SafeProp(() => sg.AutoAcceptRequestToJoinLeave, false),
-                    RequestToJoinLeaveEmailSetting = SafeProp(() => sg.RequestToJoinLeaveEmailSetting, ""),
-                };
-                await targetCtx.Web.SiteGroups.AddAsync(opts).ConfigureAwait(false);
+                    newGroup.Description = description;
+                    newGroup.AllowMembersEditMembership = SafeProp(() => sg.AllowMembersEditMembership, false);
+                    newGroup.OnlyAllowMembersViewMembership = SafeProp(() => sg.OnlyAllowMembersViewMembership, false);
+                    newGroup.AllowRequestToJoinLeave = SafeProp(() => sg.AllowRequestToJoinLeave, false);
+                    newGroup.AutoAcceptRequestToJoinLeave = SafeProp(() => sg.AutoAcceptRequestToJoinLeave, false);
+                    newGroup.RequestToJoinLeaveEmailSetting = SafeProp(() => sg.RequestToJoinLeaveEmailSetting, "");
+                    await newGroup.UpdateAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "Group {Title} created but secondary properties failed to update", title);
+                }
                 created++;
                 _logger.LogInformation("Created site group {Title}", title);
             }
@@ -643,7 +650,7 @@ public sealed class SiteSchemaCopyService : ISiteSchemaCopyService
         {
             await sourceCtx.Web.LoadAsync(w => w.Webs.QueryProperties(
                 sw => sw.Id, sw => sw.Title, sw => sw.Url,
-                sw => sw.Description, sw => sw.WebTemplate, sw => sw.Configuration, sw => sw.Language)).ConfigureAwait(false);
+                sw => sw.Description, sw => sw.WebTemplate, sw => sw.WebTemplateConfiguration, sw => sw.Language)).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -666,7 +673,8 @@ public sealed class SiteSchemaCopyService : ISiteSchemaCopyService
         var existingSlugs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var tw in targetCtx.Web.Webs.AsEnumerable())
         {
-            var url = SafeProp(() => tw.Url, "");
+            // PnP.Core 1.15: IWeb.Url is now Uri, not string.
+            var url = SafeProp(() => tw.Url?.ToString() ?? "", "");
             var slug = ExtractRelativeSlug(url);
             if (!string.IsNullOrEmpty(slug))
             {
@@ -683,7 +691,7 @@ public sealed class SiteSchemaCopyService : ISiteSchemaCopyService
             cancellationToken.ThrowIfCancellationRequested();
 
             var title = SafeProp(() => sw.Title, "");
-            var url = SafeProp(() => sw.Url, "");
+            var url = SafeProp(() => sw.Url?.ToString() ?? "", "");
             if (string.IsNullOrEmpty(title) || string.IsNullOrEmpty(url))
             {
                 continue;
@@ -707,23 +715,29 @@ public sealed class SiteSchemaCopyService : ISiteSchemaCopyService
 
             try
             {
+                // PnP.Core 1.15:
+                //   - IWeb.Configuration (short) was removed; the composed "STS#0"
+                //     identifier is now exposed as IWeb.WebTemplateConfiguration (string).
+                //   - IWeb.Language is now int (was uint).
+                //   - WebOptions.WebTemplate → Template, UseSamePermissionsAsParentSite → InheritPermissions.
                 var template = SafeProp(() => sw.WebTemplate, "STS") ?? "STS";
-                var configuration = SafeProp(() => sw.Configuration, (short)0);
+                var templateConfig = SafeProp(() => sw.WebTemplateConfiguration, "") ?? "";
+                var fullTemplate = string.IsNullOrEmpty(templateConfig) ? $"{template}#0" : templateConfig;
                 var description = SafeProp(() => sw.Description, "");
-                var language = SafeProp(() => sw.Language, (uint)1033);
+                var language = SafeProp(() => sw.Language, 1033);
 
                 var opts = new WebOptions
                 {
                     Title = title,
                     Url = slug,
-                    WebTemplate = $"{template}#{configuration}",
+                    Template = fullTemplate,
                     Description = description,
-                    Language = (int)language,
-                    UseSamePermissionsAsParentSite = true,
+                    Language = language,
+                    InheritPermissions = true,
                 };
                 await targetCtx.Web.Webs.AddAsync(opts).ConfigureAwait(false);
                 created++;
-                _logger.LogInformation("Created sub-site '{Title}' at /{Slug} (template {Template})", title, slug, template);
+                _logger.LogInformation("Created sub-site '{Title}' at /{Slug} (template {Template})", title, slug, fullTemplate);
             }
             catch (Exception ex)
             {

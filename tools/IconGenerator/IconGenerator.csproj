@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>LINKK.Tools.IconGenerator</RootNamespace>
+    <AssemblyName>LINKK.Tools.IconGenerator</AssemblyName>
+    <!-- Generated artefacts (PNG/ICO/ICNS) are committed; this tool is run on
+         demand only when the logo design changes, so keeping it out of the
+         normal solution build saves CI time. -->
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="SkiaSharp" />
+    <PackageReference Include="SkiaSharp.NativeAssets.macOS" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Win32" />
+  </ItemGroup>
+
+</Project>

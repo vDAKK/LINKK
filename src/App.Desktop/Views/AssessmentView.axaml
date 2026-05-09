@@ -14,7 +14,7 @@
             <TextBlock Text="{Binding Status}" Classes="muted" TextWrapping="Wrap"/>
             <TextBlock Text="{Binding StatsLine}" FontWeight="SemiBold" Classes="body" TextWrapping="Wrap"/>
             <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,4,0,0">
-                <Button Content="Lancer l'analyse" Command="{Binding ScanCommand}" IsEnabled="{Binding !IsWorking}" Classes="primary"/>
+                <Button Content="Lancer l'analyse" Command="{Binding ScanCommand}" IsEnabled="{Binding !IsWorking}" Classes="primary-solid"/>
                 <ProgressBar Width="220" Value="{Binding PercentComplete}" IsVisible="{Binding IsWorking}" VerticalAlignment="Center"/>
                 <TextBlock Text="{Binding CurrentList}" Classes="muted" VerticalAlignment="Center" IsVisible="{Binding IsWorking}"/>
             </StackPanel>

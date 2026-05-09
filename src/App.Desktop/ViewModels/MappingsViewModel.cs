@@ -17,7 +17,7 @@ public partial class MappingsViewModel : ViewModelBase
     private TenantConnection? _target;
     private Job? _activeJob;
 
-    [ObservableProperty] private string _status = "Sélectionne au moins une liste source dans Migration puis Pré-scanner les principals.";
+    [ObservableProperty] private string _status = "Sélectionnez au moins une liste source dans Migration puis lancez le pré-scan des principals.";
     [ObservableProperty] private bool _isWorking;
     [ObservableProperty] private string _scopeSummary = "(aucune liste sélectionnée)";
     [ObservableProperty] private string _filterText = "";
@@ -53,8 +53,8 @@ public partial class MappingsViewModel : ViewModelBase
             _ => $"Job {_activeJob.Id:N} — {scopedLists.Count} listes : " + string.Join(", ", scopedLists.Take(5).Select(l => l.Title)) + (scopedLists.Count > 5 ? ", …" : ""),
         };
         Status = scopedLists.Count == 0
-            ? "Sélectionne au moins une liste source dans Migration."
-            : "Clique sur 'Pré-scanner' puis 'Auto-résoudre'.";
+            ? "Sélectionnez au moins une liste source dans Migration."
+            : "Lancez le pré-scan, puis l'auto-résolution.";
         ScanCommand.NotifyCanExecuteChanged();
         _ = ReloadAsync();
     }
@@ -80,13 +80,13 @@ public partial class MappingsViewModel : ViewModelBase
                 Status = $"Pré-scan : {l.Title} …";
                 total += await _mappings.ScanListPrincipalsAsync(_activeJob, listId, CancellationToken.None).ConfigureAwait(true);
             }
-            Status = $"Pré-scan terminé : {total} nouveaux principals sur {_scopedLists.Count} liste(s).";
+            Status = $"Pré-scan terminé : {total} nouveau(x) principal(s) détecté(s) sur {_scopedLists.Count} liste(s).";
             await ReloadAsync().ConfigureAwait(true);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Scan failed");
-            Status = $"Pré-scan échoué : {ex.Message}";
+            Status = $"Échec du pré-scan : {ex.Message}";
         }
         finally
         {
@@ -106,13 +106,13 @@ public partial class MappingsViewModel : ViewModelBase
         try
         {
             var resolved = await _mappings.AutoResolveAsync(_activeJob, CancellationToken.None).ConfigureAwait(true);
-            Status = $"Auto-résolu : {resolved} principals.";
+            Status = $"Auto-résolution terminée : {resolved} principal(s) résolu(s).";
             await ReloadAsync().ConfigureAwait(true);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Auto-resolve failed");
-            Status = $"Auto-résolution échouée : {ex.Message}";
+            Status = $"Échec de l'auto-résolution : {ex.Message}";
         }
         finally
         {
@@ -141,7 +141,7 @@ public partial class MappingsViewModel : ViewModelBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "Reload mappings failed");
-            Status = $"Reload échoué : {ex.Message}";
+            Status = $"Échec du rechargement : {ex.Message}";
         }
     }
 

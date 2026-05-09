@@ -12,7 +12,7 @@
             <TextBlock Text="{Binding ScopeSummary}" Classes="faint" TextWrapping="Wrap"/>
             <TextBlock Text="{Binding Status}" Classes="muted" TextWrapping="Wrap"/>
             <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,4,0,0">
-                <Button Content="Pré-scanner les listes" Command="{Binding ScanCommand}" IsEnabled="{Binding !IsWorking}" Classes="primary"/>
+                <Button Content="Pré-scanner les listes" Command="{Binding ScanCommand}" IsEnabled="{Binding !IsWorking}" Classes="primary-solid"/>
                 <Button Content="Auto-résoudre" Command="{Binding AutoResolveCommand}" IsEnabled="{Binding !IsWorking}" Classes="ghost"/>
                 <Button Content="Recharger" Command="{Binding ReloadCommand}" Classes="ghost"/>
                 <ProgressBar IsIndeterminate="True" Width="160" IsVisible="{Binding IsWorking}" VerticalAlignment="Center"/>

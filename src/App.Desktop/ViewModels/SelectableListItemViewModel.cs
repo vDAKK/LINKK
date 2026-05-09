@@ -35,6 +35,14 @@ public partial class SelectableListItemViewModel : ObservableObject
     /// </summary>
     [ObservableProperty] private bool _targetExists;
 
+    /// <summary>
+    /// True when the list was added to the selection automatically because another
+    /// selected list has a Lookup field pointing to it. Auto-included lists must
+    /// migrate items (not just schema) so the Lookup values on the dependent list
+    /// resolve to real rows on target — schema-only would leave them blank.
+    /// </summary>
+    [ObservableProperty] private bool _isAutoIncluded;
+
     public string Title => Item.Title;
     public string Kind => Item.Kind.ToString();
     public int? ItemCount => Item.ItemCount;

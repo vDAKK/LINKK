@@ -22,6 +22,22 @@ public partial class ShellViewModel : ViewModelBase
     [ObservableProperty]
     private NavTab _activeTab = NavTab.Connection;
 
+    /// <summary>
+    /// Both source and target connected — bound by the topbar to drive the
+    /// brand-coloured tenant chip and the green dot on the Connexions tab.
+    /// </summary>
+    [ObservableProperty] private bool _bothConnected;
+
+    /// <summary>Either source or target connected. Drives topbar chip visibility.</summary>
+    [ObservableProperty] private bool _hasAnyConnection;
+
+    /// <summary>
+    /// Compact "src-host → tgt-host" label shown in the topbar tenant chip when
+    /// at least one tenant is connected. Falls back to "—" placeholders so it
+    /// reads naturally even when only one side is hooked up.
+    /// </summary>
+    [ObservableProperty] private string _connectionTag = "";
+
     public ShellViewModel(
         ConnectionViewModel connection,
         MigrationViewModel migration,
@@ -32,6 +48,7 @@ public partial class ShellViewModel : ViewModelBase
         _history = history;
 
         _connection.ConnectionsChanged += OnConnectionsChanged;
+        _connection.ContinueToMigrationRequested += (_, _) => GoMigrationCommand.Execute(null);
     }
 
     public void Initialize() => GoConnection();
@@ -40,6 +57,22 @@ public partial class ShellViewModel : ViewModelBase
     {
         _migration.UpdateConnections(_connection.Source, _connection.Target);
         GoMigrationCommand.NotifyCanExecuteChanged();
+        RecomputeConnectionStatus();
+    }
+
+    private void RecomputeConnectionStatus()
+    {
+        var src = _connection.Source;
+        var tgt = _connection.Target;
+        BothConnected = src is not null && tgt is not null;
+        HasAnyConnection = src is not null || tgt is not null;
+        ConnectionTag = (src, tgt) switch
+        {
+            (null, null) => "",
+            ({ } s, null) => $"{s.SiteUrl.Host} → —",
+            (null, { } t) => $"— → {t.SiteUrl.Host}",
+            ({ } s, { } t) => $"{s.SiteUrl.Host} → {t.SiteUrl.Host}",
+        };
     }
 
     [RelayCommand]

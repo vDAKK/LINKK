@@ -10,56 +10,102 @@
         Width="1280" Height="800"
         MinWidth="1080" MinHeight="640"
         Background="{StaticResource AppBg}"
-        Title="LINKK">
+        Title="LINKK"
+        Icon="avares://LINKK.Desktop/Assets/linkk-logo.png">
 
-    <Grid ColumnDefinitions="240,*">
+    <DockPanel>
+        <!-- Horizontal topbar (replaces the previous dark left sidebar). Light
+             surface, hairline border at the bottom, three sections:
+             [logo + wordmark] [centred nav] [right-side actions]. The user lands
+             on the app and immediately sees the navigation as a horizontal SaaS
+             dashboard, not a tool with hidden side panels. -->
+        <Border DockPanel.Dock="Top"
+                Background="{StaticResource TopbarBg}"
+                BorderBrush="{StaticResource TopbarBorder}"
+                BorderThickness="0,0,0,1"
+                Height="64">
+            <Grid ColumnDefinitions="Auto,*,Auto" Margin="24,0">
 
-        <!-- Sidebar -->
-        <Border Grid.Column="0" Background="{StaticResource SidebarBg}">
-            <DockPanel>
-                <!-- Brand -->
-                <StackPanel DockPanel.Dock="Top" Margin="20,24,20,28" Spacing="2">
-                    <TextBlock Text="LINKK" FontSize="22" FontWeight="Bold" Foreground="{StaticResource SidebarActiveText}"/>
-                    <TextBlock Text="SharePoint migration" FontSize="11" Foreground="{StaticResource SidebarText}" Opacity="0.85"/>
+                <!-- Brand: vector chain-link badge + LINKK wordmark. Inline so it
+                     scales with DPI without a bitmap dependency. The matching SVG
+                     source is at Assets/linkk-logo.svg for icon export. -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="11" VerticalAlignment="Center">
+                    <Border Width="34" Height="34" CornerRadius="9"
+                            Background="{StaticResource BrandGradient}"
+                            VerticalAlignment="Center">
+                        <Canvas Width="34" Height="34">
+                            <Rectangle Width="20" Height="13" RadiusX="6.5" RadiusY="6.5"
+                                       Stroke="White" StrokeThickness="2.2" Fill="Transparent"
+                                       Canvas.Left="3" Canvas.Top="10.5"/>
+                            <Rectangle Width="20" Height="13" RadiusX="6.5" RadiusY="6.5"
+                                       Stroke="White" StrokeThickness="2.2" Fill="Transparent"
+                                       Canvas.Left="11" Canvas.Top="10.5"/>
+                        </Canvas>
+                    </Border>
+                    <TextBlock Text="LINKK" FontSize="20" FontWeight="Bold"
+                               Foreground="{StaticResource TextStrong}"
+                               VerticalAlignment="Center"/>
                 </StackPanel>
 
-                <!-- Footer (build / version) -->
-                <StackPanel DockPanel.Dock="Bottom" Margin="20,0,20,20" Spacing="2">
-                    <Border Height="1" Background="{StaticResource SidebarActiveBg}" Margin="0,0,0,12"/>
-                    <TextBlock Text="v0.5 · Phase 5" FontSize="11" Foreground="{StaticResource SidebarText}" Opacity="0.7"/>
-                </StackPanel>
-
-                <!-- Nav -->
-                <StackPanel Margin="12,0,12,0" Spacing="3">
+                <!-- Centred navigation. ShareGate-style flow: Connexions →
+                     Migration → Historique. Active tab gets the indigo accent. -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4"
+                            HorizontalAlignment="Center" VerticalAlignment="Center">
                     <Button Command="{Binding GoConnectionCommand}"
-                            Classes="nav"
+                            Classes="topnav"
                             Classes.active="{Binding ActiveTab, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Connection}">
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <TextBlock Text="🔗" FontSize="14"/>
+                        <StackPanel Orientation="Horizontal" Spacing="9">
+                            <Ellipse Width="6" Height="6" Fill="{StaticResource SuccessFg}" VerticalAlignment="Center"
+                                     IsVisible="{Binding BothConnected, FallbackValue=False}"/>
                             <TextBlock Text="Connexions" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
                     <Button Command="{Binding GoMigrationCommand}"
-                            Classes="nav"
+                            Classes="topnav"
                             Classes.active="{Binding ActiveTab, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Migration}">
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <TextBlock Text="↗" FontSize="16"/>
-                            <TextBlock Text="Migration" VerticalAlignment="Center"/>
-                        </StackPanel>
+                        <TextBlock Text="Migration" VerticalAlignment="Center"/>
                     </Button>
                     <Button Command="{Binding GoHistoryCommand}"
-                            Classes="nav"
+                            Classes="topnav"
                             Classes.active="{Binding ActiveTab, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=History}">
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <TextBlock Text="◷" FontSize="14"/>
-                            <TextBlock Text="Historique" VerticalAlignment="Center"/>
-                        </StackPanel>
+                        <TextBlock Text="Historique" VerticalAlignment="Center"/>
                     </Button>
                 </StackPanel>
-            </DockPanel>
+
+                <!-- Right-side: tenant chip showing current Source → Target pair
+                     when at least one is connected. Acts as a passive status
+                     indicator without taking nav space. -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center"
+                            IsVisible="{Binding HasAnyConnection, FallbackValue=False}">
+                    <Border Classes="pill" Classes.brand="{Binding BothConnected, FallbackValue=False}"
+                            Classes.warn="{Binding !BothConnected, FallbackValue=False}">
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <Ellipse Width="6" Height="6"
+                                     Fill="{StaticResource BrandPrimary}"
+                                     IsVisible="{Binding BothConnected, FallbackValue=False}"
+                                     VerticalAlignment="Center"/>
+                            <Ellipse Width="6" Height="6"
+                                     Fill="{StaticResource WarnFg}"
+                                     IsVisible="{Binding !BothConnected, FallbackValue=False}"
+                                     VerticalAlignment="Center"/>
+                            <TextBlock Text="{Binding ConnectionTag}" FontSize="12" FontWeight="Medium"
+                                       Foreground="{StaticResource TextDefault}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- Bottom hairline gradient accent — 1px line that hints at the
+                     brand gradient without screaming. Drawn as an overlay so it
+                     sits on top of the topbar's bottom border. -->
+                <Border Grid.Column="0" Grid.ColumnSpan="3"
+                        VerticalAlignment="Bottom"
+                        Height="2"
+                        Background="{StaticResource BrandGradient}"
+                        Opacity="0.0"/>
+            </Grid>
         </Border>
 
-        <!-- Content -->
-        <ContentControl Grid.Column="1" Content="{Binding CurrentPage}"/>
-    </Grid>
+        <!-- Active page content -->
+        <ContentControl Content="{Binding CurrentPage}"/>
+    </DockPanel>
 </Window>

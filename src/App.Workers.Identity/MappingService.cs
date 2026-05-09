@@ -192,16 +192,19 @@ public sealed class MappingService : IMappingService
 
     private static void AddUser(IFieldUserValue u, IDictionary<string, string> into, PnP.Core.Services.PnPContext sourceCtx)
     {
-        // Resolve via cached source SiteUsers (loaded before iteration). Touching
-        // u.Principal directly throws "Property Principal was not yet loaded" —
-        // PnP.Core 1.13 doesn't hydrate the nested entity for items returned from
-        // CAML queries. The lookup-by-LookupId path avoids that entirely.
+        // PnP.Core 1.15 throws "property X was not yet loaded" on bare access to
+        // LookupId / LookupValue / Principal for IFieldUserValue instances coming
+        // from CAML-loaded items. Wrap each read so a single un-hydrated entry
+        // doesn't blow up the whole pre-scan.
+        int lookupId = TryRead(() => u.LookupId, 0);
+        string? lookupValue = TryRead(() => u.LookupValue, null);
+
         string? key = null;
-        if (u.LookupId > 0)
+        if (lookupId > 0)
         {
             try
             {
-                var su = sourceCtx.Web.SiteUsers.AsEnumerable().FirstOrDefault(x => x.Id == u.LookupId);
+                var su = sourceCtx.Web.SiteUsers.AsEnumerable().FirstOrDefault(x => x.Id == lookupId);
                 if (su is not null)
                 {
                     key = !string.IsNullOrEmpty(su.LoginName) ? su.LoginName : su.Mail;
@@ -212,12 +215,17 @@ public sealed class MappingService : IMappingService
                 // Fall through to LookupValue below.
             }
         }
-        key ??= u.LookupValue;
+        key ??= lookupValue;
         if (string.IsNullOrEmpty(key))
         {
             return;
         }
-        into[key] = u.LookupValue ?? key;
+        into[key] = lookupValue ?? key;
+    }
+
+    private static T TryRead<T>(Func<T> get, T fallback)
+    {
+        try { return get(); } catch { return fallback; }
     }
 
     private static string NormalizeForEnsureUser(string sourceKey)

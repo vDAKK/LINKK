@@ -18,6 +18,10 @@ public partial class App : global::Avalonia.Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            // Push the LINKK badge into the macOS Dock. No-op on Windows / Linux
+            // (those use Window.Icon / .desktop entry / packaging icons).
+            MacDockIcon.Apply(new Uri("avares://LINKK.Desktop/Assets/linkk-logo.png"));
+
             var shellVm = AppHost.Services.GetRequiredService<ShellViewModel>();
             desktop.MainWindow = new MainWindow
             {

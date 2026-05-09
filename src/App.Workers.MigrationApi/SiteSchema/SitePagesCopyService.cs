@@ -176,16 +176,18 @@ public sealed class SitePagesCopyService : ISitePagesCopyService
                 sectionTemplate = CanvasSectionTemplate.OneColumn;
             }
 
-            ICanvasSection newSection;
+            // PnP.Core 1.15: AddSection now returns void; the new section is appended
+            // to newPage.Sections, so we read it back from the tail.
             try
             {
-                newSection = newPage.AddSection(sectionTemplate, srcPage.Sections.IndexOf(srcSection) + 1);
+                newPage.AddSection(sectionTemplate, srcPage.Sections.IndexOf(srcSection) + 1);
             }
             catch (Exception ex)
             {
                 _logger.LogDebug(ex, "Failed to add section of type {Type} on page {Name} — defaulting to OneColumn", sectionTemplate, name);
-                newSection = newPage.AddSection(CanvasSectionTemplate.OneColumn, 1);
+                newPage.AddSection(CanvasSectionTemplate.OneColumn, 1);
             }
+            var newSection = newPage.Sections[^1];
 
             // Walk the source columns and replicate controls into the matching new column.
             for (int colIdx = 0; colIdx < srcSection.Columns.Count && colIdx < newSection.Columns.Count; colIdx++)
@@ -269,7 +271,11 @@ public sealed class SitePagesCopyService : ISitePagesCopyService
             // cleanly here. Custom SPFx parts will round-trip too as long as their
             // package is deployed on the target tenant.
             try { newWp.PropertiesJson = SafeProp(() => srcWp.PropertiesJson, ""); } catch { }
-            try { newWp.ServerProcessedContent = SafeProp(() => srcWp.ServerProcessedContent, ""); } catch { }
+            // PnP.Core 1.15 made ServerProcessedContent a read-only JsonElement — there's
+            // no public setter anymore. Hero/News/QuickLinks parts that store image refs
+            // there will lose those refs on copy. The bulk of the part config still
+            // round-trips via PropertiesJson above; this is a known fidelity gap from
+            // the upstream SDK change.
             try { newWp.Title = string.IsNullOrEmpty(srcTitle) ? newWp.Title : srcTitle; } catch { }
 
             newPage.AddControl(newWp, tgtCol);
