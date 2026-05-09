@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using LINKK.Application.Jobs;
+using LINKK.Application.Throttling;
 using LINKK.Domain;
 using LINKK.Infrastructure.SharePoint;
 using LINKK.Workers.Identity;
@@ -30,6 +31,7 @@ public sealed class ListCopyService : IListCopyService
     private readonly IMappingService _mappings;
     private readonly IJobStore _jobStore;
     private readonly TargetSchemaProvisioner _schemaProvisioner;
+    private readonly IThrottlingGovernor _throttling;
     private readonly ILogger<ListCopyService> _logger;
 
     public ListCopyService(
@@ -37,12 +39,14 @@ public sealed class ListCopyService : IListCopyService
         IMappingService mappings,
         IJobStore jobStore,
         TargetSchemaProvisioner schemaProvisioner,
+        IThrottlingGovernor throttling,
         ILogger<ListCopyService> logger)
     {
         _contexts = contexts;
         _mappings = mappings;
         _jobStore = jobStore;
         _schemaProvisioner = schemaProvisioner;
+        _throttling = throttling;
         _logger = logger;
     }
 
@@ -62,9 +66,19 @@ public sealed class ListCopyService : IListCopyService
         var sourceList = await sourceCtx.Web.Lists.GetByIdAsync(
             sourceListId,
             l => l.Title,
+            l => l.Description,
             l => l.TemplateType,
             l => l.ItemCount,
             l => l.RootFolder,
+            l => l.EnableVersioning,
+            l => l.EnableMinorVersions,
+            l => l.MajorVersionLimit,
+            l => l.MinorVersionLimit,
+            l => l.ContentTypesEnabled,
+            l => l.EnableModeration,
+            l => l.EnableAttachments,
+            l => l.EnableFolderCreation,
+            l => l.NoCrawl,
             l => l.Fields.QueryProperties(
                 f => f.InternalName, f => f.Title, f => f.FieldTypeKind,
                 f => f.Hidden, f => f.ReadOnlyField, f => f.SchemaXml,
@@ -102,6 +116,11 @@ public sealed class ListCopyService : IListCopyService
 
         // Persist the source-list → target-list id mapping so future lookup-translation works.
         await PersistListIdMappingAsync(job.Id, sourceListId, targetList.Id, cancellationToken).ConfigureAwait(false);
+
+        // Copy list-level metadata (description, versioning settings, attachments,
+        // moderation, content-types-enabled). 1:1 fidelity at the list shell level.
+        progress?.Report(new ListCopyProgress { Phase = "Applying list metadata", Processed = 0, Total = totalItems });
+        await ApplyListMetadataAsync(sourceList, targetList, cancellationToken).ConfigureAwait(false);
 
         // Pre-create any missing target field so the FieldPlan picks them up.
         progress?.Report(new ListCopyProgress { Phase = "Provisioning target schema", Processed = 0, Total = totalItems });
@@ -181,6 +200,8 @@ public sealed class ListCopyService : IListCopyService
                 sourceList.Title, totalItems);
         }
 
+        var tenantKey = job.Target.SiteUrl.Host;
+
         foreach (var item in sourceList.Items.AsEnumerable())
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -189,6 +210,12 @@ public sealed class ListCopyService : IListCopyService
                 break;
             }
             processed++;
+
+            // Wait for our share of the per-tenant request budget before each item.
+            // The governor automatically backs off on 429s and ramps back up on success
+            // streaks, which keeps us well below the SP throttling threshold without
+            // hard-coding a sleep that would either be too slow or too aggressive.
+            await _throttling.WaitForSlotAsync(tenantKey, cancellationToken).ConfigureAwait(false);
 
             // Build a human-friendly label for logs/progress. FileLeafRef only exists on
             // document-library items — touching it on a plain list throws
@@ -205,9 +232,10 @@ public sealed class ListCopyService : IListCopyService
                 }
                 else
                 {
-                    await CopyListItemAsync(job, sourceCtx, targetCtx, sourceListId, targetList, item, fieldPlan, cancellationToken).ConfigureAwait(false);
+                    await CopyListItemAsync(job, sourceCtx, targetCtx, sourceListId, targetList, item, fieldPlan, options, cancellationToken).ConfigureAwait(false);
                 }
                 copied++;
+                _throttling.NotifySuccess(tenantKey);
             }
             catch (OperationCanceledException)
             {
@@ -218,6 +246,16 @@ public sealed class ListCopyService : IListCopyService
                 failed++;
                 errors.Add($"{label}: {ex.Message}");
                 _logger.LogWarning(ex, "Failed to copy item {Label}", label);
+
+                // If SP threw a throttling response (429 / Retry-After), pause the
+                // bucket. We can't always read the exact Retry-After header from the
+                // wrapped exception so we use a conservative 30s pause that the
+                // governor will then ramp back up from.
+                if (LooksLikeThrottling(ex))
+                {
+                    _throttling.NotifyThrottled(tenantKey, TimeSpan.FromSeconds(30));
+                    _logger.LogWarning("Throttling detected on {Tenant} — slowing the bucket for 30s.", tenantKey);
+                }
             }
 
             progress?.Report(new ListCopyProgress
@@ -352,11 +390,12 @@ public sealed class ListCopyService : IListCopyService
         IList targetList,
         IListItem sourceItem,
         FieldPlan plan,
+        ListCopyOptions options,
         CancellationToken cancellationToken)
     {
         // Item creation must succeed for the row to count as copied; if it does, the
-        // row exists on target. Subsequent enrichment steps (user / lookup) are
-        // best-effort — a missing principal mapping or a flaky PnP property load
+        // row exists on target. Subsequent enrichment steps (user / lookup / history)
+        // are best-effort — a missing principal mapping or a flaky PnP property load
         // shouldn't roll back an otherwise valid item.
         var simpleValues = BuildSimpleValueDictionary(sourceItem, plan);
         var newItem = await targetList.Items.AddAsync(simpleValues).ConfigureAwait(false);
@@ -378,6 +417,18 @@ public sealed class ListCopyService : IListCopyService
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Lookup-field enrichment failed for item {Id} on list {List}; item kept.", newItem.Id, targetList.Title);
+        }
+
+        if (options.PreserveAuthorEditor)
+        {
+            try
+            {
+                await PreserveAuthorAndDatesAsync(job, sourceCtx, targetCtx, targetList, newItem, sourceItem, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Author/Editor/Created/Modified preservation failed for item {Id}; item kept with target defaults.", newItem.Id);
+            }
         }
     }
 
@@ -664,6 +715,179 @@ public sealed class ListCopyService : IListCopyService
         }
     }
 
+    /// <summary>
+    /// Replay list-level metadata (description, versioning, attachments, moderation,
+    /// content-types-enabled flag, folder creation, search-crawl flag) from source to
+    /// target. Single <c>UpdateAsync</c> at the end to flush all property changes.
+    /// Best-effort: a non-loadable source property falls back to a sensible default
+    /// instead of aborting the whole step.
+    /// </summary>
+    private async Task ApplyListMetadataAsync(IList sourceList, IList targetList, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var changes = new List<string>();
+        try
+        {
+            var srcDescription = SafeProp(() => sourceList.Description, "");
+            if (!string.Equals(SafeProp(() => targetList.Description, ""), srcDescription, StringComparison.Ordinal))
+            {
+                targetList.Description = srcDescription;
+                changes.Add("description");
+            }
+        }
+        catch (Exception ex) { _logger.LogDebug(ex, "skip description"); }
+
+        TryAssign(() => sourceList.EnableVersioning, v => targetList.EnableVersioning = v, "versioning", changes);
+        TryAssign(() => sourceList.EnableMinorVersions, v => targetList.EnableMinorVersions = v, "minor-versions", changes);
+        TryAssignInt(() => sourceList.MajorVersionLimit, v => targetList.MajorVersionLimit = v, "major-version-limit", changes);
+        TryAssignInt(() => sourceList.MinorVersionLimit, v => targetList.MinorVersionLimit = v, "minor-version-limit", changes);
+        TryAssign(() => sourceList.ContentTypesEnabled, v => targetList.ContentTypesEnabled = v, "content-types-enabled", changes);
+        TryAssign(() => sourceList.EnableModeration, v => targetList.EnableModeration = v, "moderation", changes);
+        TryAssign(() => sourceList.EnableAttachments, v => targetList.EnableAttachments = v, "attachments", changes);
+        TryAssign(() => sourceList.EnableFolderCreation, v => targetList.EnableFolderCreation = v, "folder-creation", changes);
+        TryAssign(() => sourceList.NoCrawl, v => targetList.NoCrawl = v, "no-crawl", changes);
+
+        if (changes.Count > 0)
+        {
+            try
+            {
+                await targetList.UpdateAsync().ConfigureAwait(false);
+                _logger.LogInformation("List metadata applied: {Changes}", string.Join(", ", changes));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to flush list metadata changes — target list keeps its defaults.");
+            }
+        }
+    }
+
+    private static void TryAssign(Func<bool> source, Action<bool> targetSetter, string label, List<string> changes)
+    {
+        try
+        {
+            var v = source();
+            targetSetter(v);
+            changes.Add(label);
+        }
+        catch
+        {
+            // Property not loaded on source; skip silently — we can't compare without it.
+        }
+    }
+
+    private static void TryAssignInt(Func<int> source, Action<int> targetSetter, string label, List<string> changes)
+    {
+        try
+        {
+            var v = source();
+            if (v > 0)
+            {
+                targetSetter(v);
+                changes.Add(label);
+            }
+        }
+        catch
+        {
+            // not loaded
+        }
+    }
+
+    /// <summary>
+    /// Re-apply the source item's Author / Editor / Created / Modified to the freshly
+    /// created target item using <c>UpdateOverwriteVersionAsync</c> so SP doesn't
+    /// auto-stamp them with the migration runner's identity / current time.
+    ///
+    /// Author / Editor are resolved through the per-job user mapping (same path as
+    /// regular User fields). If a principal has no mapping, that side is left at the
+    /// SP-default (= the runner) — better than leaving the item unmodified.
+    /// </summary>
+    private async Task PreserveAuthorAndDatesAsync(
+        Job job,
+        PnP.Core.Services.PnPContext sourceCtx,
+        PnP.Core.Services.PnPContext targetCtx,
+        IList targetList,
+        IListItem targetItem,
+        IListItem sourceItem,
+        CancellationToken cancellationToken)
+    {
+        bool dirty = false;
+
+        // Authoring dates — copy verbatim if present.
+        var srcCreated = TryGetItemValue(sourceItem, "Created");
+        if (srcCreated is not null)
+        {
+            targetItem["Created"] = srcCreated;
+            dirty = true;
+        }
+        var srcModified = TryGetItemValue(sourceItem, "Modified");
+        if (srcModified is not null)
+        {
+            targetItem["Modified"] = srcModified;
+            dirty = true;
+        }
+
+        // Author / Editor — resolve source principal → mapped target user,
+        // then build a IFieldUserValue against the target list's field instance.
+        var targetFieldsByName = targetList.Fields.AsEnumerable()
+            .Select(f => (Field: f, Name: SafeProp(() => f.InternalName, "")))
+            .Where(t => !string.IsNullOrEmpty(t.Name))
+            .ToDictionary(t => t.Name, t => t.Field, StringComparer.OrdinalIgnoreCase);
+
+        if (await TryResolveTargetUserIdAsync(job, sourceCtx, targetCtx, sourceItem, "Author", cancellationToken).ConfigureAwait(false) is { } authorTargetId
+            && targetFieldsByName.TryGetValue("Author", out var authorField))
+        {
+            targetItem["Author"] = targetItem.NewFieldUserValue(authorField, authorTargetId);
+            dirty = true;
+        }
+        if (await TryResolveTargetUserIdAsync(job, sourceCtx, targetCtx, sourceItem, "Editor", cancellationToken).ConfigureAwait(false) is { } editorTargetId
+            && targetFieldsByName.TryGetValue("Editor", out var editorField))
+        {
+            targetItem["Editor"] = targetItem.NewFieldUserValue(editorField, editorTargetId);
+            dirty = true;
+        }
+
+        if (dirty)
+        {
+            // UpdateOverwriteVersion: bypasses version increment AND lets the
+            // server accept Author / Editor / Created / Modified writes that
+            // are normally read-only.
+            await targetItem.UpdateOverwriteVersionAsync().ConfigureAwait(false);
+        }
+    }
+
+    private async Task<int?> TryResolveTargetUserIdAsync(
+        Job job,
+        PnP.Core.Services.PnPContext sourceCtx,
+        PnP.Core.Services.PnPContext targetCtx,
+        IListItem sourceItem,
+        string fieldName,
+        CancellationToken cancellationToken)
+    {
+        if (TryGetItemValue(sourceItem, fieldName) is not IFieldUserValue u)
+        {
+            return null;
+        }
+        var sourceKey = ResolveSourcePrincipalKey(sourceCtx, u);
+        if (string.IsNullOrEmpty(sourceKey))
+        {
+            return null;
+        }
+        var mapping = await _mappings.ResolveAsync(job.Id, MappingType.User, sourceKey, cancellationToken).ConfigureAwait(false);
+        if (mapping is null || mapping.Status == MappingStatus.Unresolved || string.IsNullOrEmpty(mapping.TargetKey))
+        {
+            return null;
+        }
+        try
+        {
+            var targetUser = await targetCtx.Web.EnsureUserAsync(mapping.TargetKey).ConfigureAwait(false);
+            return targetUser.Id;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private static List<IFieldLookupValue> ExtractLookupValues(object raw)
     {
         var result = new List<IFieldLookupValue>();
@@ -712,11 +936,26 @@ public sealed class ListCopyService : IListCopyService
         }
         var fileLeafRef = sourceItem["FileLeafRef"]?.ToString() ?? Path.GetFileName(fileServerRelativeUrl);
 
+        // Compute the path inside the library so subfolders are recreated on target
+        // instead of every file being dumped at the library root.
+        // FileRef format: /sites/SITE/LIBRARY/[SubFolder/...]/Leaf
+        // For folders the leaf IS the folder itself; for files the leaf is the filename.
+        var libRelative = ExtractLibraryRelativePath(fileServerRelativeUrl, job.Source.SiteUrl);
+
         if (string.Equals(sourceItem["FSObjType"]?.ToString(), "1", StringComparison.Ordinal))
         {
-            await targetList.RootFolder.AddFolderAsync(fileLeafRef!).ConfigureAwait(false);
+            // Folder item: recreate full path under target root (idempotent — existing
+            // intermediate folders are reused, missing ones are created).
+            await EnsureTargetFolderAsync(targetList.RootFolder, libRelative, cancellationToken).ConfigureAwait(false);
             return;
         }
+
+        // For a file, separate parent path from the leaf so we can ensure the
+        // parent folder hierarchy before uploading the file content.
+        var parentRel = libRelative.Length > fileLeafRef!.Length
+            ? libRelative[..^(fileLeafRef.Length + 1)] // strip "/leaf"
+            : "";
+        var targetParent = await EnsureTargetFolderAsync(targetList.RootFolder, parentRel, cancellationToken).ConfigureAwait(false);
 
         var sourceFile = await sourceCtx.Web.GetFileByServerRelativeUrlAsync(fileServerRelativeUrl).ConfigureAwait(false);
 
@@ -732,7 +971,7 @@ public sealed class ListCopyService : IListCopyService
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     await using var versionStream = await version.GetContentAsync().ConfigureAwait(false);
-                    await targetList.RootFolder.Files.AddAsync(fileLeafRef!, versionStream, overwrite: true).ConfigureAwait(false);
+                    await targetParent.Files.AddAsync(fileLeafRef!, versionStream, overwrite: true).ConfigureAwait(false);
                 }
             }
             catch (Exception ex)
@@ -742,7 +981,7 @@ public sealed class ListCopyService : IListCopyService
         }
 
         await using var stream = await sourceFile.GetContentAsync(true).ConfigureAwait(false);
-        var newFile = await targetList.RootFolder.Files.AddAsync(
+        var newFile = await targetParent.Files.AddAsync(
             fileLeafRef!,
             stream,
             overwrite: true).ConfigureAwait(false);
@@ -780,6 +1019,17 @@ public sealed class ListCopyService : IListCopyService
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Lookup-field enrichment failed for {File}; file kept.", fileLeafRef);
+            }
+            if (options.PreserveAuthorEditor)
+            {
+                try
+                {
+                    await PreserveAuthorAndDatesAsync(job, sourceCtx, targetCtx, targetList, newItem, sourceItem, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Author/Editor/Created/Modified preservation failed for {File}; file kept with target defaults.", fileLeafRef);
+                }
             }
         }
         catch (Exception ex)
@@ -824,6 +1074,91 @@ public sealed class ListCopyService : IListCopyService
         double.TryParse(label?.Replace(',', '.'), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var v)
             ? v
             : 0d;
+
+    /// <summary>
+    /// Convert a SharePoint file/folder server-relative URL into a path relative to its
+    /// containing library's root, so we can recreate the same hierarchy on target.
+    ///
+    /// FileRef format: <c>/sites/SITE/LibraryUrlName/[SubFolder/...]/Leaf</c>. We strip
+    /// the site path (taken from the source connection) and the first segment after it
+    /// (the library URL name — may differ from the list Title for special libraries
+    /// like "Documents partagés" / "Shared Documents"). What remains is the path inside
+    /// the library: <c>SubFolder/Leaf</c> or simply <c>Leaf</c> for items at the root.
+    /// </summary>
+    private static string ExtractLibraryRelativePath(string fileRef, Uri sourceSiteUrl)
+    {
+        if (string.IsNullOrEmpty(fileRef))
+        {
+            return "";
+        }
+        var sitePath = sourceSiteUrl.AbsolutePath.TrimEnd('/');
+        var work = fileRef;
+        if (sitePath.Length > 0 && work.StartsWith(sitePath, StringComparison.OrdinalIgnoreCase))
+        {
+            work = work[sitePath.Length..];
+        }
+        work = work.TrimStart('/');
+        var firstSlash = work.IndexOf('/');
+        if (firstSlash < 0)
+        {
+            // FileRef points directly at the library root with no leaf — unusual; keep as-is.
+            return "";
+        }
+        return work[(firstSlash + 1)..];
+    }
+
+    /// <summary>
+    /// Walk a forward-slash path and ensure each folder segment exists on target,
+    /// creating missing ones. Returns the deepest folder. Empty / null path returns
+    /// the root unchanged.
+    /// </summary>
+    private async Task<IFolder> EnsureTargetFolderAsync(IFolder root, string? relativePath, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath))
+        {
+            return root;
+        }
+        var segments = relativePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var current = root;
+        foreach (var segment in segments)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                await current.LoadAsync(f => f.Folders.QueryProperties(sf => sf.Name)).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Failed to load subfolders under {Folder}; assuming none and creating {Segment}",
+                    SafeProp(() => current.Name, "?"), segment);
+            }
+            IFolder? existing = null;
+            try
+            {
+                existing = current.Folders.AsEnumerable()
+                    .FirstOrDefault(f => string.Equals(SafeProp(() => f.Name, ""), segment, StringComparison.OrdinalIgnoreCase));
+            }
+            catch
+            {
+                existing = null;
+            }
+            if (existing is not null)
+            {
+                current = existing;
+                continue;
+            }
+            try
+            {
+                current = await current.Folders.AddAsync(segment).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to create folder segment '{Segment}' on target; falling back to current root for downstream files.", segment);
+                return current;
+            }
+        }
+        return current;
+    }
 
     /// <summary>
     /// Replays each source field's CustomFormatter (column-level JSON formatter) onto
@@ -1035,6 +1370,22 @@ public sealed class ListCopyService : IListCopyService
         {
             return fallback;
         }
+    }
+
+    /// <summary>
+    /// Heuristic check on a thrown exception: does it look like a SharePoint
+    /// throttling response? PnP.Core wraps the HTTP response inside a ClientException
+    /// whose message tends to mention status 429 or the Retry-After header. We don't
+    /// attempt to parse the actual Retry-After value — the governor's exponential
+    /// pause is conservative enough.
+    /// </summary>
+    private static bool LooksLikeThrottling(Exception ex)
+    {
+        var msg = ex.Message ?? "";
+        return msg.Contains("429", StringComparison.Ordinal)
+            || msg.Contains("Too Many Requests", StringComparison.OrdinalIgnoreCase)
+            || msg.Contains("throttle", StringComparison.OrdinalIgnoreCase)
+            || msg.Contains("Retry-After", StringComparison.OrdinalIgnoreCase);
     }
 
     private sealed record UserFieldInfo(string FieldName, bool AllowMultiple);

@@ -20,6 +20,17 @@ public sealed record MultiListCopyResult
 
 public sealed record NamedListCopyResult(Guid SourceListId, string Title, ListCopyResult Result);
 
+/// <summary>
+/// Per-list overrides applied on top of the bulk <see cref="ListCopyOptions"/> when
+/// migrating a selection. Used to let the user rename individual target lists or
+/// pick which lists are schema-only.
+/// </summary>
+public sealed record PerListOverride
+{
+    public string? TargetTitle { get; init; }
+    public bool? CopyItems { get; init; }
+}
+
 public interface IMultiListCopyService
 {
     /// <summary>
@@ -27,11 +38,14 @@ public interface IMultiListCopyService
     /// Lookup-field dependencies, then copies them to the target tenant in dependency
     /// order. Each list copy uses the existing IListCopyService and shares the per-job
     /// item-id mapping table so Lookup field values can be translated.
+    /// Optional <paramref name="overrides"/> remap individual lists' target title or
+    /// copy-items flag — anything not specified falls back to <paramref name="options"/>.
     /// </summary>
     Task<MultiListCopyResult> CopySelectionAsync(
         Job job,
         IReadOnlyCollection<Guid> sourceListIds,
         ListCopyOptions options,
+        IReadOnlyDictionary<Guid, PerListOverride>? overrides,
         IProgress<MultiListCopyProgress>? progress,
         CancellationToken cancellationToken);
 

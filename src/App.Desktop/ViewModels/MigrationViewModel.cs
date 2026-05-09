@@ -28,6 +28,13 @@ public partial class MigrationViewModel : ViewModelBase
     private Job? _activeJob;
     private bool _hasAutoLoadedForCurrentSource;
 
+    /// <summary>
+    /// Lower-cased titles of every list/library currently present on the target site.
+    /// Refreshed alongside source loading; used to flag <see cref="SelectableListItemViewModel.TargetExists"/>
+    /// so the UI can warn about clashes before the user clicks Run.
+    /// </summary>
+    private readonly HashSet<string> _targetListTitles = new(StringComparer.OrdinalIgnoreCase);
+
     public AssessmentViewModel Assessment => _assessment;
     public MappingsViewModel Mappings => _mappingsVm;
 
@@ -35,6 +42,7 @@ public partial class MigrationViewModel : ViewModelBase
     [ObservableProperty] private bool _isMigrating;
     [ObservableProperty] private bool _copyItems = true;
     [ObservableProperty] private bool _preserveVersions = true;
+    [ObservableProperty] private bool _preserveAuthorEditor = true;
     [ObservableProperty] private bool _copyListPermissions = true;
     [ObservableProperty] private bool _copyItemPermissions;
     [ObservableProperty] private bool _copySitePermissions;
@@ -44,11 +52,23 @@ public partial class MigrationViewModel : ViewModelBase
     [ObservableProperty] private string _phase = "Ready";
     [ObservableProperty] private string _currentItem = "";
     [ObservableProperty] private string _resultText = "";
+    [ObservableProperty] private string? _lastTargetUrl;
     [ObservableProperty] private string _sourceTag = "(no source)";
     [ObservableProperty] private string _targetTag = "(no target)";
     [ObservableProperty] private string _resolvedOrderText = "(aucune liste sélectionnée)";
+    [ObservableProperty] private string _filterText = "";
+    [ObservableProperty] private string _selectionSummary = "0 sélectionnée(s)";
+    [ObservableProperty] private string _runEstimate = "";
 
+    /// <summary>Master collection of every source list/library returned by Discovery.</summary>
     public ObservableCollection<SelectableListItemViewModel> SourceLists { get; } = [];
+
+    /// <summary>
+    /// Filtered view bound to the UI list. Recomputed when <see cref="FilterText"/>
+    /// changes or the master collection is reloaded. Always a subset of <see cref="SourceLists"/>.
+    /// </summary>
+    public ObservableCollection<SelectableListItemViewModel> FilteredSourceLists { get; } = [];
+
     public ObservableCollection<string> LogLines { get; } = [];
     public IReadOnlyList<string> ConflictPolicies { get; } = ["Skip", "Overwrite", "Rename"];
 
@@ -91,6 +111,10 @@ public partial class MigrationViewModel : ViewModelBase
                 prev.PropertyChanged -= OnSelectableChanged;
             }
             SourceLists.Clear();
+            FilteredSourceLists.Clear();
+            _targetListTitles.Clear();
+            FilterText = "";
+            UpdateSelectionSummary();
             _hasAutoLoadedForCurrentSource = false;
         }
         RunMigrationCommand.NotifyCanExecuteChanged();
@@ -125,6 +149,11 @@ public partial class MigrationViewModel : ViewModelBase
         IsLoadingLists = true;
         try
         {
+            // Kick off target enumeration in parallel — the result powers the
+            // "exists on target" clash-hint pill on each row. If it fails we
+            // still load the source successfully; just no clash hints.
+            var targetTask = LoadTargetTitlesAsync();
+
             var items = await _discovery.EnumerateListsAsync(_source, CancellationToken.None).ConfigureAwait(true);
             foreach (var prev in SourceLists)
             {
@@ -137,7 +166,13 @@ public partial class MigrationViewModel : ViewModelBase
                 vm.PropertyChanged += OnSelectableChanged;
                 SourceLists.Add(vm);
             }
-            AppendLog($"Loaded {SourceLists.Count} lists from source.");
+            ApplyFilter();
+            UpdateSelectionSummary();
+
+            await targetTask.ConfigureAwait(true);
+            RefreshTargetExistsHints();
+
+            AppendLog($"Loaded {SourceLists.Count} lists from source ({_targetListTitles.Count} on target).");
         }
         catch (Exception ex)
         {
@@ -149,11 +184,176 @@ public partial class MigrationViewModel : ViewModelBase
         }
     }
 
+    private async Task LoadTargetTitlesAsync()
+    {
+        _targetListTitles.Clear();
+        if (_target is null)
+        {
+            return;
+        }
+        try
+        {
+            var targetItems = await _discovery.EnumerateListsAsync(_target, CancellationToken.None).ConfigureAwait(true);
+            foreach (var t in targetItems)
+            {
+                _targetListTitles.Add(t.Title);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Could not enumerate target lists for clash detection — clash hints disabled.");
+        }
+    }
+
+    /// <summary>
+    /// Walks every loaded source row and updates <see cref="SelectableListItemViewModel.TargetExists"/>
+    /// against the cached set of target list titles. The match uses each row's
+    /// <c>TargetTitle</c> (after the user's optional rename) — so the clash hint
+    /// reflects what would actually happen on Run. An empty TargetTitle behaves
+    /// at run-time as "use source title", so we check against that instead.
+    /// </summary>
+    private void RefreshTargetExistsHints()
+    {
+        foreach (var row in SourceLists)
+        {
+            row.TargetExists = ComputeTargetExists(row);
+        }
+    }
+
+    private bool ComputeTargetExists(SelectableListItemViewModel row)
+    {
+        var name = (row.TargetTitle ?? "").Trim();
+        if (string.IsNullOrEmpty(name))
+        {
+            // Empty rename → SP will use the source title — clash-check against that.
+            name = row.Title;
+        }
+        return _targetListTitles.Contains(name);
+    }
+
+    /// <summary>
+    /// Refresh <see cref="FilteredSourceLists"/> based on <see cref="FilterText"/>. The
+    /// match is case-insensitive on Title; an empty filter shows everything.
+    /// </summary>
+    private void ApplyFilter()
+    {
+        FilteredSourceLists.Clear();
+        var filter = (FilterText ?? "").Trim();
+        IEnumerable<SelectableListItemViewModel> source = SourceLists;
+        if (filter.Length > 0)
+        {
+            source = SourceLists.Where(l => l.Title.Contains(filter, StringComparison.OrdinalIgnoreCase));
+        }
+        foreach (var item in source)
+        {
+            FilteredSourceLists.Add(item);
+        }
+    }
+
+    partial void OnFilterTextChanged(string value) => ApplyFilter();
+
+    private void UpdateSelectionSummary()
+    {
+        var selected = SourceLists.Where(l => l.IsSelected).ToList();
+        var n = selected.Count;
+        SelectionSummary = n switch
+        {
+            0 => "0 sélectionnée",
+            1 => "1 sélectionnée",
+            _ => $"{n} sélectionnées",
+        };
+        RunEstimate = ComputeRunEstimate(selected);
+    }
+
+    /// <summary>
+    /// Rough ETA before the user clicks Run. Uses the per-tenant throttling baseline
+    /// (10 req/s, ramps to 50) and an average of ~3 API calls per item (Add + user
+    /// fields update + lookup fields update; library files add another stream upload).
+    /// We display the conservative end of the range so the user isn't surprised when
+    /// it takes longer.
+    /// </summary>
+    private static string ComputeRunEstimate(IReadOnlyList<SelectableListItemViewModel> selected)
+    {
+        if (selected.Count == 0)
+        {
+            return "";
+        }
+
+        long itemTotal = 0;
+        bool anyUnknown = false;
+        foreach (var s in selected)
+        {
+            if (s.Item.ItemCount is int c && c >= 0)
+            {
+                if (s.CopyItems)
+                {
+                    itemTotal += c;
+                }
+            }
+            else
+            {
+                anyUnknown = true;
+            }
+        }
+
+        // Baseline rate ≈ 3 items / sec under the governor's initial 10 req/s budget,
+        // assuming ~3 API calls per item. Add a 25% safety margin.
+        var seconds = (long)Math.Ceiling((itemTotal / 3.0) * 1.25);
+        // Always at least a few seconds for schema/views/formatters.
+        seconds = Math.Max(seconds, 5 * selected.Count);
+
+        var span = TimeSpan.FromSeconds(seconds);
+        var human = span.TotalHours >= 1
+            ? $"{(int)span.TotalHours}h{span.Minutes:D2}"
+            : span.TotalMinutes >= 1
+                ? $"{(int)span.TotalMinutes} min {span.Seconds:D2}s"
+                : $"{span.Seconds}s";
+
+        var totalLabel = $"{itemTotal:N0} items";
+        var qualifier = anyUnknown ? " (certaines listes : taille inconnue)" : "";
+        return $"~ {totalLabel} à migrer · estimation {human}{qualifier}";
+    }
+
+    /// <summary>
+    /// Selects every currently-visible (filtered) list. Hidden ones (filtered-out)
+    /// are not affected — the user gets predictable bulk-action scoping.
+    /// </summary>
+    [RelayCommand]
+    public void SelectAllFiltered()
+    {
+        foreach (var item in FilteredSourceLists)
+        {
+            item.IsSelected = true;
+        }
+    }
+
+    /// <summary>Deselects every currently-visible (filtered) list.</summary>
+    [RelayCommand]
+    public void DeselectAllFiltered()
+    {
+        foreach (var item in FilteredSourceLists)
+        {
+            item.IsSelected = false;
+        }
+    }
+
     private void OnSelectableChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(SelectableListItemViewModel.IsSelected))
         {
+            UpdateSelectionSummary();
             _ = OnSelectionChangedAsync();
+        }
+        else if (e.PropertyName == nameof(SelectableListItemViewModel.CopyItems))
+        {
+            // Per-row Copy Items toggled → ETA depends on the items count of selected rows.
+            UpdateSelectionSummary();
+        }
+        else if (e.PropertyName == nameof(SelectableListItemViewModel.TargetTitle)
+                 && sender is SelectableListItemViewModel row)
+        {
+            // User typed a new target name → re-evaluate the clash hint for this row only.
+            row.TargetExists = ComputeTargetExists(row);
         }
     }
 
@@ -243,6 +443,7 @@ public partial class MigrationViewModel : ViewModelBase
         {
             CopyItems = CopyItems,
             PreserveVersions = PreserveVersions,
+            PreserveAuthorEditor = PreserveAuthorEditor,
             OnConflict = policy,
             MaxItems = MaxItems,
         };
@@ -317,9 +518,25 @@ public partial class MigrationViewModel : ViewModelBase
             PercentComplete = p.PercentComplete * 100.0;
         });
 
-        AppendLog($"Migrating '{selectable.Title}' …");
+        // Apply per-row overrides (target rename + per-list copy-items) on top of the
+        // bulk options. The global checkboxes still act as defaults; rows leave them
+        // alone unless the user touched the per-row controls.
+        var perListOptions = options with
+        {
+            OverrideTargetTitle = selectable.EffectiveTargetTitleOverride,
+            CopyItems = selectable.CopyItems && options.CopyItems,
+        };
+
+        var displayName = selectable.EffectiveTargetTitleOverride is { } over
+            ? $"{selectable.Title} → {over}"
+            : selectable.Title;
+        AppendLog($"Migrating '{displayName}' …");
         var result = await _listCopy.CopyListAsync(
-            job, selectable.Item.ListId!.Value, options, progress, _cts!.Token).ConfigureAwait(true);
+            job, selectable.Item.ListId!.Value, perListOptions, progress, _cts!.Token).ConfigureAwait(true);
+
+        // Persist a single-list run report so it shows up in the audit folder
+        // alongside multi-list runs, with a uniform schema.
+        await WriteJobReportAsync(job, [new NamedListCopyResult(selectable.Item.ListId!.Value, selectable.Title, result)]).ConfigureAwait(true);
         AppendLog($"Items copied: {result.ItemsCopied}, failed: {result.ItemsFailed}, skipped: {result.ItemsSkipped}, duration: {result.Duration:g}");
         if (result.ColumnFormattersCopied > 0 || result.ViewsCopied > 0)
         {
@@ -340,6 +557,7 @@ public partial class MigrationViewModel : ViewModelBase
 
         await ApplyOptionalPermissionsAsync(job, [selectable], options, _cts.Token).ConfigureAwait(true);
 
+        LastTargetUrl = result.TargetListUrl;
         ResultText = result.TargetListUrl is null
             ? "Migration finished."
             : $"Migration finished. Target: {result.TargetListUrl}";
@@ -356,9 +574,36 @@ public partial class MigrationViewModel : ViewModelBase
         });
 
         var ids = selected.Select(s => s.Item.ListId!.Value).ToList();
-        AppendLog($"Migrating {ids.Count} lists in dependency order …");
 
-        var result = await _multiListCopy.CopySelectionAsync(job, ids, options, progress, _cts!.Token).ConfigureAwait(true);
+        // Build the per-list override map only for rows that actually changed
+        // something (rename or per-list "items"). Rows that match the source title
+        // and the global flag don't need an entry.
+        var overrides = new Dictionary<Guid, PerListOverride>();
+        foreach (var s in selected)
+        {
+            if (s.Item.ListId is not Guid id)
+            {
+                continue;
+            }
+            var renamed = s.EffectiveTargetTitleOverride;
+            // Per-list copy-items only matters as an override when it differs
+            // from the bulk default (true → omit, false → suppress for this list).
+            bool? perListCopyItems = s.CopyItems ? null : false;
+            if (renamed is not null || perListCopyItems is not null)
+            {
+                overrides[id] = new PerListOverride
+                {
+                    TargetTitle = renamed,
+                    CopyItems = perListCopyItems,
+                };
+            }
+        }
+
+        AppendLog($"Migrating {ids.Count} lists in dependency order …{(overrides.Count > 0 ? $" ({overrides.Count} override(s) per list)" : "")}");
+
+        var result = await _multiListCopy.CopySelectionAsync(job, ids, options, overrides, progress, _cts!.Token).ConfigureAwait(true);
+
+        await WriteJobReportAsync(job, result.ListResults).ConfigureAwait(true);
 
         AppendLog($"Order: {string.Join(" → ", result.ResolvedOrder.Select(g => result.ListResults.FirstOrDefault(r => r.SourceListId == g)?.Title ?? g.ToString("N")))}");
         foreach (var lr in result.ListResults)
@@ -435,6 +680,29 @@ public partial class MigrationViewModel : ViewModelBase
         _cts?.Cancel();
     }
 
+    /// <summary>
+    /// Opens the last successful migration's target list URL in the user's default
+    /// browser. Surfaced in the Result card after a successful run so the user can
+    /// jump straight to the freshly-migrated list to verify.
+    /// </summary>
+    [RelayCommand]
+    private void OpenTargetUrl()
+    {
+        var url = LastTargetUrl;
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return;
+        }
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not open target URL {Url}", url);
+        }
+    }
+
     private bool CanLoadSource() =>
         _source is not null && !IsLoadingLists;
 
@@ -450,6 +718,94 @@ public partial class MigrationViewModel : ViewModelBase
     {
         var ts = DateTime.Now.ToString("HH:mm:ss");
         LogLines.Add($"[{ts}] {line}");
+    }
+
+    /// <summary>
+    /// Persists a per-list audit CSV under <c>%LOCALAPPDATA%/LINKK/reports/</c>. One
+    /// row per list, columns: source title, target title, target URL, items copied /
+    /// failed / skipped, views and formatters replayed, duration, error count and
+    /// first error message. Best-effort — if the write fails (read-only drive,
+    /// permission, …) we just log it and continue.
+    /// </summary>
+    private async Task WriteJobReportAsync(Job job, IReadOnlyList<NamedListCopyResult> results)
+    {
+        if (results.Count == 0)
+        {
+            return;
+        }
+        try
+        {
+            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            var dir = Path.Combine(localAppData, "LINKK", "reports");
+            Directory.CreateDirectory(dir);
+
+            var stamp = DateTimeOffset.Now.ToString("yyyyMMdd-HHmmss");
+            var shortId = job.Id.ToString("N")[..8];
+            var path = Path.Combine(dir, $"job-{shortId}-{stamp}.csv");
+
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("SourceTitle;TargetTitle;TargetUrl;ItemsCopied;ItemsFailed;ItemsSkipped;ViewsCopied;ColumnFormatters;DurationSeconds;ErrorCount;FirstError");
+            foreach (var r in results)
+            {
+                var firstError = r.Result.Errors.Count > 0 ? r.Result.Errors[0] : "";
+                var targetTitleGuess = ExtractTargetTitleFromUrl(r.Result.TargetListUrl) ?? r.Title;
+                sb.Append(Csv(r.Title)).Append(';')
+                  .Append(Csv(targetTitleGuess)).Append(';')
+                  .Append(Csv(r.Result.TargetListUrl ?? "")).Append(';')
+                  .Append(r.Result.ItemsCopied).Append(';')
+                  .Append(r.Result.ItemsFailed).Append(';')
+                  .Append(r.Result.ItemsSkipped).Append(';')
+                  .Append(r.Result.ViewsCopied).Append(';')
+                  .Append(r.Result.ColumnFormattersCopied).Append(';')
+                  .Append(((int)r.Result.Duration.TotalSeconds).ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(';')
+                  .Append(r.Result.Errors.Count).Append(';')
+                  .Append(Csv(firstError));
+                sb.AppendLine();
+            }
+
+            await File.WriteAllTextAsync(path, sb.ToString(), System.Text.Encoding.UTF8).ConfigureAwait(true);
+            AppendLog($"Rapport CSV : {path}");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to write migration report CSV");
+            AppendLog($"⚠ Rapport CSV non écrit : {ex.Message}");
+        }
+    }
+
+    /// <summary>CSV-quote a value: wrap in double-quotes and escape embedded quotes / newlines.</summary>
+    private static string Csv(string s)
+    {
+        if (string.IsNullOrEmpty(s))
+        {
+            return "";
+        }
+        var needsQuoting = s.Contains(';') || s.Contains('"') || s.Contains('\n') || s.Contains('\r');
+        return needsQuoting ? $"\"{s.Replace("\"", "\"\"")}\"" : s;
+    }
+
+    private static string? ExtractTargetTitleFromUrl(string? url)
+    {
+        if (string.IsNullOrEmpty(url))
+        {
+            return null;
+        }
+        // ListCopyService builds target URLs as siteRoot + "/Lists/" + EscapeDataString(title)
+        // (or siteRoot + "/" + EscapeDataString(title) for libraries). The last
+        // path segment unescaped is the target title we want.
+        try
+        {
+            var lastSlash = url.LastIndexOf('/');
+            if (lastSlash < 0 || lastSlash == url.Length - 1)
+            {
+                return null;
+            }
+            return Uri.UnescapeDataString(url[(lastSlash + 1)..]);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     partial void OnIsMigratingChanged(bool value)

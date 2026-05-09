@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:LINKK.Desktop.ViewModels"
+             xmlns:v="using:LINKK.Desktop.Views"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d" d:DesignWidth="1100" d:DesignHeight="820"
@@ -33,7 +34,7 @@
                         <DockPanel DockPanel.Dock="Top" Margin="20,18,20,8">
                             <StackPanel Spacing="2">
                                 <TextBlock Text="Listes / bibliothèques source" Classes="h2"/>
-                                <TextBlock Text="Coche ce que tu veux migrer." Classes="faint"/>
+                                <TextBlock Text="{Binding SelectionSummary}" Classes="faint"/>
                             </StackPanel>
                             <Button DockPanel.Dock="Right" Content="Recharger"
                                     HorizontalAlignment="Right"
@@ -41,30 +42,83 @@
                                     IsEnabled="{Binding !IsLoadingLists}"
                                     Classes="ghost"/>
                         </DockPanel>
-                        <Grid DockPanel.Dock="Top" ColumnDefinitions="40,80,*,80" Margin="20,8,20,8">
+
+                        <!-- Filter + bulk-select toolbar -->
+                        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto" Margin="20,4,20,12">
+                            <TextBox Grid.Column="0" Text="{Binding FilterText}"
+                                     Watermark="🔎  Filtrer par nom…"
+                                     Margin="0,0,8,0"/>
+                            <Button Grid.Column="1" Content="Tout cocher"
+                                    Command="{Binding SelectAllFilteredCommand}"
+                                    Classes="ghost" Margin="0,0,4,0"/>
+                            <Button Grid.Column="2" Content="Tout décocher"
+                                    Command="{Binding DeselectAllFilteredCommand}"
+                                    Classes="ghost"/>
+                        </Grid>
+
+                        <Grid DockPanel.Dock="Top" ColumnDefinitions="40,72,*,180,90,80" Margin="20,4,20,8">
                             <TextBlock Grid.Column="1" Text="Type" Classes="label"/>
-                            <TextBlock Grid.Column="2" Text="Titre" Classes="label" Margin="6,0,0,0"/>
-                            <TextBlock Grid.Column="3" Text="Items" Classes="label" HorizontalAlignment="Right"/>
+                            <TextBlock Grid.Column="2" Text="Source" Classes="label" Margin="6,0,0,0"/>
+                            <TextBlock Grid.Column="3" Text="Nom cible" Classes="label" Margin="6,0,0,0"/>
+                            <TextBlock Grid.Column="4" Text="Items" Classes="label" HorizontalAlignment="Center"/>
+                            <TextBlock Grid.Column="5" Text="Source items" Classes="label" HorizontalAlignment="Right"/>
                         </Grid>
                         <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource BorderSoft}"/>
-                        <ScrollViewer Height="280">
-                            <ItemsControl ItemsSource="{Binding SourceLists}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:SelectableListItemViewModel">
-                                        <Border BorderBrush="{StaticResource BorderSoft}" BorderThickness="0,0,0,1" Padding="20,10">
-                                            <Grid ColumnDefinitions="40,80,*,80">
-                                                <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}" VerticalAlignment="Center"/>
-                                                <Border Grid.Column="1" Classes="pill neutral" HorizontalAlignment="Left">
-                                                    <TextBlock Text="{Binding Kind}" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource NeutralFg}"/>
-                                                </Border>
-                                                <TextBlock Grid.Column="2" Text="{Binding Title}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="10,0,0,0" TextTrimming="CharacterEllipsis"/>
-                                                <TextBlock Grid.Column="3" Text="{Binding ItemCount}" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}"/>
-                                            </Grid>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </ScrollViewer>
+                        <Grid Height="320">
+                            <ScrollViewer>
+                                <ItemsControl ItemsSource="{Binding FilteredSourceLists}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:SelectableListItemViewModel">
+                                            <Border BorderBrush="{StaticResource BorderSoft}" BorderThickness="0,0,0,1" Padding="20,8">
+                                                <Grid ColumnDefinitions="40,72,*,180,90,80">
+                                                    <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}" VerticalAlignment="Center"/>
+                                                    <Border Grid.Column="1" Classes="pill neutral" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Kind}" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource NeutralFg}"/>
+                                                    </Border>
+                                                    <TextBlock Grid.Column="2" Text="{Binding Title}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="10,0,0,0" TextTrimming="CharacterEllipsis"
+                                                               ToolTip.Tip="{Binding Title}"/>
+                                                    <StackPanel Grid.Column="3" Orientation="Vertical" Spacing="2" Margin="6,0,0,0" VerticalAlignment="Center">
+                                                        <TextBox Text="{Binding TargetTitle}"
+                                                                 Watermark="(même que source)"
+                                                                 ToolTip.Tip="Renomme la liste à l'arrivée. Le nom interne / URL est dérivé automatiquement par SharePoint à partir de cette valeur."/>
+                                                        <Border Classes="pill warn" HorizontalAlignment="Left" IsVisible="{Binding TargetExists}">
+                                                            <TextBlock Text="⚠ existe déjà sur la cible" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource WarnFg}"/>
+                                                        </Border>
+                                                    </StackPanel>
+                                                    <CheckBox Grid.Column="4" IsChecked="{Binding CopyItems}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                              ToolTip.Tip="Décocher pour ne migrer que la structure (colonnes, vues, formats) de cette liste — sans son contenu."/>
+                                                    <TextBlock Grid.Column="5" Text="{Binding ItemCount}" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}"/>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+
+                            <!-- Loading overlay -->
+                            <Border Background="{StaticResource CardBg}" IsVisible="{Binding IsLoadingLists}">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
+                                    <ProgressBar IsIndeterminate="True" Width="220"/>
+                                    <TextBlock Text="Chargement des listes…" Classes="muted" HorizontalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Empty state (shown only when loaded but the master collection is empty) -->
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6"
+                                        IsVisible="{Binding SourceLists.Count, Converter={x:Static v:CountToBoolConverter.IsZero}}">
+                                <TextBlock Text="Aucune liste chargée" FontWeight="SemiBold" Classes="muted" HorizontalAlignment="Center"
+                                           IsVisible="{Binding !IsLoadingLists}"/>
+                                <TextBlock Text="Vérifie la connexion source ou clique sur Recharger." Classes="faint" HorizontalAlignment="Center"
+                                           IsVisible="{Binding !IsLoadingLists}"/>
+                            </StackPanel>
+
+                            <!-- No-match state (master has lists but filter excludes everything) -->
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6"
+                                        IsVisible="{Binding FilterText, Converter={x:Static v:BoolToBrushConverter.NotEmptyInstance}}">
+                                <TextBlock Text="Aucune liste ne correspond au filtre" FontWeight="SemiBold" Classes="muted" HorizontalAlignment="Center"
+                                           IsVisible="{Binding FilteredSourceLists.Count, Converter={x:Static v:CountToBoolConverter.IsZero}}"/>
+                            </StackPanel>
+                        </Grid>
                     </DockPanel>
                 </Border>
 
@@ -81,6 +135,8 @@
                             <CheckBox Content="Copier le contenu (items)" IsChecked="{Binding CopyItems}"
                                       ToolTip.Tip="Décocher pour ne migrer que la liste et son schéma sans les items."/>
                             <CheckBox Content="Préserver versions (libraries)" IsChecked="{Binding PreserveVersions}"/>
+                            <CheckBox Content="Préserver Auteur / Éditeur / dates" IsChecked="{Binding PreserveAuthorEditor}"
+                                      ToolTip.Tip="Replace les valeurs Author / Editor / Created / Modified du tenant cible par celles de la source (mappings utilisateurs requis)."/>
                             <CheckBox Content="Permissions liste" IsChecked="{Binding CopyListPermissions}"/>
                             <CheckBox Content="Permissions par item" IsChecked="{Binding CopyItemPermissions}"
                                       ToolTip.Tip="Très lent — un appel par item avec rôles uniques."/>
@@ -134,11 +190,15 @@
                 </Border>
             </Expander>
 
-            <!-- Resolved order banner -->
+            <!-- Resolved order banner + run estimate -->
             <Border Grid.Row="4" Classes="surface" Margin="0,0,0,16">
-                <StackPanel Spacing="3">
-                    <TextBlock Text="Ordre d'exécution résolu (dépendances Lookup)" Classes="label"/>
-                    <TextBlock Text="{Binding ResolvedOrderText}" TextWrapping="Wrap" Classes="body"/>
+                <StackPanel Spacing="6">
+                    <StackPanel Spacing="3">
+                        <TextBlock Text="Ordre d'exécution résolu (dépendances Lookup)" Classes="label"/>
+                        <TextBlock Text="{Binding ResolvedOrderText}" TextWrapping="Wrap" Classes="body"/>
+                    </StackPanel>
+                    <TextBlock Text="{Binding RunEstimate}" Classes="muted"
+                               IsVisible="{Binding RunEstimate, Converter={x:Static v:BoolToBrushConverter.NotEmptyInstance}}"/>
                 </StackPanel>
             </Border>
 
@@ -165,6 +225,9 @@
                         <StackPanel Spacing="3">
                             <TextBlock Text="RÉSULTAT" Classes="label"/>
                             <TextBlock Text="{Binding ResultText}" TextWrapping="Wrap" Classes="body"/>
+                            <Button Content="Ouvrir la liste cible ↗" Command="{Binding OpenTargetUrlCommand}"
+                                    Classes="ghost" Margin="0,6,0,0" HorizontalAlignment="Left"
+                                    IsVisible="{Binding LastTargetUrl, Converter={x:Static v:BoolToBrushConverter.NotEmptyInstance}}"/>
                         </StackPanel>
                     </StackPanel>
                 </Border>
@@ -177,7 +240,10 @@
                             <ItemsControl ItemsSource="{Binding LogLines}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <TextBlock Text="{Binding}" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="12" Foreground="{StaticResource TextDefault}" Margin="0,1"/>
+                                        <TextBlock Text="{Binding}"
+                                                   FontFamily="Cascadia Mono, Consolas, monospace" FontSize="12"
+                                                   Foreground="{Binding ., Converter={x:Static v:LogLineToBrushConverter.Instance}}"
+                                                   Margin="0,1" TextWrapping="Wrap"/>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
