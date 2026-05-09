@@ -20,6 +20,17 @@ public interface IListDependencyAnalyzer
         Job job,
         IReadOnlyCollection<Guid> sourceListIds,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Walks every source list in the input and returns the union of every Lookup
+    /// target list ID it references — regardless of whether those targets are in
+    /// the input selection or not. Used to auto-expand the selection to include
+    /// dependency lists before launching a migration.
+    /// </summary>
+    Task<IReadOnlyCollection<Guid>> FindAllReferencedListIdsAsync(
+        Job job,
+        IReadOnlyCollection<Guid> sourceListIds,
+        CancellationToken cancellationToken);
 }
 
 public sealed class ListDependencyAnalyzer : IListDependencyAnalyzer
@@ -89,5 +100,39 @@ public sealed class ListDependencyAnalyzer : IListDependencyAnalyzer
         }
 
         return result;
+    }
+
+    public async Task<IReadOnlyCollection<Guid>> FindAllReferencedListIdsAsync(
+        Job job,
+        IReadOnlyCollection<Guid> sourceListIds,
+        CancellationToken cancellationToken)
+    {
+        var sourceCtx = await _contexts.GetOrCreateAsync(job.Source, cancellationToken).ConfigureAwait(false);
+        var referenced = new HashSet<Guid>();
+
+        foreach (var listId in sourceListIds)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var list = await sourceCtx.Web.Lists.GetByIdAsync(
+                listId,
+                l => l.Title,
+                l => l.Fields.QueryProperties(
+                    f => f.InternalName,
+                    f => f.FieldTypeKind,
+                    f => f.Hidden,
+                    f => f.LookupList)).ConfigureAwait(false);
+
+            foreach (var f in list.Fields.AsEnumerable())
+            {
+                if (f.Hidden || f.FieldTypeKind != FieldType.Lookup) continue;
+                if (string.IsNullOrEmpty(f.LookupList)) continue;
+                if (!Guid.TryParse(f.LookupList.Trim('{', '}'), out var depId)) continue;
+                if (depId == listId) continue;
+                referenced.Add(depId);
+            }
+        }
+
+        return referenced;
     }
 }

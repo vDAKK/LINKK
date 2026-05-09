@@ -44,14 +44,19 @@
                         </DockPanel>
 
                         <!-- Filter + bulk-select toolbar -->
-                        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto" Margin="20,4,20,12">
+                        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto,Auto" Margin="20,4,20,12">
                             <TextBox Grid.Column="0" Text="{Binding FilterText}"
                                      Watermark="🔎  Filtrer par nom…"
                                      Margin="0,0,8,0"/>
-                            <Button Grid.Column="1" Content="Tout cocher"
+                            <Button Grid.Column="1" Content="Site entier"
+                                    Command="{Binding SelectEntireSiteCommand}"
+                                    Classes="primary" Margin="0,0,4,0"
+                                    ToolTip.Tip="Coche toutes les listes du site (ignore le filtre). Les dépendances Lookup sont aussi auto-incluses au Run."/>
+                            <Button Grid.Column="2" Content="Filtre ✓"
                                     Command="{Binding SelectAllFilteredCommand}"
-                                    Classes="ghost" Margin="0,0,4,0"/>
-                            <Button Grid.Column="2" Content="Tout décocher"
+                                    Classes="ghost" Margin="0,0,4,0"
+                                    ToolTip.Tip="Coche uniquement ce que le filtre laisse voir."/>
+                            <Button Grid.Column="3" Content="Décocher"
                                     Command="{Binding DeselectAllFilteredCommand}"
                                     Classes="ghost"/>
                         </Grid>
@@ -137,6 +142,12 @@
                             <CheckBox Content="Préserver versions (libraries)" IsChecked="{Binding PreserveVersions}"/>
                             <CheckBox Content="Préserver Auteur / Éditeur / dates" IsChecked="{Binding PreserveAuthorEditor}"
                                       ToolTip.Tip="Replace les valeurs Author / Editor / Created / Modified du tenant cible par celles de la source (mappings utilisateurs requis)."/>
+                            <CheckBox Content="Copier colonnes de site" IsChecked="{Binding CopySiteColumns}"
+                                      ToolTip.Tip="Réplique les colonnes définies au niveau du site source (galerie réutilisable) vers le site cible AVANT les listes. OOB ignorées."/>
+                            <CheckBox Content="Copier content types de site" IsChecked="{Binding CopySiteContentTypes}"
+                                      ToolTip.Tip="Réplique les content types personnalisés du site avec leurs FieldLinks. Nécessite que les colonnes de site soient copiées d'abord."/>
+                            <CheckBox Content="Copier navigation (top + quick launch)" IsChecked="{Binding CopySiteNavigation}"
+                                      ToolTip.Tip="Réplique les liens de navigation top-bar et menu latéral. Les URLs internes au site source sont réécrites vers le site cible."/>
                             <CheckBox Content="Permissions liste" IsChecked="{Binding CopyListPermissions}"/>
                             <CheckBox Content="Permissions par item" IsChecked="{Binding CopyItemPermissions}"
                                       ToolTip.Tip="Très lent — un appel par item avec rôles uniques."/>

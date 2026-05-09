@@ -72,19 +72,19 @@ public sealed class ListCopyService : IListCopyService
             l => l.RootFolder,
             l => l.EnableVersioning,
             l => l.EnableMinorVersions,
-            l => l.MajorVersionLimit,
-            l => l.MinorVersionLimit,
             l => l.ContentTypesEnabled,
             l => l.EnableModeration,
             l => l.EnableAttachments,
             l => l.EnableFolderCreation,
             l => l.NoCrawl,
+            l => l.ContentTypes.QueryProperties(c => c.Id, c => c.Name, c => c.Group),
             l => l.Fields.QueryProperties(
                 f => f.InternalName, f => f.Title, f => f.FieldTypeKind,
                 f => f.Hidden, f => f.ReadOnlyField, f => f.SchemaXml,
                 f => f.LookupList, f => f.LookupField,
                 f => f.AllowMultipleValues, f => f.Choices,
-                f => f.CustomFormatter)).ConfigureAwait(false);
+                f => f.CustomFormatter, f => f.AutoIndexed,
+                f => f.Indexed, f => f.Group, f => f.Description)).ConfigureAwait(false);
 
         var targetTitle = options.OverrideTargetTitle ?? sourceList.Title;
         var totalItems = sourceList.ItemCount;
@@ -112,7 +112,11 @@ public sealed class ListCopyService : IListCopyService
             l => l.Id,
             l => l.Title,
             l => l.RootFolder,
-            l => l.Fields.QueryProperties(f => f.InternalName, f => f.ReadOnlyField, f => f.Hidden, f => f.FieldTypeKind, f => f.AllowMultipleValues, f => f.CustomFormatter)).ConfigureAwait(false);
+            l => l.Fields.QueryProperties(
+                f => f.InternalName, f => f.ReadOnlyField, f => f.Hidden,
+                f => f.FieldTypeKind, f => f.AllowMultipleValues,
+                f => f.CustomFormatter, f => f.AutoIndexed,
+                f => f.Indexed, f => f.Group, f => f.Description)).ConfigureAwait(false);
 
         // Persist the source-list → target-list id mapping so future lookup-translation works.
         await PersistListIdMappingAsync(job.Id, sourceListId, targetList.Id, cancellationToken).ConfigureAwait(false);
@@ -129,9 +133,19 @@ public sealed class ListCopyService : IListCopyService
         {
             // Reload target list fields after provisioning.
             await targetList.LoadAsync(l => l.Fields.QueryProperties(
-                f => f.InternalName, f => f.ReadOnlyField, f => f.Hidden, f => f.FieldTypeKind, f => f.AllowMultipleValues)).ConfigureAwait(false);
+                f => f.InternalName, f => f.ReadOnlyField, f => f.Hidden,
+                f => f.FieldTypeKind, f => f.AllowMultipleValues,
+                f => f.CustomFormatter, f => f.AutoIndexed,
+                f => f.Indexed, f => f.Group, f => f.Description)).ConfigureAwait(false);
             _logger.LogInformation("Pre-created {Count} fields on target list before item copy", createdFields);
         }
+
+        // Bind any custom content types the source list uses (and that already exist
+        // at the web level on target — copied earlier by SiteSchemaCopyService).
+        // OOB CTs (Item / Document / Folder / Page) are skipped — SP creates the
+        // matching defaults on every list automatically.
+        progress?.Report(new ListCopyProgress { Phase = "Linking content types", Processed = 0, Total = totalItems });
+        await LinkListContentTypesAsync(sourceList, targetList, cancellationToken).ConfigureAwait(false);
 
         var fieldPlan = ComputeFieldPlan(sourceList, targetList);
         _logger.LogInformation(
@@ -739,8 +753,9 @@ public sealed class ListCopyService : IListCopyService
 
         TryAssign(() => sourceList.EnableVersioning, v => targetList.EnableVersioning = v, "versioning", changes);
         TryAssign(() => sourceList.EnableMinorVersions, v => targetList.EnableMinorVersions = v, "minor-versions", changes);
-        TryAssignInt(() => sourceList.MajorVersionLimit, v => targetList.MajorVersionLimit = v, "major-version-limit", changes);
-        TryAssignInt(() => sourceList.MinorVersionLimit, v => targetList.MinorVersionLimit = v, "minor-version-limit", changes);
+        // MajorVersionLimit / MinorVersionLimit aren't exposed by IList in PnP.Core
+        // 1.13 — the target list keeps SP's default cap (500 / 0). If we ever need
+        // 1:1 fidelity on the cap value, it would have to go through a raw REST call.
         TryAssign(() => sourceList.ContentTypesEnabled, v => targetList.ContentTypesEnabled = v, "content-types-enabled", changes);
         TryAssign(() => sourceList.EnableModeration, v => targetList.EnableModeration = v, "moderation", changes);
         TryAssign(() => sourceList.EnableAttachments, v => targetList.EnableAttachments = v, "attachments", changes);
@@ -761,6 +776,88 @@ public sealed class ListCopyService : IListCopyService
         }
     }
 
+    /// <summary>
+    /// Full hierarchical IDs of root OOB content types. If the source CT id matches
+    /// EXACTLY one of these, skip — the target list already has that one. Custom
+    /// children (e.g., 0x010012345...) are NOT skipped here.
+    /// </summary>
+    private static readonly HashSet<string> OobRootContentTypeIds = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "0x01",         // Item
+        "0x0101",       // Document
+        "0x0120",       // Folder
+        "0x010108",     // Wiki Page
+        "0x010109",     // Web Part Page
+    };
+
+    /// <summary>
+    /// Reads the source list's content types and binds matching custom CTs onto
+    /// the target list via <c>AddAvailableContentTypeAsync</c>. The target site
+    /// must already have these CTs in its web-level gallery (handled by
+    /// <see cref="SiteSchema.SiteSchemaCopyService.CopySiteContentTypesAsync"/>).
+    /// </summary>
+    private async Task LinkListContentTypesAsync(IList sourceList, IList targetList, CancellationToken cancellationToken)
+    {
+        // Make sure target list ContentTypes are loaded so we can avoid duplicates.
+        try
+        {
+            await targetList.LoadAsync(l => l.ContentTypes.QueryProperties(c => c.Id, c => c.Name)).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Could not load target list content types — skipping CT binding.");
+            return;
+        }
+
+        var existingTargetCtIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var t in targetList.ContentTypes.AsEnumerable())
+        {
+            var id = SafeProp(() => t.Id?.StringValue ?? "", "");
+            if (!string.IsNullOrEmpty(id))
+            {
+                existingTargetCtIds.Add(id);
+            }
+        }
+
+        int linked = 0;
+        foreach (var sct in sourceList.ContentTypes.AsEnumerable())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var ctId = SafeProp(() => sct.Id?.StringValue ?? "", "");
+            if (string.IsNullOrEmpty(ctId))
+            {
+                continue;
+            }
+            if (OobRootContentTypeIds.Contains(ctId))
+            {
+                // The target list already has its OOB defaults; binding the same id
+                // again would be a no-op or a SP rejection.
+                continue;
+            }
+            if (existingTargetCtIds.Contains(ctId))
+            {
+                continue;
+            }
+            try
+            {
+                await targetList.ContentTypes.AddAvailableContentTypeAsync(ctId).ConfigureAwait(false);
+                linked++;
+                _logger.LogInformation("Linked content type {Id} ({Name}) to target list {List}",
+                    ctId, SafeProp(() => sct.Name, ""), SafeProp(() => targetList.Title, ""));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex,
+                    "Could not link CT {Id} ({Name}) — usually means the web-level CT wasn't copied (run with 'Copier content types de site' on first).",
+                    ctId, SafeProp(() => sct.Name, ""));
+            }
+        }
+        if (linked > 0)
+        {
+            _logger.LogInformation("Bound {Count} custom content type(s) to list '{Title}'", linked, SafeProp(() => targetList.Title, ""));
+        }
+    }
+
     private static void TryAssign(Func<bool> source, Action<bool> targetSetter, string label, List<string> changes)
     {
         try
@@ -772,23 +869,6 @@ public sealed class ListCopyService : IListCopyService
         catch
         {
             // Property not loaded on source; skip silently — we can't compare without it.
-        }
-    }
-
-    private static void TryAssignInt(Func<int> source, Action<int> targetSetter, string label, List<string> changes)
-    {
-        try
-        {
-            var v = source();
-            if (v > 0)
-            {
-                targetSetter(v);
-                changes.Add(label);
-            }
-        }
-        catch
-        {
-            // not loaded
         }
     }
 
