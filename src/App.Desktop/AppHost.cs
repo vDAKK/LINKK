@@ -5,6 +5,7 @@ using LINKK.Workers.Discovery;
 using LINKK.Workers.Discovery.Assessment;
 using LINKK.Workers.Identity;
 using LINKK.Workers.MigrationApi.ListCopy;
+using LINKK.Workers.MigrationApi.SiteSchema;
 using LINKK.Workers.Permissions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -49,6 +50,7 @@ internal static class AppHost
         builder.Services.AddSingleton<IListCopyService, ListCopyService>();
         builder.Services.AddSingleton<IListDependencyAnalyzer, ListDependencyAnalyzer>();
         builder.Services.AddSingleton<IMultiListCopyService, MultiListCopyService>();
+        builder.Services.AddSingleton<ISiteSchemaCopyService, SiteSchemaCopyService>();
         builder.Services.AddSingleton<IPermissionsCopyService, PermissionsCopyService>();
         builder.Services.AddSingleton<IMappingService, MappingService>();
 

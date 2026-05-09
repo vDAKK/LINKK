@@ -6,6 +6,7 @@ using LINKK.Application.Jobs;
 using LINKK.Domain;
 using LINKK.Workers.Discovery;
 using LINKK.Workers.MigrationApi.ListCopy;
+using LINKK.Workers.MigrationApi.SiteSchema;
 using LINKK.Workers.Permissions;
 using Microsoft.Extensions.Logging;
 
@@ -16,7 +17,9 @@ public partial class MigrationViewModel : ViewModelBase
     private readonly IDiscoveryService _discovery;
     private readonly IListCopyService _listCopy;
     private readonly IMultiListCopyService _multiListCopy;
+    private readonly IListDependencyAnalyzer _depAnalyzer;
     private readonly IPermissionsCopyService _permissions;
+    private readonly ISiteSchemaCopyService _siteSchema;
     private readonly IJobStore _jobStore;
     private readonly AssessmentViewModel _assessment;
     private readonly MappingsViewModel _mappingsVm;
@@ -46,6 +49,9 @@ public partial class MigrationViewModel : ViewModelBase
     [ObservableProperty] private bool _copyListPermissions = true;
     [ObservableProperty] private bool _copyItemPermissions;
     [ObservableProperty] private bool _copySitePermissions;
+    [ObservableProperty] private bool _copySiteColumns = true;
+    [ObservableProperty] private bool _copySiteContentTypes = true;
+    [ObservableProperty] private bool _copySiteNavigation = true;
     [ObservableProperty] private int _maxItems = 1000;
     [ObservableProperty] private string _conflictPolicy = "Skip";
     [ObservableProperty] private double _percentComplete;
@@ -76,7 +82,9 @@ public partial class MigrationViewModel : ViewModelBase
         IDiscoveryService discovery,
         IListCopyService listCopy,
         IMultiListCopyService multiListCopy,
+        IListDependencyAnalyzer depAnalyzer,
         IPermissionsCopyService permissions,
+        ISiteSchemaCopyService siteSchema,
         IJobStore jobStore,
         AssessmentViewModel assessment,
         MappingsViewModel mappings,
@@ -85,7 +93,9 @@ public partial class MigrationViewModel : ViewModelBase
         _discovery = discovery;
         _listCopy = listCopy;
         _multiListCopy = multiListCopy;
+        _depAnalyzer = depAnalyzer;
         _permissions = permissions;
+        _siteSchema = siteSchema;
         _jobStore = jobStore;
         _assessment = assessment;
         _mappingsVm = mappings;
@@ -327,6 +337,83 @@ public partial class MigrationViewModel : ViewModelBase
         }
     }
 
+    /// <summary>
+    /// Walks every currently-selected list's Lookup fields, finds the referenced
+    /// source list IDs, and silently checks them in <see cref="SourceLists"/> if
+    /// they're not selected yet. Iterates until fixed-point so transitive deps
+    /// (A → B → C) are picked up too. Logs the auto-included list names so the
+    /// user sees what happened.
+    /// </summary>
+    private async Task ExpandSelectionWithDependenciesAsync(CancellationToken cancellationToken)
+    {
+        if (_activeJob is null)
+        {
+            return;
+        }
+        var byId = SourceLists.Where(s => s.Item.ListId is not null)
+            .ToDictionary(s => s.Item.ListId!.Value);
+
+        var addedNames = new List<string>();
+        // Fixed-point loop — keep expanding until no new dep is added in a pass.
+        // Caps at 5 passes to bound work in case of weird cycles.
+        for (int pass = 0; pass < 5; pass++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var currentIds = SourceLists.Where(s => s.IsSelected && s.Item.ListId is not null)
+                .Select(s => s.Item.ListId!.Value)
+                .ToList();
+            if (currentIds.Count == 0)
+            {
+                return;
+            }
+            IReadOnlyCollection<Guid> referenced;
+            try
+            {
+                referenced = await _depAnalyzer.FindAllReferencedListIdsAsync(_activeJob, currentIds, cancellationToken).ConfigureAwait(true);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Lookup dependency expansion failed — running with the user's original selection.");
+                return;
+            }
+
+            bool grew = false;
+            foreach (var depId in referenced)
+            {
+                if (!byId.TryGetValue(depId, out var row)) continue;
+                if (row.IsSelected) continue;
+                row.IsSelected = true;
+                addedNames.Add(row.Title);
+                grew = true;
+            }
+            if (!grew)
+            {
+                break;
+            }
+        }
+
+        if (addedNames.Count > 0)
+        {
+            AppendLog($"Auto-incluses (dépendances Lookup) : {string.Join(", ", addedNames)}");
+        }
+    }
+
+    /// <summary>
+    /// Clears the filter and selects every list discovered on the source — equivalent
+    /// to "I want this whole site". Lookup dependencies are auto-included at Run time
+    /// anyway, but this one-click path keeps the user from cherry-picking a subset
+    /// when their actual intent is "copy the entire site as-is".
+    /// </summary>
+    [RelayCommand]
+    public void SelectEntireSite()
+    {
+        FilterText = "";
+        foreach (var item in SourceLists)
+        {
+            item.IsSelected = true;
+        }
+    }
+
     /// <summary>Deselects every currently-visible (filtered) list.</summary>
     [RelayCommand]
     public void DeselectAllFiltered()
@@ -431,6 +518,76 @@ public partial class MigrationViewModel : ViewModelBase
         Phase = "Starting…";
         PercentComplete = 0;
         LogLines.Clear();
+
+        // Auto-include Lookup-target lists that the user didn't select. Without this,
+        // a list with a Lookup pointing to a list outside the selection ends up with
+        // (a) the Lookup column missing on target (provisioner needs the dep ListId
+        // mapping to translate the LookupList GUID), and (b) the Lookup values dropped
+        // on items. Walking the deps once before the run gives the user the same
+        // result as if they had checked the dep boxes themselves.
+        await ExpandSelectionWithDependenciesAsync(_cts.Token).ConfigureAwait(true);
+        selected = SelectedItems;
+
+        // Site-level information architecture step: replicate the user's custom
+        // site columns onto the target web BEFORE starting list copies. Lists
+        // that reuse those columns (via SchemaXml replay) will then bind to the
+        // matching target site column instead of creating a list-local copy.
+        if (CopySiteColumns)
+        {
+            try
+            {
+                var siteResult = await _siteSchema.CopySiteColumnsAsync(_source, _target, _cts.Token).ConfigureAwait(true);
+                AppendLog($"Site columns: {siteResult.FieldsCreated} créées, {siteResult.FieldsAlreadyPresent} déjà présentes, {siteResult.FieldsSkippedOob} OOB ignorées, {siteResult.FieldsFailed} échec(s).");
+                foreach (var err in siteResult.Errors.Take(3))
+                {
+                    AppendLog($"  ! {err}");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Site column copy failed — continuing with list-level columns only.");
+                AppendLog($"⚠ Copie des colonnes de site échouée : {ex.Message} — on continue avec les colonnes locales aux listes.");
+            }
+        }
+
+        // Web-level content types — must come AFTER site columns so the field
+        // links can resolve. Lists that reuse a custom CT will then bind to the
+        // matching target web CT (same hierarchical ID preserves inheritance).
+        if (CopySiteContentTypes)
+        {
+            try
+            {
+                var ctResult = await _siteSchema.CopySiteContentTypesAsync(_source, _target, _cts.Token).ConfigureAwait(true);
+                AppendLog($"Site content types: {ctResult.ContentTypesCreated} créés, {ctResult.ContentTypesAlreadyPresent} déjà présents, {ctResult.ContentTypesSkippedOob} OOB ignorés, {ctResult.ContentTypesFailed} échec(s) — {ctResult.FieldLinksApplied} liens de champs appliqués.");
+                foreach (var err in ctResult.Errors.Take(3))
+                {
+                    AppendLog($"  ! {err}");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Site content-types copy failed — continuing without web-level CTs.");
+                AppendLog($"⚠ Copie des content types de site échouée : {ex.Message} — on continue avec les CTs locaux aux listes.");
+            }
+        }
+
+        // Site navigation — top bar + quick launch. Best done at the end of the
+        // site-shell phase so the lists have already been created and their
+        // links resolve. URLs pointing inside the source site root are
+        // rewritten to the target site root.
+        if (CopySiteNavigation)
+        {
+            try
+            {
+                var navResult = await _siteSchema.CopyNavigationAsync(_source, _target, _cts.Token).ConfigureAwait(true);
+                AppendLog($"Navigation: top {navResult.TopNodesCreated} créés / {navResult.TopNodesAlreadyPresent} présents, quick-launch {navResult.QuickLaunchNodesCreated} créés / {navResult.QuickLaunchNodesAlreadyPresent} présents, {navResult.Failed} échec(s).");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Navigation copy failed — site nav will be left as the target's default.");
+                AppendLog($"⚠ Copie de la navigation échouée : {ex.Message}");
+            }
+        }
 
         var policy = ConflictPolicy switch
         {

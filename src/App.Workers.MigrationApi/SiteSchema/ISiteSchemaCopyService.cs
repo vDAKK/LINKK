@@ -1,0 +1,74 @@
+using LINKK.Domain;
+
+namespace LINKK.Workers.MigrationApi.SiteSchema;
+
+public sealed record SiteSchemaCopyResult
+{
+    public required int FieldsCreated { get; init; }
+    public int FieldsAlreadyPresent { get; init; }
+    public int FieldsSkippedOob { get; init; }
+    public int FieldsFailed { get; init; }
+    public IReadOnlyList<string> Errors { get; init; } = [];
+}
+
+public sealed record SiteContentTypesCopyResult
+{
+    public required int ContentTypesCreated { get; init; }
+    public int ContentTypesAlreadyPresent { get; init; }
+    public int ContentTypesSkippedOob { get; init; }
+    public int ContentTypesFailed { get; init; }
+    public int FieldLinksApplied { get; init; }
+    public IReadOnlyList<string> Errors { get; init; } = [];
+}
+
+public sealed record SiteNavigationCopyResult
+{
+    public required int TopNodesCreated { get; init; }
+    public int TopNodesAlreadyPresent { get; init; }
+    public int QuickLaunchNodesCreated { get; init; }
+    public int QuickLaunchNodesAlreadyPresent { get; init; }
+    public int Failed { get; init; }
+    public IReadOnlyList<string> Errors { get; init; } = [];
+}
+
+public interface ISiteSchemaCopyService
+{
+    /// <summary>
+    /// Copies non-OOB site columns from the source web to the target web. OOB columns
+    /// (those whose <c>Group</c> matches well-known SharePoint built-in prefixes
+    /// like "Core ", "_Hidden", "Document and Record Management", …) are intentionally
+    /// skipped — they already exist on every modern SP site and recreating them via
+    /// XML can conflict with the server-managed defaults.
+    ///
+    /// Strategy: replay the source field's <c>SchemaXml</c> via <c>AddFieldAsXmlAsync</c>
+    /// on the target web, after stripping site-specific identity attributes.
+    /// </summary>
+    Task<SiteSchemaCopyResult> CopySiteColumnsAsync(
+        TenantConnection source,
+        TenantConnection target,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Copies non-OOB web-level content types from source to target. Each custom CT
+    /// is recreated with the same hierarchical ID (so SP preserves inheritance from
+    /// the same parent), name, group and description; then its field links are
+    /// replayed against the target web's field collection. Site columns must already
+    /// be in place on target — call <see cref="CopySiteColumnsAsync"/> first.
+    /// </summary>
+    Task<SiteContentTypesCopyResult> CopySiteContentTypesAsync(
+        TenantConnection source,
+        TenantConnection target,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Mirrors source web's TopNavigationBar and QuickLaunch nodes onto target.
+    /// Idempotent on URL — a node whose URL already exists on the target's
+    /// equivalent collection is skipped, so re-runs don't duplicate. URLs that
+    /// reference the source site root are rewritten to the target site root so
+    /// links land on the migrated lists, not the source ones.
+    /// </summary>
+    Task<SiteNavigationCopyResult> CopyNavigationAsync(
+        TenantConnection source,
+        TenantConnection target,
+        CancellationToken cancellationToken);
+}
