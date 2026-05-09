@@ -30,6 +30,9 @@ public sealed record ListCopyResult
     public int ItemsFailed { get; init; }
     public int ViewsCopied { get; init; }
     public int ColumnFormattersCopied { get; init; }
+    public int FieldsCreated { get; init; }
+    public int FieldsSkipped { get; init; }
+    public int FieldsFailed { get; init; }
     public string? PowerAppsNote { get; init; }
     public required TimeSpan Duration { get; init; }
     public IReadOnlyList<string> Errors { get; init; } = [];

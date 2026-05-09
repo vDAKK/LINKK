@@ -173,14 +173,18 @@ public sealed class AssessmentService : IAssessmentService
 
         if (list.ItemCount > ListViewThreshold)
         {
+            // Paging IS implemented (CAML <RowLimit Paged='TRUE'> + position cursor),
+            // so the migration handles 5k+ lists. We still surface this as Info so
+            // the user knows the run will take meaningfully longer + may hit
+            // throttling on big lists.
             findings.Add(new AssessmentFinding
             {
-                Severity = AssessmentSeverity.Warning,
+                Severity = AssessmentSeverity.Info,
                 Category = AssessmentCategory.Performance,
                 ListTitle = list.Title,
-                Title = $"Above list view threshold ({list.ItemCount} items)",
-                Detail = $"LINKK currently copies the first 5000 items per list. Items beyond that will not be migrated until paging is implemented.",
-                Hint = "Split the list, archive older items, or wait for the paging feature.",
+                Title = $"Liste volumineuse ({list.ItemCount} items)",
+                Detail = "La pagination CAML est en place (1000 items / page), donc tous les items seront migrés. Compte un temps long et garde un œil sur d'éventuels 429 (throttling) — le gouverneur les gère mais ralentit le run en conséquence.",
+                Hint = "Pour les très grosses listes (>50k), envisage d'archiver d'abord ou de migrer en plusieurs runs avec MaxItems pour valider par tranches.",
             });
         }
 

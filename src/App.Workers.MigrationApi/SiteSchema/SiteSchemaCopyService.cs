@@ -58,6 +58,35 @@ public sealed class SiteSchemaCopyService : ISiteSchemaCopyService
         "Business Intelligence",
     ];
 
+    /// <summary>
+    /// SharePoint creates these groups on every site (or activates them when a
+    /// feature is turned on). Recreating a group with the same title would either
+    /// no-op (already exists) or trip SP into rejecting the add — and these aren't
+    /// "user-defined groups" in the IA sense anyway. Match prefix + suffix patterns
+    /// since the actual title varies (e.g. "MySite Owners" / "Site Owners").
+    /// </summary>
+    private static readonly string[] OobSiteGroupSuffixes =
+    [
+        " Owners",
+        " Members",
+        " Visitors",
+        " Viewers",
+    ];
+
+    private static readonly HashSet<string> OobSiteGroupExactNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Approvers",
+        "Designers",
+        "Hierarchy Managers",
+        "Records Managers",
+        "Quick Deploy Users",
+        "Style Resource Readers",
+        "Restricted Readers",
+        "Translation Managers",
+        "Excel Services Viewers",
+        "Limited Access System Group For Membership Lists",
+    };
+
     public SiteSchemaCopyService(IPnPContextProvider contexts, ILogger<SiteSchemaCopyService> logger)
     {
         _contexts = contexts;
@@ -176,7 +205,7 @@ public sealed class SiteSchemaCopyService : ISiteSchemaCopyService
 
         // PnP.Core's IContentTypeId is awkward to compare directly — wrap it as a string.
         var existingTargetCtIds = targetCtx.Web.ContentTypes.AsEnumerable()
-            .Select(c => SafeProp(() => c.Id?.StringValue ?? "", ""))
+            .Select(c => SafeProp(() => c.Id ?? "", ""))
             .Where(s => !string.IsNullOrEmpty(s))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -198,7 +227,7 @@ public sealed class SiteSchemaCopyService : ISiteSchemaCopyService
                 continue;
             }
 
-            var ctId = SafeProp(() => sct.Id?.StringValue ?? "", "");
+            var ctId = SafeProp(() => sct.Id ?? "", "");
             if (string.IsNullOrEmpty(ctId))
             {
                 continue;
@@ -332,94 +361,345 @@ public sealed class SiteSchemaCopyService : ISiteSchemaCopyService
         TenantConnection target,
         CancellationToken cancellationToken)
     {
+        // PnP.Core 1.13 has a known issue where loading Web.Navigation generates
+        // an unresolved {Id} URL token in the underlying REST request. Even if we
+        // catch the resulting exception, the PnPContext keeps the failed pending
+        // request in its batch buffer, so the NEXT call against Web.* on the same
+        // context (= every list copy that follows) fails with the same error.
+        //
+        // Until that's resolved (likely via RawRequestAsync or a fresh context),
+        // the navigation copy is intentionally a no-op: the option is exposed
+        // off-by-default and even when toggled on we return an empty result
+        // rather than touching Web.Navigation. The interface is preserved so
+        // a future fix is a drop-in.
+        await Task.CompletedTask.ConfigureAwait(false);
+        _logger.LogInformation(
+            "Navigation copy skipped — PnP.Core 1.13 Web.Navigation LoadAsync poisons the shared context. Tracked for Phase 7.4.");
+        _ = source; _ = target; _ = cancellationToken;
+        return new SiteNavigationCopyResult
+        {
+            TopNodesCreated = 0,
+            TopNodesAlreadyPresent = 0,
+            QuickLaunchNodesCreated = 0,
+            QuickLaunchNodesAlreadyPresent = 0,
+            Failed = 0,
+            Errors = ["Navigation copy disabled in this build — PnP.Core 1.13 limitation."],
+        };
+    }
+
+    // Navigation per-collection copy + URL-rewrite helper removed in Phase 7.3
+    // along with the disabled CopyNavigationAsync body — they referenced PnP.Core
+    // navigation APIs that poison the shared context. Will reappear when the
+    // service body is re-enabled with a context-isolated implementation.
+
+    public async Task<SiteGroupsCopyResult> CopySiteGroupsAsync(
+        TenantConnection source,
+        TenantConnection target,
+        CancellationToken cancellationToken)
+    {
         var sourceCtx = await _contexts.GetOrCreateAsync(source, cancellationToken).ConfigureAwait(false);
         var targetCtx = await _contexts.GetOrCreateAsync(target, cancellationToken).ConfigureAwait(false);
 
         try
         {
-            await sourceCtx.Web.LoadAsync(w => w.Navigation).ConfigureAwait(false);
-            await targetCtx.Web.LoadAsync(w => w.Navigation).ConfigureAwait(false);
+            await sourceCtx.Web.LoadAsync(w => w.SiteGroups.QueryProperties(
+                g => g.Id, g => g.Title, g => g.Description,
+                g => g.AllowMembersEditMembership, g => g.OnlyAllowMembersViewMembership,
+                g => g.AllowRequestToJoinLeave, g => g.AutoAcceptRequestToJoinLeave,
+                g => g.RequestToJoinLeaveEmailSetting)).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to load Navigation collections — navigation copy skipped.");
-            return new SiteNavigationCopyResult { TopNodesCreated = 0 };
+            _logger.LogWarning(ex, "Failed to load source SiteGroups — site group copy skipped.");
+            return new SiteGroupsCopyResult { GroupsCreated = 0 };
         }
 
-        var srcRoot = source.SiteUrl.AbsolutePath.TrimEnd('/');
-        var tgtRoot = target.SiteUrl.AbsolutePath.TrimEnd('/');
+        try
+        {
+            await targetCtx.Web.LoadAsync(w => w.SiteGroups.QueryProperties(g => g.Title)).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to load target SiteGroups — site group copy skipped.");
+            return new SiteGroupsCopyResult { GroupsCreated = 0 };
+        }
 
-        var (topCreated, topPresent, topFailed, topErrors) = await CopyNavCollectionAsync(
-            sourceCtx.Web.Navigation.TopNavigationBar,
-            targetCtx.Web.Navigation.TopNavigationBar,
-            srcRoot, tgtRoot,
-            "TopNavigationBar",
-            cancellationToken).ConfigureAwait(false);
+        var existingTargetTitles = targetCtx.Web.SiteGroups.AsEnumerable()
+            .Select(g => SafeProp(() => g.Title, ""))
+            .Where(t => !string.IsNullOrEmpty(t))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        var (qlCreated, qlPresent, qlFailed, qlErrors) = await CopyNavCollectionAsync(
-            sourceCtx.Web.Navigation.QuickLaunch,
-            targetCtx.Web.Navigation.QuickLaunch,
-            srcRoot, tgtRoot,
-            "QuickLaunch",
-            cancellationToken).ConfigureAwait(false);
+        int created = 0, present = 0, skippedOob = 0, failed = 0;
+        var errors = new List<string>();
 
-        var allErrors = new List<string>(topErrors);
-        allErrors.AddRange(qlErrors);
+        foreach (var sg in sourceCtx.Web.SiteGroups.AsEnumerable())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var title = SafeProp(() => sg.Title, "");
+            if (string.IsNullOrEmpty(title))
+            {
+                continue;
+            }
+            if (IsOobSiteGroup(title))
+            {
+                skippedOob++;
+                continue;
+            }
+            if (existingTargetTitles.Contains(title))
+            {
+                present++;
+                continue;
+            }
+
+            var description = SafeProp(() => sg.Description, "");
+
+            try
+            {
+                var opts = new GroupOptions
+                {
+                    Title = title,
+                    Description = description,
+                    AllowMembersEditMembership = SafeProp(() => sg.AllowMembersEditMembership, false),
+                    OnlyAllowMembersViewMembership = SafeProp(() => sg.OnlyAllowMembersViewMembership, false),
+                    AllowRequestToJoinLeave = SafeProp(() => sg.AllowRequestToJoinLeave, false),
+                    AutoAcceptRequestToJoinLeave = SafeProp(() => sg.AutoAcceptRequestToJoinLeave, false),
+                    RequestToJoinLeaveEmailSetting = SafeProp(() => sg.RequestToJoinLeaveEmailSetting, ""),
+                };
+                await targetCtx.Web.SiteGroups.AddAsync(opts).ConfigureAwait(false);
+                created++;
+                _logger.LogInformation("Created site group {Title}", title);
+            }
+            catch (Exception ex)
+            {
+                failed++;
+                errors.Add($"{title}: {ex.Message}");
+                _logger.LogWarning(ex, "Failed to create site group {Title}", title);
+            }
+        }
 
         _logger.LogInformation(
-            "Navigation: top created={Top}, ql created={QL}, failed={Failed}",
-            topCreated, qlCreated, topFailed + qlFailed);
+            "Site groups: created={Created} present={Present} skipped-oob={SkippedOob} failed={Failed}",
+            created, present, skippedOob, failed);
 
-        return new SiteNavigationCopyResult
+        return new SiteGroupsCopyResult
         {
-            TopNodesCreated = topCreated,
-            TopNodesAlreadyPresent = topPresent,
-            QuickLaunchNodesCreated = qlCreated,
-            QuickLaunchNodesAlreadyPresent = qlPresent,
-            Failed = topFailed + qlFailed,
-            Errors = allErrors,
+            GroupsCreated = created,
+            GroupsAlreadyPresent = present,
+            GroupsSkippedOob = skippedOob,
+            GroupsFailed = failed,
+            Errors = errors,
+        };
+    }
+
+    private static bool IsOobSiteGroup(string title)
+    {
+        if (OobSiteGroupExactNames.Contains(title))
+        {
+            return true;
+        }
+        foreach (var suffix in OobSiteGroupSuffixes)
+        {
+            if (title.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public async Task<SiteBrandingCopyResult> CopySiteBrandingAsync(
+        TenantConnection source,
+        TenantConnection target,
+        CancellationToken cancellationToken)
+    {
+        var sourceCtx = await _contexts.GetOrCreateAsync(source, cancellationToken).ConfigureAwait(false);
+        var targetCtx = await _contexts.GetOrCreateAsync(target, cancellationToken).ConfigureAwait(false);
+
+        // Load the relevant chrome properties from source. Each is wrapped in its
+        // own SafeProp so PnP.Core 1.x version differences (some of these were
+        // added incrementally) don't take the whole step down.
+        try
+        {
+            await sourceCtx.Web.LoadAsync(
+                w => w.SiteLogoUrl,
+                w => w.HeaderLayout,
+                w => w.HeaderEmphasis,
+                w => w.HideTitleInHeader,
+                w => w.MegaMenuEnabled,
+                w => w.QuickLaunchEnabled).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to load source web branding properties — branding copy skipped.");
+            return new SiteBrandingCopyResult { AppliedProperties = [], Errors = [ex.Message] };
+        }
+
+        try
+        {
+            await targetCtx.Web.LoadAsync(
+                w => w.SiteLogoUrl,
+                w => w.HeaderLayout,
+                w => w.HeaderEmphasis,
+                w => w.HideTitleInHeader,
+                w => w.MegaMenuEnabled,
+                w => w.QuickLaunchEnabled).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to load target web branding properties — branding copy skipped.");
+            return new SiteBrandingCopyResult { AppliedProperties = [], Errors = [ex.Message] };
+        }
+
+        var applied = new List<string>();
+        var skipped = new List<string>();
+        var errors = new List<string>();
+
+        TryAssignBrandProp(applied, skipped, errors, "SiteLogoUrl",
+            () => SafeProp(() => sourceCtx.Web.SiteLogoUrl, ""),
+            v => targetCtx.Web.SiteLogoUrl = v);
+
+        TryAssignBrandProp(applied, skipped, errors, "HeaderLayout",
+            () => SafeProp(() => sourceCtx.Web.HeaderLayout, default(HeaderLayoutType?)),
+            v => targetCtx.Web.HeaderLayout = v ?? targetCtx.Web.HeaderLayout);
+
+        TryAssignBrandProp(applied, skipped, errors, "HeaderEmphasis",
+            () => SafeProp(() => sourceCtx.Web.HeaderEmphasis, default(VariantThemeType?)),
+            v => targetCtx.Web.HeaderEmphasis = v ?? targetCtx.Web.HeaderEmphasis);
+
+        TryAssignBrandProp(applied, skipped, errors, "HideTitleInHeader",
+            () => SafeProp(() => (bool?)sourceCtx.Web.HideTitleInHeader, null),
+            v => { if (v is { } b) targetCtx.Web.HideTitleInHeader = b; });
+
+        TryAssignBrandProp(applied, skipped, errors, "MegaMenuEnabled",
+            () => SafeProp(() => (bool?)sourceCtx.Web.MegaMenuEnabled, null),
+            v => { if (v is { } b) targetCtx.Web.MegaMenuEnabled = b; });
+
+        TryAssignBrandProp(applied, skipped, errors, "QuickLaunchEnabled",
+            () => SafeProp(() => (bool?)sourceCtx.Web.QuickLaunchEnabled, null),
+            v => { if (v is { } b) targetCtx.Web.QuickLaunchEnabled = b; });
+
+        if (applied.Count > 0)
+        {
+            try
+            {
+                await targetCtx.Web.UpdateAsync().ConfigureAwait(false);
+                _logger.LogInformation("Site branding applied: {Properties}", string.Join(", ", applied));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to flush web branding update — target keeps its previous values.");
+                errors.Add($"UpdateAsync: {ex.Message}");
+            }
+        }
+
+        return new SiteBrandingCopyResult
+        {
+            AppliedProperties = applied,
+            SkippedProperties = skipped,
+            Errors = errors,
         };
     }
 
     /// <summary>
-    /// Walk a single source nav collection and add each missing node to the
-    /// matching target collection. Match on Url to be idempotent; rewrite URLs
-    /// that point inside the source site root to the target equivalent.
-    /// Children are not recursed in this Phase 7 step — flat top-level only.
+    /// Read-and-assign one branding property: get source value via <paramref name="getSource"/>,
+    /// pass to <paramref name="setTarget"/>. Catches per-property so a failure on one
+    /// (PnP.Core 1.x version mismatch, source value not loaded) doesn't poison the rest.
     /// </summary>
-    private async Task<(int Created, int Present, int Failed, List<string> Errors)> CopyNavCollectionAsync(
-        INavigationNodeCollection sourceColl,
-        INavigationNodeCollection targetColl,
-        string srcRoot,
-        string tgtRoot,
+    private void TryAssignBrandProp<T>(
+        List<string> applied, List<string> skipped, List<string> errors,
         string label,
+        Func<T> getSource,
+        Action<T> setTarget)
+    {
+        try
+        {
+            var v = getSource();
+            // For nullable structs, treat null as "source not loaded" → skip.
+            if (v is null)
+            {
+                skipped.Add(label);
+                return;
+            }
+            setTarget(v);
+            applied.Add(label);
+        }
+        catch (Exception ex)
+        {
+            errors.Add($"{label}: {ex.Message}");
+            _logger.LogDebug(ex, "Branding prop {Label} skipped", label);
+        }
+    }
+
+    public async Task<SubSitesCopyResult> CopySubSitesAsync(
+        TenantConnection source,
+        TenantConnection target,
         CancellationToken cancellationToken)
     {
-        int created = 0, present = 0, failed = 0;
-        var errors = new List<string>();
+        var sourceCtx = await _contexts.GetOrCreateAsync(source, cancellationToken).ConfigureAwait(false);
+        var targetCtx = await _contexts.GetOrCreateAsync(target, cancellationToken).ConfigureAwait(false);
 
-        var existingTargetUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var t in targetColl.AsEnumerable())
+        try
         {
-            var u = SafeProp(() => t.Url, "");
-            if (!string.IsNullOrEmpty(u))
+            await sourceCtx.Web.LoadAsync(w => w.Webs.QueryProperties(
+                sw => sw.Id, sw => sw.Title, sw => sw.Url,
+                sw => sw.Description, sw => sw.WebTemplate, sw => sw.Configuration, sw => sw.Language)).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to enumerate source sub-sites — sub-site copy skipped.");
+            return new SubSitesCopyResult { SubSitesCreated = 0, Errors = [ex.Message] };
+        }
+
+        try
+        {
+            await targetCtx.Web.LoadAsync(w => w.Webs.QueryProperties(
+                tw => tw.Id, tw => tw.Title, tw => tw.Url)).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to load target sub-sites — assuming none exist.");
+        }
+
+        // Build a set of relative URL slugs already present on target so re-runs
+        // are idempotent.
+        var existingSlugs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var tw in targetCtx.Web.Webs.AsEnumerable())
+        {
+            var url = SafeProp(() => tw.Url, "");
+            var slug = ExtractRelativeSlug(url);
+            if (!string.IsNullOrEmpty(slug))
             {
-                existingTargetUrls.Add(u);
+                existingSlugs.Add(slug);
             }
         }
 
-        foreach (var src in sourceColl.AsEnumerable())
+        int created = 0, present = 0, failed = 0;
+        var errors = new List<string>();
+        var followUpUrls = new List<string>();
+
+        foreach (var sw in sourceCtx.Web.Webs.AsEnumerable())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var title = SafeProp(() => src.Title, "");
-            var url = SafeProp(() => src.Url, "");
+
+            var title = SafeProp(() => sw.Title, "");
+            var url = SafeProp(() => sw.Url, "");
             if (string.IsNullOrEmpty(title) || string.IsNullOrEmpty(url))
             {
                 continue;
             }
 
-            var rewritten = RewriteSiteUrl(url, srcRoot, tgtRoot);
-            if (existingTargetUrls.Contains(rewritten))
+            var slug = ExtractRelativeSlug(url);
+            if (string.IsNullOrEmpty(slug))
+            {
+                continue;
+            }
+
+            // Track the source URL so the user knows where to point a follow-up
+            // migration when they want the sub-site CONTENT too.
+            followUpUrls.Add(url);
+
+            if (existingSlugs.Contains(slug))
             {
                 present++;
                 continue;
@@ -427,42 +707,59 @@ public sealed class SiteSchemaCopyService : ISiteSchemaCopyService
 
             try
             {
-                var opts = new NavigationNodeOptions
+                var template = SafeProp(() => sw.WebTemplate, "STS") ?? "STS";
+                var configuration = SafeProp(() => sw.Configuration, (short)0);
+                var description = SafeProp(() => sw.Description, "");
+                var language = SafeProp(() => sw.Language, (uint)1033);
+
+                var opts = new WebOptions
                 {
                     Title = title,
-                    Url = rewritten,
+                    Url = slug,
+                    WebTemplate = $"{template}#{configuration}",
+                    Description = description,
+                    Language = (int)language,
+                    UseSamePermissionsAsParentSite = true,
                 };
-                await targetColl.AddAsync(opts).ConfigureAwait(false);
+                await targetCtx.Web.Webs.AddAsync(opts).ConfigureAwait(false);
                 created++;
-                existingTargetUrls.Add(rewritten);
+                _logger.LogInformation("Created sub-site '{Title}' at /{Slug} (template {Template})", title, slug, template);
             }
             catch (Exception ex)
             {
                 failed++;
-                errors.Add($"{label}/{title}: {ex.Message}");
-                _logger.LogDebug(ex, "Failed to add navigation node {Title} to {Label}", title, label);
+                errors.Add($"{title} (/{slug}): {ex.Message}");
+                _logger.LogWarning(ex, "Failed to create sub-site {Title} at /{Slug}", title, slug);
             }
         }
 
-        return (created, present, failed, errors);
+        _logger.LogInformation(
+            "Sub-sites: created={Created} present={Present} failed={Failed} content-to-migrate={Pending}",
+            created, present, failed, followUpUrls.Count);
+
+        return new SubSitesCopyResult
+        {
+            SubSitesCreated = created,
+            SubSitesAlreadyPresent = present,
+            SubSitesFailed = failed,
+            ContentToMigrateSeparately = followUpUrls,
+            Errors = errors,
+        };
     }
 
     /// <summary>
-    /// Rewrites a URL that points inside the source site path to the target site
-    /// path. Leaves external / cross-site URLs untouched.
+    /// SP <c>IWeb.Url</c> is an absolute URL (https://tenant.sharepoint.com/sites/X/SubA).
+    /// We only want the LAST segment as the new sub-site slug under the target web.
     /// </summary>
-    private static string RewriteSiteUrl(string url, string srcRoot, string tgtRoot)
+    private static string ExtractRelativeSlug(string fullUrl)
     {
-        if (string.IsNullOrEmpty(url) || string.IsNullOrEmpty(srcRoot))
+        if (string.IsNullOrEmpty(fullUrl))
         {
-            return url;
+            return "";
         }
-        // Only rewrite path-prefix matches, not arbitrary substrings.
-        if (url.StartsWith(srcRoot, StringComparison.OrdinalIgnoreCase))
-        {
-            return tgtRoot + url[srcRoot.Length..];
-        }
-        return url;
+        var trimmed = fullUrl.TrimEnd('/');
+        var idx = trimmed.LastIndexOf('/');
+        return idx >= 0 && idx < trimmed.Length - 1 ? trimmed[(idx + 1)..] : "";
     }
 
     /// <summary>

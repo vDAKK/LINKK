@@ -29,9 +29,17 @@ public sealed class TargetSchemaProvisioner
     }
 
     /// <summary>
-    /// Returns the count of fields actually created on target.
+    /// Per-list field provisioning result: how many fields landed on target, how many
+    /// were skipped (unsupported type / dependency missing), how many failed.
     /// </summary>
-    public async Task<int> EnsureFieldsAsync(
+    public sealed record SchemaProvisioningResult(int Created, int Skipped, int Failed);
+
+    /// <summary>
+    /// Returns a structured result with created / skipped / failed counts. Created &gt; 0
+    /// means the caller should reload the target's field collection before computing
+    /// the field plan.
+    /// </summary>
+    public async Task<SchemaProvisioningResult> EnsureFieldsAsync(
         Guid jobId,
         IList sourceList,
         IList targetList,
@@ -89,7 +97,7 @@ public sealed class TargetSchemaProvisioner
             }
         }
         _logger.LogInformation("Schema provision summary: created={Created} skipped={Skipped} failed={Failed}", created, skipped, failed);
-        return created;
+        return new SchemaProvisioningResult(created, skipped, failed);
     }
 
     /// <summary>
