@@ -3,102 +3,188 @@
              xmlns:vm="using:LINKK.Desktop.ViewModels"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-             mc:Ignorable="d" d:DesignWidth="1100" d:DesignHeight="700"
+             mc:Ignorable="d" d:DesignWidth="1100" d:DesignHeight="820"
              x:Class="LINKK.Desktop.Views.MigrationView"
              x:DataType="vm:MigrationViewModel">
 
-    <Grid Margin="32" RowDefinitions="Auto,Auto,Auto,Auto,*">
-        <StackPanel Grid.Row="0" Spacing="4" Margin="0,0,0,16">
-            <TextBlock Text="Migration de listes / bibliothèques" FontSize="28" FontWeight="SemiBold"/>
-            <StackPanel Orientation="Horizontal" Spacing="6" Opacity="0.65">
-                <TextBlock Text="Source:" FontWeight="SemiBold"/>
-                <TextBlock Text="{Binding SourceTag}"/>
-                <TextBlock Text=" → "/>
-                <TextBlock Text="Cible:" FontWeight="SemiBold"/>
-                <TextBlock Text="{Binding TargetTag}"/>
-            </StackPanel>
-        </StackPanel>
+    <ScrollViewer>
+        <Grid Margin="48,40,48,40" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,*">
 
-        <Grid Grid.Row="1" ColumnDefinitions="2*,16,*" Margin="0,0,0,12">
-            <Border Grid.Column="0" CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource SystemBaseLowColor}" Padding="16">
-                <DockPanel>
-                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                        <TextBlock Text="Listes / bibliothèques source (multi-sélection)" FontWeight="SemiBold"/>
-                        <Button DockPanel.Dock="Right" Content="Charger"
-                                HorizontalAlignment="Right"
-                                Command="{Binding LoadSourceListsCommand}"
-                                IsEnabled="{Binding !IsLoadingLists}"/>
+            <!-- Page header -->
+            <StackPanel Grid.Row="0" Spacing="6" Margin="0,0,0,24">
+                <TextBlock Text="Migration" Classes="h1"/>
+                <TextBlock Classes="muted" MaxWidth="900"
+                           Text="Sélectionne les listes ou bibliothèques à copier de la source vers la cible. Configure les options à droite, puis lance la migration. L'analyse pré-migration et le mapping des utilisateurs sont disponibles juste en dessous."/>
+                <Border Classes="surface" Margin="0,8,0,0" Padding="14,10">
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto,*">
+                        <TextBlock Grid.Column="0" Text="Source" Classes="label" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="1" Text="{Binding SourceTag}" Classes="body" Margin="10,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Grid.Column="2" Text="→" Foreground="{StaticResource TextFaint}" FontSize="14" Margin="16,0" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="3" Text="Cible" Classes="label" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="4" Text="{Binding TargetTag}" Classes="body" Margin="10,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    </Grid>
+                </Border>
+            </StackPanel>
+
+            <!-- Source-list browser (left) + options panel (right) -->
+            <Grid Grid.Row="1" ColumnDefinitions="2*,16,*" Margin="0,0,0,16">
+                <Border Grid.Column="0" Classes="card" Padding="0">
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="20,18,20,8">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="Listes / bibliothèques source" Classes="h2"/>
+                                <TextBlock Text="Coche ce que tu veux migrer." Classes="faint"/>
+                            </StackPanel>
+                            <Button DockPanel.Dock="Right" Content="Recharger"
+                                    HorizontalAlignment="Right"
+                                    Command="{Binding LoadSourceListsCommand}"
+                                    IsEnabled="{Binding !IsLoadingLists}"
+                                    Classes="ghost"/>
+                        </DockPanel>
+                        <Grid DockPanel.Dock="Top" ColumnDefinitions="40,80,*,80" Margin="20,8,20,8">
+                            <TextBlock Grid.Column="1" Text="Type" Classes="label"/>
+                            <TextBlock Grid.Column="2" Text="Titre" Classes="label" Margin="6,0,0,0"/>
+                            <TextBlock Grid.Column="3" Text="Items" Classes="label" HorizontalAlignment="Right"/>
+                        </Grid>
+                        <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource BorderSoft}"/>
+                        <ScrollViewer Height="280">
+                            <ItemsControl ItemsSource="{Binding SourceLists}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:SelectableListItemViewModel">
+                                        <Border BorderBrush="{StaticResource BorderSoft}" BorderThickness="0,0,0,1" Padding="20,10">
+                                            <Grid ColumnDefinitions="40,80,*,80">
+                                                <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}" VerticalAlignment="Center"/>
+                                                <Border Grid.Column="1" Classes="pill neutral" HorizontalAlignment="Left">
+                                                    <TextBlock Text="{Binding Kind}" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource NeutralFg}"/>
+                                                </Border>
+                                                <TextBlock Grid.Column="2" Text="{Binding Title}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="10,0,0,0" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Grid.Column="3" Text="{Binding ItemCount}" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}"/>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
                     </DockPanel>
-                    <ScrollViewer Height="240">
-                        <ItemsControl ItemsSource="{Binding SourceLists}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="vm:SelectableListItemViewModel">
-                                    <Grid ColumnDefinitions="Auto,80,*,80" Margin="0,3">
-                                        <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}" VerticalAlignment="Center"/>
-                                        <TextBlock Grid.Column="1" Text="{Binding Kind}" Opacity="0.6" Margin="8,0,0,0" VerticalAlignment="Center" FontSize="11"/>
-                                        <TextBlock Grid.Column="2" Text="{Binding Title}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="6,0,0,0" TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock Grid.Column="3" Text="{Binding ItemCount}" HorizontalAlignment="Right" VerticalAlignment="Center" Opacity="0.6"/>
-                                    </Grid>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </ScrollViewer>
-                </DockPanel>
-            </Border>
+                </Border>
 
-            <Border Grid.Column="2" CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource SystemBaseLowColor}" Padding="16">
-                <StackPanel Spacing="10">
-                    <TextBlock Text="Options" FontWeight="SemiBold"/>
-                    <TextBlock Text="Politique de conflit" Opacity="0.7"/>
-                    <ComboBox ItemsSource="{Binding ConflictPolicies}" SelectedItem="{Binding ConflictPolicy}" HorizontalAlignment="Stretch"/>
-                    <TextBlock Text="Items max par liste (test)" Opacity="0.7"/>
-                    <NumericUpDown Value="{Binding MaxItems}" Minimum="1" Maximum="100000" FormatString="0"/>
-                    <CheckBox Content="Préserver versions (libraries)" IsChecked="{Binding PreserveVersions}"/>
-                    <CheckBox Content="Copier permissions liste" IsChecked="{Binding CopyListPermissions}"/>
-                    <CheckBox Content="Copier permissions par item (lent)" IsChecked="{Binding CopyItemPermissions}"/>
-                    <CheckBox Content="Copier permissions site" IsChecked="{Binding CopySitePermissions}"/>
+                <Border Grid.Column="2" Classes="card">
+                    <StackPanel Spacing="14">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="Options" Classes="h2"/>
+                            <TextBlock Text="Choisis ce qui est embarqué dans la copie." Classes="faint"/>
+                        </StackPanel>
+
+                        <Border Height="1" Background="{StaticResource BorderSoft}"/>
+
+                        <StackPanel Spacing="10">
+                            <CheckBox Content="Copier le contenu (items)" IsChecked="{Binding CopyItems}"
+                                      ToolTip.Tip="Décocher pour ne migrer que la liste et son schéma sans les items."/>
+                            <CheckBox Content="Préserver versions (libraries)" IsChecked="{Binding PreserveVersions}"/>
+                            <CheckBox Content="Permissions liste" IsChecked="{Binding CopyListPermissions}"/>
+                            <CheckBox Content="Permissions par item" IsChecked="{Binding CopyItemPermissions}"
+                                      ToolTip.Tip="Très lent — un appel par item avec rôles uniques."/>
+                            <CheckBox Content="Permissions site" IsChecked="{Binding CopySitePermissions}"/>
+                        </StackPanel>
+
+                        <Border Height="1" Background="{StaticResource BorderSoft}"/>
+
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="Politique de conflit" Classes="label"/>
+                            <ComboBox ItemsSource="{Binding ConflictPolicies}" SelectedItem="{Binding ConflictPolicy}" HorizontalAlignment="Stretch"/>
+                        </StackPanel>
+
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="Items max par liste (test)" Classes="label"/>
+                            <NumericUpDown Value="{Binding MaxItems}" Minimum="1" Maximum="100000" FormatString="0"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- Inline analysis panel (collapsed by default) -->
+            <Expander Grid.Row="2" Margin="0,0,0,10">
+                <Expander.Header>
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <TextBlock Text="🔍" FontSize="14" VerticalAlignment="Center"/>
+                        <StackPanel>
+                            <TextBlock Text="Analyser le périmètre avant migration" Classes="h2" FontSize="14"/>
+                            <TextBlock Text="Détecte items au-delà du seuil, types non supportés, fichiers volumineux, dépendances Lookup hors périmètre." Classes="faint"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Expander.Header>
+                <Border Padding="12,4">
+                    <ContentControl Content="{Binding Assessment}" MinHeight="280"/>
+                </Border>
+            </Expander>
+
+            <!-- Inline mappings panel (collapsed by default) -->
+            <Expander Grid.Row="3" Margin="0,0,0,10">
+                <Expander.Header>
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <TextBlock Text="👥" FontSize="14" VerticalAlignment="Center"/>
+                        <StackPanel>
+                            <TextBlock Text="Mappings utilisateurs / groupes" Classes="h2" FontSize="14"/>
+                            <TextBlock Text="Aligne les principals source vers la cible. Auto-résolution par UPN/Mail puis édition manuelle." Classes="faint"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Expander.Header>
+                <Border Padding="12,4">
+                    <ContentControl Content="{Binding Mappings}" MinHeight="280"/>
+                </Border>
+            </Expander>
+
+            <!-- Resolved order banner -->
+            <Border Grid.Row="4" Classes="surface" Margin="0,0,0,16">
+                <StackPanel Spacing="3">
+                    <TextBlock Text="Ordre d'exécution résolu (dépendances Lookup)" Classes="label"/>
+                    <TextBlock Text="{Binding ResolvedOrderText}" TextWrapping="Wrap" Classes="body"/>
                 </StackPanel>
             </Border>
-        </Grid>
 
-        <Border Grid.Row="2" CornerRadius="6" Padding="12" Margin="0,0,0,12" Background="{DynamicResource SystemRegionBrush}">
-            <StackPanel Spacing="2">
-                <TextBlock Text="Ordre d'exécution résolu (dépendances Lookup)" FontWeight="SemiBold" FontSize="12" Opacity="0.7"/>
-                <TextBlock Text="{Binding ResolvedOrderText}" TextWrapping="Wrap"/>
-            </StackPanel>
-        </Border>
+            <!-- Run controls -->
+            <Grid Grid.Row="5" ColumnDefinitions="*,Auto,Auto" Margin="0,0,0,18">
+                <ProgressBar Grid.Column="0" Value="{Binding PercentComplete}" Margin="0,0,16,0" VerticalAlignment="Center"/>
+                <Button Grid.Column="1" Content="Lancer la migration" Command="{Binding RunMigrationCommand}" Classes="primary" Margin="0,0,8,0"/>
+                <Button Grid.Column="2" Content="Annuler" Command="{Binding CancelCommand}" Classes="ghost"/>
+            </Grid>
 
-        <Grid Grid.Row="3" ColumnDefinitions="*,Auto,Auto" Margin="0,0,0,12">
-            <ProgressBar Grid.Column="0" Value="{Binding PercentComplete}" Height="22" Margin="0,0,12,0"/>
-            <Button Grid.Column="1" Content="Lancer" Command="{Binding RunMigrationCommand}" Padding="20,6" Margin="0,0,8,0"/>
-            <Button Grid.Column="2" Content="Annuler" Command="{Binding CancelCommand}" Padding="20,6"/>
+            <!-- Progress + log -->
+            <Grid Grid.Row="6" ColumnDefinitions="*,16,*" MinHeight="230">
+                <Border Grid.Column="0" Classes="card">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="État" Classes="h2"/>
+                        <StackPanel Spacing="3">
+                            <TextBlock Text="PHASE" Classes="label"/>
+                            <TextBlock Text="{Binding Phase}" FontWeight="SemiBold" TextWrapping="Wrap" Classes="body"/>
+                        </StackPanel>
+                        <StackPanel Spacing="3">
+                            <TextBlock Text="ITEM COURANT" Classes="label"/>
+                            <TextBlock Text="{Binding CurrentItem}" TextTrimming="CharacterEllipsis" Classes="body"/>
+                        </StackPanel>
+                        <StackPanel Spacing="3">
+                            <TextBlock Text="RÉSULTAT" Classes="label"/>
+                            <TextBlock Text="{Binding ResultText}" TextWrapping="Wrap" Classes="body"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="2" Classes="card" Padding="0">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Top" Padding="20,16,20,12" BorderBrush="{StaticResource BorderSoft}" BorderThickness="0,0,0,1">
+                            <TextBlock Text="Journal" Classes="h2"/>
+                        </Border>
+                        <ScrollViewer Padding="20,12">
+                            <ItemsControl ItemsSource="{Binding LogLines}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding}" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="12" Foreground="{StaticResource TextDefault}" Margin="0,1"/>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </DockPanel>
+                </Border>
+            </Grid>
         </Grid>
-
-        <Grid Grid.Row="4" ColumnDefinitions="*,16,*">
-            <Border Grid.Column="0" CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource SystemBaseLowColor}" Padding="12">
-                <StackPanel Spacing="6">
-                    <TextBlock Text="Phase" Opacity="0.7"/>
-                    <TextBlock Text="{Binding Phase}" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                    <TextBlock Text="Item courant" Opacity="0.7" Margin="0,8,0,0"/>
-                    <TextBlock Text="{Binding CurrentItem}" TextTrimming="CharacterEllipsis"/>
-                    <TextBlock Text="Résultat" Opacity="0.7" Margin="0,8,0,0"/>
-                    <TextBlock Text="{Binding ResultText}" TextWrapping="Wrap"/>
-                </StackPanel>
-            </Border>
-            <Border Grid.Column="2" CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource SystemBaseLowColor}" Padding="12">
-                <DockPanel>
-                    <TextBlock DockPanel.Dock="Top" Text="Journal" Opacity="0.7" Margin="0,0,0,6"/>
-                    <ScrollViewer>
-                        <ItemsControl ItemsSource="{Binding LogLines}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <TextBlock Text="{Binding}" FontFamily="Consolas, monospace" FontSize="12"/>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </ScrollViewer>
-                </DockPanel>
-            </Border>
-        </Grid>
-    </Grid>
+    </ScrollViewer>
 </UserControl>

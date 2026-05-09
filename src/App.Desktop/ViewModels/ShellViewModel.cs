@@ -3,12 +3,16 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace LINKK.Desktop.ViewModels;
 
+/// <summary>
+/// Shell with three nav tabs (ShareGate-inspired): Connexions → Migration → Historique.
+/// Discovery, Assessment and Mappings are no longer top-level nav targets — they live as
+/// inline panels inside Migration so the user never leaves the migration screen to browse,
+/// analyze or remap. The view-models for those panels are still injected so MigrationView
+/// can compose them.
+/// </summary>
 public partial class ShellViewModel : ViewModelBase
 {
     private readonly ConnectionViewModel _connection;
-    private readonly DiscoveryViewModel _discovery;
-    private readonly AssessmentViewModel _assessment;
-    private readonly MappingsViewModel _mappings;
     private readonly MigrationViewModel _migration;
     private readonly JobHistoryViewModel _history;
 
@@ -20,39 +24,21 @@ public partial class ShellViewModel : ViewModelBase
 
     public ShellViewModel(
         ConnectionViewModel connection,
-        DiscoveryViewModel discovery,
-        AssessmentViewModel assessment,
-        MappingsViewModel mappings,
         MigrationViewModel migration,
         JobHistoryViewModel history)
     {
         _connection = connection;
-        _discovery = discovery;
-        _assessment = assessment;
-        _mappings = mappings;
         _migration = migration;
         _history = history;
 
         _connection.ConnectionsChanged += OnConnectionsChanged;
-        _migration.JobScopeChanged += (_, e) =>
-        {
-            _mappings.SetScope(e.Job, e.SelectedLists);
-            _assessment.SetScope(e.SelectedLists);
-        };
     }
 
     public void Initialize() => GoConnection();
 
     private void OnConnectionsChanged(object? sender, EventArgs e)
     {
-        _discovery.UpdateConnections(_connection.Source, _connection.Target);
-        _assessment.UpdateConnections(_connection.Source, _connection.Target);
-        _mappings.UpdateConnections(_connection.Source, _connection.Target);
         _migration.UpdateConnections(_connection.Source, _connection.Target);
-
-        GoDiscoveryCommand.NotifyCanExecuteChanged();
-        GoAssessmentCommand.NotifyCanExecuteChanged();
-        GoMappingsCommand.NotifyCanExecuteChanged();
         GoMigrationCommand.NotifyCanExecuteChanged();
     }
 
@@ -63,33 +49,13 @@ public partial class ShellViewModel : ViewModelBase
         CurrentPage = _connection;
     }
 
-    [RelayCommand(CanExecute = nameof(CanGoOther))]
-    private void GoDiscovery()
-    {
-        ActiveTab = NavTab.Discovery;
-        CurrentPage = _discovery;
-        _ = _discovery.RefreshAsync();
-    }
-
-    [RelayCommand(CanExecute = nameof(CanGoOther))]
-    private void GoAssessment()
-    {
-        ActiveTab = NavTab.Assessment;
-        CurrentPage = _assessment;
-    }
-
-    [RelayCommand(CanExecute = nameof(CanGoOther))]
-    private void GoMappings()
-    {
-        ActiveTab = NavTab.Mappings;
-        CurrentPage = _mappings;
-    }
-
-    [RelayCommand(CanExecute = nameof(CanGoOther))]
+    [RelayCommand(CanExecute = nameof(CanGoMigration))]
     private void GoMigration()
     {
         ActiveTab = NavTab.Migration;
         CurrentPage = _migration;
+        // Auto-load lists when entering Migration so the user doesn't have to click "Charger".
+        _ = _migration.AutoLoadIfNeededAsync();
     }
 
     [RelayCommand]
@@ -100,16 +66,13 @@ public partial class ShellViewModel : ViewModelBase
         _ = _history.RefreshAsync();
     }
 
-    private bool CanGoOther() =>
+    private bool CanGoMigration() =>
         _connection.Source is not null && _connection.Target is not null;
 }
 
 public enum NavTab
 {
     Connection,
-    Discovery,
-    Assessment,
-    Mappings,
     Migration,
     History,
 }

@@ -7,39 +7,43 @@
              x:Class="LINKK.Desktop.Views.MappingsView"
              x:DataType="vm:MappingsViewModel">
 
-    <DockPanel Margin="32">
-        <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="0,0,0,16">
-            <TextBlock Text="Mappings utilisateurs" FontSize="28" FontWeight="SemiBold"/>
-            <TextBlock Text="{Binding ScopeSummary}" Opacity="0.6" FontSize="12" TextWrapping="Wrap"/>
-            <TextBlock Text="{Binding Status}" Opacity="0.7" TextWrapping="Wrap"/>
-            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
-                <Button Content="Pré-scanner les listes sélectionnées" Command="{Binding ScanCommand}" IsEnabled="{Binding !IsWorking}"/>
-                <Button Content="Auto-résoudre" Command="{Binding AutoResolveCommand}" IsEnabled="{Binding !IsWorking}"/>
-                <Button Content="Recharger" Command="{Binding ReloadCommand}"/>
-                <ProgressBar IsIndeterminate="True" Width="160" IsVisible="{Binding IsWorking}"/>
+    <DockPanel Margin="0,8,0,8">
+        <StackPanel DockPanel.Dock="Top" Spacing="8" Margin="0,0,0,12">
+            <TextBlock Text="{Binding ScopeSummary}" Classes="faint" TextWrapping="Wrap"/>
+            <TextBlock Text="{Binding Status}" Classes="muted" TextWrapping="Wrap"/>
+            <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,4,0,0">
+                <Button Content="Pré-scanner les listes" Command="{Binding ScanCommand}" IsEnabled="{Binding !IsWorking}" Classes="primary"/>
+                <Button Content="Auto-résoudre" Command="{Binding AutoResolveCommand}" IsEnabled="{Binding !IsWorking}" Classes="ghost"/>
+                <Button Content="Recharger" Command="{Binding ReloadCommand}" Classes="ghost"/>
+                <ProgressBar IsIndeterminate="True" Width="160" IsVisible="{Binding IsWorking}" VerticalAlignment="Center"/>
             </StackPanel>
         </StackPanel>
 
-        <Border CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource SystemBaseLowColor}">
+        <Border Classes="card-flat" Padding="0">
             <DockPanel>
-                <Grid DockPanel.Dock="Top" ColumnDefinitions="80,*,*,140,Auto" Margin="12,8" Background="{DynamicResource SystemRegionBrush}">
-                    <TextBlock Grid.Column="0" Text="Type" FontWeight="SemiBold"/>
-                    <TextBlock Grid.Column="1" Text="Source" FontWeight="SemiBold" Margin="8,0,0,0"/>
-                    <TextBlock Grid.Column="2" Text="Cible (modifiable)" FontWeight="SemiBold" Margin="8,0,0,0"/>
-                    <TextBlock Grid.Column="3" Text="Statut" FontWeight="SemiBold"/>
+                <Grid DockPanel.Dock="Top" ColumnDefinitions="80,*,*,140,Auto" Margin="14,10">
+                    <TextBlock Grid.Column="0" Text="Type" Classes="label"/>
+                    <TextBlock Grid.Column="1" Text="Source" Classes="label" Margin="8,0,0,0"/>
+                    <TextBlock Grid.Column="2" Text="Cible (modifiable)" Classes="label" Margin="8,0,0,0"/>
+                    <TextBlock Grid.Column="3" Text="Statut" Classes="label"/>
                     <TextBlock Grid.Column="4" Text="" Width="80"/>
                 </Grid>
+                <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource BorderSoft}"/>
                 <ScrollViewer>
                     <ItemsControl ItemsSource="{Binding Items}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:MappingRowViewModel">
-                                <Grid ColumnDefinitions="80,*,*,140,Auto" Margin="12,4">
-                                    <TextBlock Grid.Column="0" Text="{Binding Type}" Opacity="0.7"/>
-                                    <TextBlock Grid.Column="1" Text="{Binding SourceKey}" Margin="8,0,0,0" TextTrimming="CharacterEllipsis"/>
-                                    <TextBox Grid.Column="2" Text="{Binding TargetKey}" Margin="8,0,8,0" Watermark="upn@target.com"/>
-                                    <TextBlock Grid.Column="3" Text="{Binding Status}"/>
-                                    <Button Grid.Column="4" Content="Sauver" Command="{Binding SaveCommand}"/>
-                                </Grid>
+                                <Border BorderThickness="0,0,0,1" BorderBrush="{StaticResource BorderSoft}" Padding="14,8">
+                                    <Grid ColumnDefinitions="80,*,*,140,Auto">
+                                        <Border Grid.Column="0" Classes="pill neutral" HorizontalAlignment="Left">
+                                            <TextBlock Text="{Binding Type}" FontSize="10" FontWeight="SemiBold"/>
+                                        </Border>
+                                        <TextBlock Grid.Column="1" Text="{Binding SourceKey}" Classes="body" Margin="8,0,0,0" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                        <TextBox Grid.Column="2" Text="{Binding TargetKey}" Margin="8,0,8,0" Watermark="upn@target.com"/>
+                                        <TextBlock Grid.Column="3" Text="{Binding Status}" Classes="muted" VerticalAlignment="Center"/>
+                                        <Button Grid.Column="4" Content="Sauver" Command="{Binding SaveCommand}" Classes="ghost"/>
+                                    </Grid>
+                                </Border>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>

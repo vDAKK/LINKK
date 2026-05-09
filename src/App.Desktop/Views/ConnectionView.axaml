@@ -4,7 +4,7 @@
              xmlns:v="using:LINKK.Desktop.Views"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-             mc:Ignorable="d" d:DesignWidth="1100" d:DesignHeight="600"
+             mc:Ignorable="d" d:DesignWidth="1100" d:DesignHeight="720"
              x:Class="LINKK.Desktop.Views.ConnectionView"
              x:DataType="vm:ConnectionViewModel">
 
@@ -13,88 +13,140 @@
     </Design.DataContext>
 
     <ScrollViewer>
-        <StackPanel Margin="32" Spacing="24" MaxWidth="900" HorizontalAlignment="Center">
-            <TextBlock Text="Connexions" FontSize="28" FontWeight="SemiBold"/>
-            <TextBlock TextWrapping="Wrap" Opacity="0.7"
-                       Text="Saisis l'URL d'un site SharePoint Online source et cible, puis clique sur Connecter. Un navigateur s'ouvre pour la connexion Microsoft (auth déléguée via PnP Management Shell). Au premier login sur un tenant, un consentement admin peut être demandé — c'est normal et identique à ShareGate."/>
+        <StackPanel Margin="48,40,48,40" Spacing="24" MaxWidth="1100" HorizontalAlignment="Stretch">
 
+            <!-- Page header -->
+            <StackPanel Spacing="6">
+                <TextBlock Text="Connexions" Classes="h1"/>
+                <TextBlock TextWrapping="Wrap" Classes="muted" MaxWidth="780"
+                           Text="Saisis l'URL d'un site SharePoint Online source et cible. Un navigateur s'ouvre pour la connexion Microsoft (auth déléguée via PnP Management Shell). Au premier login sur un tenant, un consentement admin peut être demandé."/>
+            </StackPanel>
+
+            <!-- Source / Target side by side -->
             <Grid ColumnDefinitions="*,24,*">
                 <!-- Source -->
-                <Border Grid.Column="0" CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource SystemBaseLowColor}" Padding="20">
-                    <StackPanel Spacing="12">
-                        <TextBlock Text="SOURCE" FontWeight="Bold" Opacity="0.7"/>
-                        <TextBlock Text="Site URL"/>
-                        <TextBox Watermark="https://contoso.sharepoint.com/sites/source" Text="{Binding SourceSiteUrl}"/>
-                        <Button Content="Connecter (source)" Command="{Binding ConnectSourceCommand}"
+                <Border Grid.Column="0" Classes="card">
+                    <StackPanel Spacing="14">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Grid.Column="0" Text="SOURCE" Classes="label" VerticalAlignment="Center"/>
+                            <Border Grid.Column="1" Classes="pill"
+                                    Classes.success="{Binding SourceConnected}"
+                                    Classes.danger="{Binding !SourceConnected}">
+                                <TextBlock FontSize="11" FontWeight="SemiBold"
+                                           Text="{Binding SourceConnected, Converter={x:Static v:BoolToBrushConverter.LabelInstance}}"
+                                           Foreground="{Binding SourceConnected, Converter={x:Static v:BoolToBrushConverter.Instance}}"/>
+                            </Border>
+                        </Grid>
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="URL du site" Classes="label"/>
+                            <TextBox Watermark="https://contoso.sharepoint.com/sites/source" Text="{Binding SourceSiteUrl}"/>
+                        </StackPanel>
+
+                        <Button Content="Connecter" Command="{Binding ConnectSourceCommand}"
                                 IsEnabled="{Binding !SourceConnecting}"
-                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                Padding="0,8"/>
-                        <TextBlock Text="{Binding SourceStatus}" TextWrapping="Wrap"
-                                   Foreground="{Binding SourceConnected, Converter={x:Static v:BoolToBrushConverter.Instance}}"/>
+                                Classes="primary"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
+
+                        <Border Classes="surface" IsVisible="{Binding SourceStatus, Converter={x:Static v:BoolToBrushConverter.NotEmptyInstance}}">
+                            <TextBlock Text="{Binding SourceStatus}" TextWrapping="Wrap" FontSize="12"
+                                       Foreground="{Binding SourceConnected, Converter={x:Static v:BoolToBrushConverter.Instance}}"/>
+                        </Border>
+
                         <Button Content="Enregistrer l'app dans le tenant (admin)"
                                 Command="{Binding RegisterSourceAppCommand}"
+                                Classes="warning"
                                 HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                IsVisible="{Binding SourceNeedsConsent}"
-                                Background="#FFF3CD" Foreground="#664D03" Padding="0,8"/>
-                        <Expander Header="Options avancées" Margin="0,4,0,0">
-                            <StackPanel Spacing="8" Margin="0,8,0,0">
-                                <TextBlock Text="Tenant ID" Opacity="0.7" FontSize="12"/>
-                                <TextBox Text="{Binding SourceTenantId}"/>
-                                <TextBlock Text="Laisse 'common' pour laisser MSAL résoudre le tenant depuis ton login."
-                                           Opacity="0.55" FontSize="11" TextWrapping="Wrap"/>
-                                <TextBlock Text="Client ID (app Entra utilisée pour l'auth)" Opacity="0.7" FontSize="12" Margin="0,8,0,0"/>
-                                <TextBox Text="{Binding SourceClientId}"/>
-                                <TextBlock Text="Par défaut : PnP Management Shell. Si l'app n'est pas encore consentie sur ton tenant, utilise le bouton ci-dessous (admin requis) ou exécute Register-PnPManagementShellAccess en PowerShell."
-                                           Opacity="0.55" FontSize="11" TextWrapping="Wrap"/>
+                                IsVisible="{Binding SourceNeedsConsent}"/>
+
+                        <Expander Header="Options avancées" Padding="14,4">
+                            <StackPanel Spacing="10" Margin="0,8,0,4">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Tenant ID" Classes="label"/>
+                                    <TextBox Text="{Binding SourceTenantId}"/>
+                                    <TextBlock Classes="faint" TextWrapping="Wrap"
+                                               Text="Laisse 'common' pour laisser MSAL résoudre le tenant depuis ton login."/>
+                                </StackPanel>
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Client ID (app Entra)" Classes="label"/>
+                                    <TextBox Text="{Binding SourceClientId}"/>
+                                    <TextBlock Classes="faint" TextWrapping="Wrap"
+                                               Text="Par défaut : PnP Management Shell. Si l'app n'est pas consentie, utilise le bouton ci-dessous."/>
+                                </StackPanel>
                                 <Button Content="Enregistrer l'app dans le tenant (admin)"
                                         Command="{Binding RegisterSourceAppCommand}"
-                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                        Margin="0,8,0,0" Padding="0,6"/>
+                                        Classes="ghost"
+                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
                             </StackPanel>
                         </Expander>
                     </StackPanel>
                 </Border>
 
                 <!-- Target -->
-                <Border Grid.Column="2" CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource SystemBaseLowColor}" Padding="20">
-                    <StackPanel Spacing="12">
-                        <TextBlock Text="CIBLE" FontWeight="Bold" Opacity="0.7"/>
-                        <TextBlock Text="Site URL"/>
-                        <TextBox Watermark="https://contoso.sharepoint.com/sites/target" Text="{Binding TargetSiteUrl}"/>
-                        <Button Content="Connecter (cible)" Command="{Binding ConnectTargetCommand}"
+                <Border Grid.Column="2" Classes="card">
+                    <StackPanel Spacing="14">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Grid.Column="0" Text="CIBLE" Classes="label" VerticalAlignment="Center"/>
+                            <Border Grid.Column="1" Classes="pill"
+                                    Classes.success="{Binding TargetConnected}"
+                                    Classes.danger="{Binding !TargetConnected}">
+                                <TextBlock FontSize="11" FontWeight="SemiBold"
+                                           Text="{Binding TargetConnected, Converter={x:Static v:BoolToBrushConverter.LabelInstance}}"
+                                           Foreground="{Binding TargetConnected, Converter={x:Static v:BoolToBrushConverter.Instance}}"/>
+                            </Border>
+                        </Grid>
+
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="URL du site" Classes="label"/>
+                            <TextBox Watermark="https://contoso.sharepoint.com/sites/target" Text="{Binding TargetSiteUrl}"/>
+                        </StackPanel>
+
+                        <Button Content="Connecter" Command="{Binding ConnectTargetCommand}"
                                 IsEnabled="{Binding !TargetConnecting}"
-                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                Padding="0,8"/>
-                        <TextBlock Text="{Binding TargetStatus}" TextWrapping="Wrap"
-                                   Foreground="{Binding TargetConnected, Converter={x:Static v:BoolToBrushConverter.Instance}}"/>
+                                Classes="primary"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
+
+                        <Border Classes="surface" IsVisible="{Binding TargetStatus, Converter={x:Static v:BoolToBrushConverter.NotEmptyInstance}}">
+                            <TextBlock Text="{Binding TargetStatus}" TextWrapping="Wrap" FontSize="12"
+                                       Foreground="{Binding TargetConnected, Converter={x:Static v:BoolToBrushConverter.Instance}}"/>
+                        </Border>
+
                         <Button Content="Enregistrer l'app dans le tenant (admin)"
                                 Command="{Binding RegisterTargetAppCommand}"
+                                Classes="warning"
                                 HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                IsVisible="{Binding TargetNeedsConsent}"
-                                Background="#FFF3CD" Foreground="#664D03" Padding="0,8"/>
-                        <Expander Header="Options avancées" Margin="0,4,0,0">
-                            <StackPanel Spacing="8" Margin="0,8,0,0">
-                                <TextBlock Text="Tenant ID" Opacity="0.7" FontSize="12"/>
-                                <TextBox Text="{Binding TargetTenantId}"/>
-                                <TextBlock Text="Laisse 'common' pour laisser MSAL résoudre le tenant depuis ton login."
-                                           Opacity="0.55" FontSize="11" TextWrapping="Wrap"/>
-                                <TextBlock Text="Client ID (app Entra utilisée pour l'auth)" Opacity="0.7" FontSize="12" Margin="0,8,0,0"/>
-                                <TextBox Text="{Binding TargetClientId}"/>
-                                <TextBlock Text="Par défaut : PnP Management Shell. Pour cross-tenant, le même ClientId fonctionne si l'app est consentie sur les deux tenants."
-                                           Opacity="0.55" FontSize="11" TextWrapping="Wrap"/>
+                                IsVisible="{Binding TargetNeedsConsent}"/>
+
+                        <Expander Header="Options avancées" Padding="14,4">
+                            <StackPanel Spacing="10" Margin="0,8,0,4">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Tenant ID" Classes="label"/>
+                                    <TextBox Text="{Binding TargetTenantId}"/>
+                                    <TextBlock Classes="faint" TextWrapping="Wrap"
+                                               Text="Laisse 'common' pour laisser MSAL résoudre le tenant depuis ton login."/>
+                                </StackPanel>
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Client ID (app Entra)" Classes="label"/>
+                                    <TextBox Text="{Binding TargetClientId}"/>
+                                    <TextBlock Classes="faint" TextWrapping="Wrap"
+                                               Text="Pour cross-tenant, le même ClientId fonctionne s'il est consenti sur les deux tenants."/>
+                                </StackPanel>
                                 <Button Content="Enregistrer l'app dans le tenant (admin)"
                                         Command="{Binding RegisterTargetAppCommand}"
-                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                        Margin="0,8,0,0" Padding="0,6"/>
+                                        Classes="ghost"
+                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
                             </StackPanel>
                         </Expander>
                     </StackPanel>
                 </Border>
             </Grid>
 
-            <Border CornerRadius="6" Padding="16" Background="{DynamicResource SystemRegionBrush}">
-                <TextBlock TextWrapping="Wrap"
-                           Text="Une fois les deux sites connectés (textes en vert), tu peux passer à Discovery, Assessment, Mappings et Migration."/>
+            <!-- Helper -->
+            <Border Classes="surface">
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                    <TextBlock Text="ⓘ" FontSize="14" Foreground="{StaticResource BrandPrimary}" VerticalAlignment="Center"/>
+                    <TextBlock TextWrapping="Wrap" FontSize="13" Classes="muted"
+                               Text="Une fois les deux sites connectés, ouvre l'onglet Migration pour choisir et lancer le transfert."/>
+                </StackPanel>
             </Border>
         </StackPanel>
     </ScrollViewer>

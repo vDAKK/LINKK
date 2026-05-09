@@ -2,13 +2,237 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="LINKK.Desktop.App"
              xmlns:local="using:LINKK.Desktop"
-             RequestedThemeVariant="Default">
+             RequestedThemeVariant="Light">
 
     <Application.DataTemplates>
         <local:ViewLocator/>
     </Application.DataTemplates>
 
+    <Application.Resources>
+        <ResourceDictionary>
+            <!-- Brand palette -->
+            <SolidColorBrush x:Key="BrandPrimary" Color="#2563EB"/>
+            <SolidColorBrush x:Key="BrandPrimaryHover" Color="#1D4ED8"/>
+            <SolidColorBrush x:Key="BrandPrimaryPressed" Color="#1E40AF"/>
+            <SolidColorBrush x:Key="BrandSubtle" Color="#EFF6FF"/>
+            <SolidColorBrush x:Key="BrandSubtleBorder" Color="#BFDBFE"/>
+
+            <!-- Semantic -->
+            <SolidColorBrush x:Key="SuccessFg" Color="#16A34A"/>
+            <SolidColorBrush x:Key="SuccessBg" Color="#DCFCE7"/>
+            <SolidColorBrush x:Key="DangerFg" Color="#DC2626"/>
+            <SolidColorBrush x:Key="DangerBg" Color="#FEE2E2"/>
+            <SolidColorBrush x:Key="WarnFg" Color="#B45309"/>
+            <SolidColorBrush x:Key="WarnBg" Color="#FEF3C7"/>
+            <SolidColorBrush x:Key="NeutralFg" Color="#374151"/>
+            <SolidColorBrush x:Key="NeutralBg" Color="#F3F4F6"/>
+
+            <!-- Surfaces -->
+            <SolidColorBrush x:Key="AppBg" Color="#F8FAFC"/>
+            <SolidColorBrush x:Key="CardBg" Color="#FFFFFF"/>
+            <SolidColorBrush x:Key="SubtleSurface" Color="#F9FAFB"/>
+            <SolidColorBrush x:Key="BorderSoft" Color="#E5E7EB"/>
+            <SolidColorBrush x:Key="BorderStrong" Color="#D1D5DB"/>
+
+            <!-- Text -->
+            <SolidColorBrush x:Key="TextStrong" Color="#0F172A"/>
+            <SolidColorBrush x:Key="TextDefault" Color="#1F2937"/>
+            <SolidColorBrush x:Key="TextMuted" Color="#6B7280"/>
+            <SolidColorBrush x:Key="TextFaint" Color="#9CA3AF"/>
+
+            <!-- Sidebar -->
+            <SolidColorBrush x:Key="SidebarBg" Color="#0F172A"/>
+            <SolidColorBrush x:Key="SidebarText" Color="#94A3B8"/>
+            <SolidColorBrush x:Key="SidebarActiveBg" Color="#1E293B"/>
+            <SolidColorBrush x:Key="SidebarActiveText" Color="#FFFFFF"/>
+            <SolidColorBrush x:Key="SidebarBrandText" Color="#E2E8F0"/>
+        </ResourceDictionary>
+    </Application.Resources>
+
     <Application.Styles>
-        <FluentTheme />
+        <FluentTheme/>
+
+        <!-- ===== Typography ===== -->
+        <Style Selector="TextBlock.h1">
+            <Setter Property="FontSize" Value="26"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{StaticResource TextStrong}"/>
+        </Style>
+        <Style Selector="TextBlock.h2">
+            <Setter Property="FontSize" Value="16"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{StaticResource TextStrong}"/>
+        </Style>
+        <Style Selector="TextBlock.label">
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Foreground" Value="{StaticResource TextMuted}"/>
+        </Style>
+        <Style Selector="TextBlock.body">
+            <Setter Property="Foreground" Value="{StaticResource TextDefault}"/>
+        </Style>
+        <Style Selector="TextBlock.muted">
+            <Setter Property="Foreground" Value="{StaticResource TextMuted}"/>
+            <Setter Property="FontSize" Value="13"/>
+        </Style>
+        <Style Selector="TextBlock.faint">
+            <Setter Property="Foreground" Value="{StaticResource TextFaint}"/>
+            <Setter Property="FontSize" Value="12"/>
+        </Style>
+
+        <!-- ===== Card ===== -->
+        <Style Selector="Border.card">
+            <Setter Property="Background" Value="{StaticResource CardBg}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderSoft}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Padding" Value="20"/>
+            <Setter Property="BoxShadow" Value="0 1 2 0 #14000000"/>
+        </Style>
+        <Style Selector="Border.card-flat">
+            <Setter Property="Background" Value="{StaticResource CardBg}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderSoft}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Padding" Value="16"/>
+        </Style>
+        <Style Selector="Border.surface">
+            <Setter Property="Background" Value="{StaticResource SubtleSurface}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderSoft}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="12"/>
+        </Style>
+
+        <!-- ===== Status pill ===== -->
+        <Style Selector="Border.pill">
+            <Setter Property="CornerRadius" Value="999"/>
+            <Setter Property="Padding" Value="10,3"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="Border.pill.success">
+            <Setter Property="Background" Value="{StaticResource SuccessBg}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource SuccessFg}"/>
+        </Style>
+        <Style Selector="Border.pill.danger">
+            <Setter Property="Background" Value="{StaticResource DangerBg}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource DangerFg}"/>
+        </Style>
+        <Style Selector="Border.pill.warn">
+            <Setter Property="Background" Value="{StaticResource WarnBg}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource WarnFg}"/>
+        </Style>
+        <Style Selector="Border.pill.neutral">
+            <Setter Property="Background" Value="{StaticResource NeutralBg}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderStrong}"/>
+        </Style>
+
+        <!-- ===== Buttons ===== -->
+        <Style Selector="Button.primary">
+            <Setter Property="Background" Value="{StaticResource BrandPrimary}"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Padding" Value="18,9"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="BorderThickness" Value="0"/>
+        </Style>
+        <Style Selector="Button.primary:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource BrandPrimaryHover}"/>
+        </Style>
+        <Style Selector="Button.primary:pressed /template/ ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource BrandPrimaryPressed}"/>
+        </Style>
+        <Style Selector="Button.primary:disabled /template/ ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource BorderStrong}"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Opacity" Value="0.7"/>
+        </Style>
+
+        <Style Selector="Button.ghost">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{StaticResource TextDefault}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderStrong}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="14,8"/>
+            <Setter Property="CornerRadius" Value="6"/>
+        </Style>
+        <Style Selector="Button.ghost:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource SubtleSurface}"/>
+        </Style>
+
+        <Style Selector="Button.danger">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{StaticResource DangerFg}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource DangerFg}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="14,8"/>
+            <Setter Property="CornerRadius" Value="6"/>
+        </Style>
+        <Style Selector="Button.danger:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource DangerBg}"/>
+        </Style>
+
+        <Style Selector="Button.warning">
+            <Setter Property="Background" Value="{StaticResource WarnBg}"/>
+            <Setter Property="Foreground" Value="{StaticResource WarnFg}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource WarnFg}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="14,8"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+
+        <!-- ===== Sidebar nav buttons ===== -->
+        <Style Selector="Button.nav">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{StaticResource SidebarText}"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Left"/>
+            <Setter Property="Padding" Value="16,11"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="FontSize" Value="14"/>
+        </Style>
+        <Style Selector="Button.nav:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource SidebarActiveBg}"/>
+            <Setter Property="Foreground" Value="{StaticResource SidebarActiveText}"/>
+        </Style>
+        <Style Selector="Button.nav.active /template/ ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource SidebarActiveBg}"/>
+            <Setter Property="Foreground" Value="{StaticResource SidebarActiveText}"/>
+        </Style>
+        <Style Selector="Button.nav.active">
+            <Setter Property="Foreground" Value="{StaticResource SidebarActiveText}"/>
+        </Style>
+
+        <!-- ===== Inputs ===== -->
+        <Style Selector="TextBox">
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Padding" Value="10,8"/>
+        </Style>
+        <Style Selector="ComboBox">
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Padding" Value="10,6"/>
+        </Style>
+        <Style Selector="NumericUpDown">
+            <Setter Property="CornerRadius" Value="6"/>
+        </Style>
+
+        <!-- ===== Expander ===== -->
+        <Style Selector="Expander">
+            <Setter Property="BorderBrush" Value="{StaticResource BorderSoft}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Padding" Value="4"/>
+            <Setter Property="Background" Value="{StaticResource CardBg}"/>
+        </Style>
+
+        <!-- ===== ProgressBar ===== -->
+        <Style Selector="ProgressBar">
+            <Setter Property="Foreground" Value="{StaticResource BrandPrimary}"/>
+            <Setter Property="Height" Value="8"/>
+            <Setter Property="CornerRadius" Value="999"/>
+        </Style>
     </Application.Styles>
 </Application>

@@ -4,54 +4,62 @@
         xmlns:v="using:LINKK.Desktop.Views"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        mc:Ignorable="d" d:DesignWidth="1100" d:DesignHeight="720"
+        mc:Ignorable="d" d:DesignWidth="1280" d:DesignHeight="800"
         x:Class="LINKK.Desktop.Views.MainWindow"
         x:DataType="vm:ShellViewModel"
-        Width="1100" Height="720"
+        Width="1280" Height="800"
+        MinWidth="1080" MinHeight="640"
+        Background="{StaticResource AppBg}"
         Title="LINKK">
 
-    <DockPanel>
+    <Grid ColumnDefinitions="240,*">
 
-        <Border DockPanel.Dock="Top" Padding="20,12" Background="{DynamicResource SystemAccentColor}" Opacity="0.92">
+        <!-- Sidebar -->
+        <Border Grid.Column="0" Background="{StaticResource SidebarBg}">
             <DockPanel>
-                <TextBlock Text="LINKK" FontSize="22" FontWeight="Bold" Foreground="White" VerticalAlignment="Center"/>
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-                    <Button Content="1. Connexions" Command="{Binding GoConnectionCommand}"
-                            Classes="navtab"
-                            Classes.active="{Binding ActiveTab, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Connection}"/>
-                    <Button Content="2. Discovery" Command="{Binding GoDiscoveryCommand}"
-                            Classes="navtab"
-                            Classes.active="{Binding ActiveTab, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Discovery}"/>
-                    <Button Content="3. Assessment" Command="{Binding GoAssessmentCommand}"
-                            Classes="navtab"
-                            Classes.active="{Binding ActiveTab, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Assessment}"/>
-                    <Button Content="4. Mappings" Command="{Binding GoMappingsCommand}"
-                            Classes="navtab"
-                            Classes.active="{Binding ActiveTab, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Mappings}"/>
-                    <Button Content="5. Migration" Command="{Binding GoMigrationCommand}"
-                            Classes="navtab"
-                            Classes.active="{Binding ActiveTab, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Migration}"/>
-                    <Button Content="6. Historique" Command="{Binding GoHistoryCommand}"
-                            Classes="navtab"
-                            Classes.active="{Binding ActiveTab, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=History}"/>
+                <!-- Brand -->
+                <StackPanel DockPanel.Dock="Top" Margin="20,24,20,28" Spacing="2">
+                    <TextBlock Text="LINKK" FontSize="22" FontWeight="Bold" Foreground="{StaticResource SidebarActiveText}"/>
+                    <TextBlock Text="SharePoint migration" FontSize="11" Foreground="{StaticResource SidebarText}" Opacity="0.85"/>
+                </StackPanel>
+
+                <!-- Footer (build / version) -->
+                <StackPanel DockPanel.Dock="Bottom" Margin="20,0,20,20" Spacing="2">
+                    <Border Height="1" Background="{StaticResource SidebarActiveBg}" Margin="0,0,0,12"/>
+                    <TextBlock Text="v0.5 · Phase 5" FontSize="11" Foreground="{StaticResource SidebarText}" Opacity="0.7"/>
+                </StackPanel>
+
+                <!-- Nav -->
+                <StackPanel Margin="12,0,12,0" Spacing="3">
+                    <Button Command="{Binding GoConnectionCommand}"
+                            Classes="nav"
+                            Classes.active="{Binding ActiveTab, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Connection}">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <TextBlock Text="🔗" FontSize="14"/>
+                            <TextBlock Text="Connexions" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Command="{Binding GoMigrationCommand}"
+                            Classes="nav"
+                            Classes.active="{Binding ActiveTab, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Migration}">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <TextBlock Text="↗" FontSize="16"/>
+                            <TextBlock Text="Migration" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Command="{Binding GoHistoryCommand}"
+                            Classes="nav"
+                            Classes.active="{Binding ActiveTab, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=History}">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <TextBlock Text="◷" FontSize="14"/>
+                            <TextBlock Text="Historique" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
             </DockPanel>
         </Border>
 
-        <ContentControl Margin="0" Content="{Binding CurrentPage}"/>
-    </DockPanel>
-
-    <Window.Styles>
-        <Style Selector="Button.navtab">
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Foreground" Value="White"/>
-            <Setter Property="Padding" Value="14,6"/>
-            <Setter Property="CornerRadius" Value="4"/>
-        </Style>
-        <Style Selector="Button.navtab.active">
-            <Setter Property="Background" Value="White"/>
-            <Setter Property="Foreground" Value="{DynamicResource SystemAccentColor}"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-        </Style>
-    </Window.Styles>
+        <!-- Content -->
+        <ContentControl Grid.Column="1" Content="{Binding CurrentPage}"/>
+    </Grid>
 </Window>
