@@ -18,15 +18,22 @@ public partial class MigrationViewModel : ViewModelBase
     private readonly IMultiListCopyService _multiListCopy;
     private readonly IPermissionsCopyService _permissions;
     private readonly IJobStore _jobStore;
+    private readonly AssessmentViewModel _assessment;
+    private readonly MappingsViewModel _mappingsVm;
     private readonly ILogger<MigrationViewModel> _logger;
 
     private TenantConnection? _source;
     private TenantConnection? _target;
     private CancellationTokenSource? _cts;
     private Job? _activeJob;
+    private bool _hasAutoLoadedForCurrentSource;
+
+    public AssessmentViewModel Assessment => _assessment;
+    public MappingsViewModel Mappings => _mappingsVm;
 
     [ObservableProperty] private bool _isLoadingLists;
     [ObservableProperty] private bool _isMigrating;
+    [ObservableProperty] private bool _copyItems = true;
     [ObservableProperty] private bool _preserveVersions = true;
     [ObservableProperty] private bool _copyListPermissions = true;
     [ObservableProperty] private bool _copyItemPermissions;
@@ -45,14 +52,14 @@ public partial class MigrationViewModel : ViewModelBase
     public ObservableCollection<string> LogLines { get; } = [];
     public IReadOnlyList<string> ConflictPolicies { get; } = ["Skip", "Overwrite", "Rename"];
 
-    public event EventHandler<JobScopeChangedEventArgs>? JobScopeChanged;
-
     public MigrationViewModel(
         IDiscoveryService discovery,
         IListCopyService listCopy,
         IMultiListCopyService multiListCopy,
         IPermissionsCopyService permissions,
         IJobStore jobStore,
+        AssessmentViewModel assessment,
+        MappingsViewModel mappings,
         ILogger<MigrationViewModel> logger)
     {
         _discovery = discovery;
@@ -60,17 +67,49 @@ public partial class MigrationViewModel : ViewModelBase
         _multiListCopy = multiListCopy;
         _permissions = permissions;
         _jobStore = jobStore;
+        _assessment = assessment;
+        _mappingsVm = mappings;
         _logger = logger;
     }
 
     public void UpdateConnections(TenantConnection? source, TenantConnection? target)
     {
+        var sourceChanged = !ReferenceEquals(_source, source);
         _source = source;
         _target = target;
         SourceTag = source is null ? "(no source)" : source.SiteUrl.ToString();
         TargetTag = target is null ? "(no target)" : target.SiteUrl.ToString();
+        // Push to embedded panels so the user can analyze/remap inline.
+        _assessment.UpdateConnections(source, target);
+        _mappingsVm.UpdateConnections(source, target);
+        if (sourceChanged)
+        {
+            // Drop stale list selection when source changes; otherwise checkboxes from
+            // a previous source can survive into a new connection and trigger ghost jobs.
+            foreach (var prev in SourceLists)
+            {
+                prev.PropertyChanged -= OnSelectableChanged;
+            }
+            SourceLists.Clear();
+            _hasAutoLoadedForCurrentSource = false;
+        }
         RunMigrationCommand.NotifyCanExecuteChanged();
         LoadSourceListsCommand.NotifyCanExecuteChanged();
+    }
+
+    /// <summary>
+    /// Called by the shell when the user enters the Migration tab. Loads source lists
+    /// once per (source) connection so the user lands on a populated screen rather than
+    /// having to hunt for a "Charger" button — the ShareGate-style behavior.
+    /// </summary>
+    public async Task AutoLoadIfNeededAsync()
+    {
+        if (_hasAutoLoadedForCurrentSource || _source is null || IsLoadingLists)
+        {
+            return;
+        }
+        _hasAutoLoadedForCurrentSource = true;
+        await LoadSourceListsAsync().ConfigureAwait(true);
     }
 
     public IReadOnlyList<SelectableListItemViewModel> SelectedItems =>
@@ -137,7 +176,15 @@ public partial class MigrationViewModel : ViewModelBase
                 State = JobState.Created,
             };
             await _jobStore.SaveJobAsync(_activeJob, CancellationToken.None).ConfigureAwait(true);
-            JobScopeChanged?.Invoke(this, new JobScopeChangedEventArgs(_activeJob, firstSelected, selected.Select(s => s.Item).ToList()));
+            // Push the new scope to the embedded panels so "Analyser" and "Mappings"
+            // operate on whatever the user currently has checked.
+            var scope = selected.Select(s => s.Item).ToList();
+            _assessment.SetScope(scope);
+            _mappingsVm.SetScope(_activeJob, scope);
+        }
+        else
+        {
+            _assessment.SetScope([]);
         }
 
         await ComputeResolvedOrderAsync(selected).ConfigureAwait(true);
@@ -194,6 +241,7 @@ public partial class MigrationViewModel : ViewModelBase
 
         var options = new ListCopyOptions
         {
+            CopyItems = CopyItems,
             PreserveVersions = PreserveVersions,
             OnConflict = policy,
             MaxItems = MaxItems,
@@ -273,6 +321,14 @@ public partial class MigrationViewModel : ViewModelBase
         var result = await _listCopy.CopyListAsync(
             job, selectable.Item.ListId!.Value, options, progress, _cts!.Token).ConfigureAwait(true);
         AppendLog($"Items copied: {result.ItemsCopied}, failed: {result.ItemsFailed}, skipped: {result.ItemsSkipped}, duration: {result.Duration:g}");
+        if (result.ColumnFormattersCopied > 0 || result.ViewsCopied > 0)
+        {
+            AppendLog($"Schema extras: {result.ColumnFormattersCopied} column formatter(s), {result.ViewsCopied} view(s) replayed.");
+        }
+        if (!string.IsNullOrEmpty(result.PowerAppsNote))
+        {
+            AppendLog($"⚠ Power Apps : {result.PowerAppsNote}");
+        }
         foreach (var err in result.Errors.Take(10))
         {
             AppendLog($"  ! {err}");
@@ -352,8 +408,13 @@ public partial class MigrationViewModel : ViewModelBase
                     continue;
                 }
 
-                if (CopyListPermissions && s.HasUniqueRoleAssignments)
+                if (CopyListPermissions)
                 {
+                    // Don't gate on s.HasUniqueRoleAssignments here: PnP.Core 1.13 sometimes
+                    // fails to hydrate that flag during discovery, so the gate would silently
+                    // skip lists that actually do have unique permissions. CopyListPermissionsAsync
+                    // re-checks the property server-side per-list and short-circuits when there's
+                    // nothing to copy.
                     var lp = await _permissions.CopyListPermissionsAsync(job.Source, srcId, job.Target, targetId, cancellationToken).ConfigureAwait(true);
                     AppendLog($"List '{s.Title}' role assignments: copied={lp.RoleAssignmentsCopied}, unresolved={lp.PrincipalsUnresolved}");
                 }
@@ -402,5 +463,3 @@ public partial class MigrationViewModel : ViewModelBase
         LoadSourceListsCommand.NotifyCanExecuteChanged();
     }
 }
-
-public sealed record JobScopeChangedEventArgs(Job Job, DiscoveredItem? PrimaryList, IReadOnlyList<DiscoveredItem> SelectedLists);

@@ -42,24 +42,57 @@ public sealed class DiscoveryService : IDiscoveryService
         // so we don't fight the SDK on a purely cosmetic field.
         var siteRoot = connection.SiteUrl.GetLeftPart(UriPartial.Path).TrimEnd('/');
 
+        // PnP.Core 1.13's QueryProperties visitor occasionally fails to hydrate certain
+        // properties on individual collection items even after a successful LoadAsync —
+        // touching such a property throws "Property X was not yet loaded". Read each
+        // field defensively so a single mis-hydrated list cannot abort the whole
+        // discovery pass; instead it lands in the UI with sensible defaults and a log line.
         var items = new List<DiscoveredItem>();
-        foreach (var list in ctx.Web.Lists.AsEnumerable().Where(l => !l.Hidden))
+        foreach (var list in ctx.Web.Lists.AsEnumerable())
         {
-            var isLibrary = list.TemplateType == ListTemplateType.DocumentLibrary;
+            if (SafeRead(() => list.Hidden, defaultValue: false, "Hidden"))
+            {
+                continue;
+            }
+
+            var id = SafeRead(() => (Guid?)list.Id, defaultValue: null, "Id");
+            var title = SafeRead(() => list.Title, defaultValue: id is { } g ? $"(list {g:D})" : "(unnamed)", "Title");
+            var template = SafeRead(() => list.TemplateType, ListTemplateType.GenericList, "TemplateType");
+            var itemCount = SafeRead(() => (int?)list.ItemCount, defaultValue: null, "ItemCount");
+            var hasUnique = SafeRead(() => list.HasUniqueRoleAssignments, defaultValue: false, "HasUniqueRoleAssignments");
+
+            var isLibrary = template == ListTemplateType.DocumentLibrary;
             items.Add(new DiscoveredItem
             {
-                Title = list.Title,
-                Url = $"{siteRoot}/{(isLibrary ? "" : "Lists/")}{Uri.EscapeDataString(list.Title)}",
+                Title = title,
+                Url = $"{siteRoot}/{(isLibrary ? "" : "Lists/")}{Uri.EscapeDataString(title)}",
                 Kind = isLibrary ? DiscoveredItemKind.Library : DiscoveredItemKind.List,
-                ListId = list.Id,
-                ItemCount = list.ItemCount,
-                Template = list.TemplateType.ToString(),
-                HasUniqueRoleAssignments = list.HasUniqueRoleAssignments,
+                ListId = id,
+                ItemCount = itemCount,
+                Template = template.ToString(),
+                HasUniqueRoleAssignments = hasUnique,
             });
         }
 
         return items.OrderBy(i => i.Title, StringComparer.OrdinalIgnoreCase).ToList();
     }
+
+    private T SafeRead<T>(Func<T> getter, T defaultValue, string propertyName)
+    {
+        try
+        {
+            return getter();
+        }
+        catch (Exception ex) when (IsPropertyNotLoaded(ex))
+        {
+            _logger.LogDebug(ex, "PnP property {Property} not hydrated; using default", propertyName);
+            return defaultValue;
+        }
+    }
+
+    private static bool IsPropertyNotLoaded(Exception ex) =>
+        (ex.Message?.Contains("not yet loaded", StringComparison.OrdinalIgnoreCase) ?? false)
+        || string.Equals(ex.GetType().Name, "ClientException", StringComparison.Ordinal);
 
     public async Task<IReadOnlyList<DiscoveredItem>> EnumerateSchemaAsync(TenantConnection connection, CancellationToken cancellationToken)
     {

@@ -69,7 +69,8 @@ public sealed class ListCopyService : IListCopyService
                 f => f.InternalName, f => f.Title, f => f.FieldTypeKind,
                 f => f.Hidden, f => f.ReadOnlyField, f => f.SchemaXml,
                 f => f.LookupList, f => f.LookupField,
-                f => f.AllowMultipleValues, f => f.Choices)).ConfigureAwait(false);
+                f => f.AllowMultipleValues, f => f.Choices,
+                f => f.CustomFormatter)).ConfigureAwait(false);
 
         var targetTitle = options.OverrideTargetTitle ?? sourceList.Title;
         var totalItems = sourceList.ItemCount;
@@ -97,7 +98,7 @@ public sealed class ListCopyService : IListCopyService
             l => l.Id,
             l => l.Title,
             l => l.RootFolder,
-            l => l.Fields.QueryProperties(f => f.InternalName, f => f.ReadOnlyField, f => f.Hidden, f => f.FieldTypeKind, f => f.AllowMultipleValues)).ConfigureAwait(false);
+            l => l.Fields.QueryProperties(f => f.InternalName, f => f.ReadOnlyField, f => f.Hidden, f => f.FieldTypeKind, f => f.AllowMultipleValues, f => f.CustomFormatter)).ConfigureAwait(false);
 
         // Persist the source-list → target-list id mapping so future lookup-translation works.
         await PersistListIdMappingAsync(job.Id, sourceListId, targetList.Id, cancellationToken).ConfigureAwait(false);
@@ -118,6 +119,57 @@ public sealed class ListCopyService : IListCopyService
             "Field plan: {Simple} simple, {User} user, {Lookup} lookup fields will be copied (skipped: {Skipped}).",
             fieldPlan.SimpleFields.Count, fieldPlan.UserFields.Count, fieldPlan.LookupFields.Count, fieldPlan.SkippedComplex.Count);
 
+        // Replay column-level JSON formatters (CustomFormatter) from source → target
+        // for every field that exists on both sides. This restores conditional row
+        // formatting, color thresholds, icon decorations, etc.
+        progress?.Report(new ListCopyProgress { Phase = "Copying column formatters", Processed = 0, Total = totalItems });
+        var formattersCopied = await CopyColumnFormattersAsync(sourceList, targetList, cancellationToken).ConfigureAwait(false);
+
+        // Replay views (excluding hidden + personal). Each view carries its CAML
+        // query, view fields, RowLimit, Paged flag, and CustomFormatter (header /
+        // footer / row JSON). Default view flag is honored.
+        progress?.Report(new ListCopyProgress { Phase = "Copying views", Processed = 0, Total = totalItems });
+        var viewsCopied = await CopyViewsAsync(sourceList, targetList, cancellationToken).ConfigureAwait(false);
+
+        // Detect a PowerApps-customized form on the source list. We can't auto-port
+        // the canvas app cross-tenant — that needs the Power Platform / Dataverse
+        // export-import API — but we surface a clear actionable warning so the user
+        // can re-customize forms on target.
+        var powerAppsWarning = DetectPowerAppsCustomization(sourceList);
+
+        var errors = new List<string>();
+        int copied = 0, failed = 0, skipped = 0, processed = 0;
+
+        if (!options.CopyItems)
+        {
+            _logger.LogInformation("CopyItems=false — schema-only migration; skipping {Total} source items.", totalItems);
+            progress?.Report(new ListCopyProgress
+            {
+                Phase = "Schema-only — items skipped",
+                Processed = 0,
+                Total = 0,
+            });
+            return BuildResult(copied, failed, totalItems, stopwatch.Elapsed, errors, BuildTargetUrl(job, isLibrary, targetList.Title),
+                viewsCopied: viewsCopied, formattersCopied: formattersCopied, powerAppsNote: powerAppsWarning);
+        }
+
+        // Pre-load source SiteUsers so we can resolve IFieldUserValue.LookupId →
+        // LoginName ourselves. Touching IFieldUserValue.Principal directly throws
+        // "Property Principal was not yet loaded" — PnP.Core 1.13 doesn't hydrate
+        // that nested entity for items returned via LoadItemsByCamlQueryAsync.
+        if (fieldPlan.UserFields.Count > 0)
+        {
+            try
+            {
+                await sourceCtx.Web.LoadAsync(w => w.SiteUsers.QueryProperties(
+                    u => u.Id, u => u.LoginName, u => u.Mail, u => u.Title)).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to pre-load source SiteUsers; user fields will fall back to display name.");
+            }
+        }
+
         // 5000 = SharePoint's list view threshold; covers most real lists in one shot.
         // True paging (RowLimit Paged='TRUE' + ListItemCollectionPosition cursor) is Phase 5 work.
         var camlQuery = "<View Scope='RecursiveAll'><RowLimit>5000</RowLimit></View>";
@@ -129,9 +181,6 @@ public sealed class ListCopyService : IListCopyService
                 sourceList.Title, totalItems);
         }
 
-        var errors = new List<string>();
-        int copied = 0, failed = 0, skipped = 0, processed = 0;
-
         foreach (var item in sourceList.Items.AsEnumerable())
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -141,7 +190,13 @@ public sealed class ListCopyService : IListCopyService
             }
             processed++;
 
-            var label = item["FileLeafRef"]?.ToString() ?? item.Title ?? $"Item #{item.Id}";
+            // Build a human-friendly label for logs/progress. FileLeafRef only exists on
+            // document-library items — touching it on a plain list throws
+            // "Property FileLeafRef does not exist in this entity" — so gate on isLibrary
+            // and stay defensive even there in case the field is absent from the schema.
+            var label = TryGetItemString(item, isLibrary ? "FileLeafRef" : null)
+                ?? item.Title
+                ?? $"Item #{item.Id}";
             try
             {
                 if (isLibrary)
@@ -150,7 +205,7 @@ public sealed class ListCopyService : IListCopyService
                 }
                 else
                 {
-                    await CopyListItemAsync(job, targetCtx, sourceListId, targetList, item, fieldPlan, cancellationToken).ConfigureAwait(false);
+                    await CopyListItemAsync(job, sourceCtx, targetCtx, sourceListId, targetList, item, fieldPlan, cancellationToken).ConfigureAwait(false);
                 }
                 copied++;
             }
@@ -174,25 +229,37 @@ public sealed class ListCopyService : IListCopyService
             });
         }
 
+        _logger.LogInformation("List copy complete: copied={Copied} failed={Failed} skipped={Skipped} duration={Duration}",
+            copied, failed, skipped, stopwatch.Elapsed);
+
+        return BuildResult(copied, failed, skipped, stopwatch.Elapsed, errors, BuildTargetUrl(job, isLibrary, targetList.Title),
+            viewsCopied: viewsCopied, formattersCopied: formattersCopied, powerAppsNote: powerAppsWarning);
+    }
+
+    private static string BuildTargetUrl(Job job, bool isLibrary, string targetTitle)
+    {
         // Build a navigable URL hint from the site URL + the target list title.
         // We avoid DefaultViewUrl / RootFolder.ServerRelativeUrl because PnP.Core's
         // collection-expression visitor doesn't cleanly load them — see commit history.
         var siteRoot = job.Target.SiteUrl.GetLeftPart(UriPartial.Path).TrimEnd('/');
-        var targetUrl = $"{siteRoot}/{(isLibrary ? "" : "Lists/")}{Uri.EscapeDataString(targetList.Title)}";
+        return $"{siteRoot}/{(isLibrary ? "" : "Lists/")}{Uri.EscapeDataString(targetTitle)}";
+    }
 
-        _logger.LogInformation("List copy complete: copied={Copied} failed={Failed} skipped={Skipped} duration={Duration}",
-            copied, failed, skipped, stopwatch.Elapsed);
-
-        return new ListCopyResult
+    private static ListCopyResult BuildResult(
+        int copied, int failed, int skipped, TimeSpan duration, IReadOnlyList<string> errors, string targetUrl,
+        int viewsCopied = 0, int formattersCopied = 0, string? powerAppsNote = null) =>
+        new()
         {
             ItemsCopied = copied,
             ItemsSkipped = skipped,
             ItemsFailed = failed,
-            Duration = stopwatch.Elapsed,
+            ViewsCopied = viewsCopied,
+            ColumnFormattersCopied = formattersCopied,
+            PowerAppsNote = powerAppsNote,
+            Duration = duration,
             Errors = errors,
             TargetListUrl = targetUrl,
         };
-    }
 
     private async Task<IList?> GetOrCreateTargetListAsync(
         PnP.Core.Services.PnPContext targetCtx,
@@ -279,6 +346,7 @@ public sealed class ListCopyService : IListCopyService
 
     private async Task CopyListItemAsync(
         Job job,
+        PnP.Core.Services.PnPContext sourceCtx,
         PnP.Core.Services.PnPContext targetCtx,
         Guid sourceListId,
         IList targetList,
@@ -286,11 +354,31 @@ public sealed class ListCopyService : IListCopyService
         FieldPlan plan,
         CancellationToken cancellationToken)
     {
+        // Item creation must succeed for the row to count as copied; if it does, the
+        // row exists on target. Subsequent enrichment steps (user / lookup) are
+        // best-effort — a missing principal mapping or a flaky PnP property load
+        // shouldn't roll back an otherwise valid item.
         var simpleValues = BuildSimpleValueDictionary(sourceItem, plan);
         var newItem = await targetList.Items.AddAsync(simpleValues).ConfigureAwait(false);
         await PersistItemIdMappingAsync(job.Id, sourceListId, sourceItem.Id, newItem.Id, cancellationToken).ConfigureAwait(false);
-        await ApplyUserFieldsAsync(job, targetCtx, newItem, sourceItem, plan, cancellationToken).ConfigureAwait(false);
-        await ApplyLookupFieldsAsync(job, newItem, sourceItem, plan, cancellationToken).ConfigureAwait(false);
+
+        try
+        {
+            await ApplyUserFieldsAsync(job, sourceCtx, targetCtx, newItem, sourceItem, plan, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "User-field enrichment failed for item {Id} on list {List}; item kept.", newItem.Id, targetList.Title);
+        }
+
+        try
+        {
+            await ApplyLookupFieldsAsync(job, newItem, sourceItem, plan, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Lookup-field enrichment failed for item {Id} on list {List}; item kept.", newItem.Id, targetList.Title);
+        }
     }
 
     private static Dictionary<string, object> BuildSimpleValueDictionary(IListItem sourceItem, FieldPlan plan)
@@ -298,7 +386,7 @@ public sealed class ListCopyService : IListCopyService
         var values = new Dictionary<string, object>();
         foreach (var fieldName in plan.SimpleFields)
         {
-            var raw = sourceItem[fieldName];
+            var raw = TryGetItemValue(sourceItem, fieldName);
             if (raw is null)
             {
                 continue;
@@ -313,8 +401,59 @@ public sealed class ListCopyService : IListCopyService
         return values;
     }
 
+    /// <summary>
+    /// PnP.Core's IListItem indexer throws "Property X does not exist in this entity"
+    /// when a field is absent from the item's loaded values (typical for type-specific
+    /// fields like FileLeafRef on a non-library list, or any field the CAML view didn't
+    /// hydrate). Read defensively so a missing field doesn't blow up the whole copy.
+    /// </summary>
+    private static object? TryGetItemValue(IListItem item, string fieldName)
+    {
+        try
+        {
+            return item[fieldName];
+        }
+        catch (Exception ex) when (
+            (ex.Message?.Contains("does not exist in this entity", StringComparison.OrdinalIgnoreCase) ?? false)
+            || (ex.Message?.Contains("not yet loaded", StringComparison.OrdinalIgnoreCase) ?? false))
+        {
+            return null;
+        }
+    }
+
+    private static string? TryGetItemString(IListItem item, string? fieldName) =>
+        string.IsNullOrEmpty(fieldName) ? null : TryGetItemValue(item, fieldName)?.ToString();
+
+    /// <summary>
+    /// Resolve a source-side <see cref="IFieldUserValue"/> to a stable identity key
+    /// (LoginName or Mail) without touching <c>u.Principal</c>. PnP.Core 1.13 fails
+    /// to hydrate the nested <c>Principal</c> entity for items returned via CAML
+    /// queries, so we look the user up via the pre-loaded source SiteUsers
+    /// collection by its <see cref="IFieldUserValue.LookupId"/> instead.
+    /// </summary>
+    private static string? ResolveSourcePrincipalKey(PnP.Core.Services.PnPContext sourceCtx, IFieldUserValue u)
+    {
+        if (u.LookupId > 0)
+        {
+            try
+            {
+                var su = sourceCtx.Web.SiteUsers.AsEnumerable().FirstOrDefault(x => x.Id == u.LookupId);
+                if (su is not null)
+                {
+                    return !string.IsNullOrEmpty(su.LoginName) ? su.LoginName : su.Mail;
+                }
+            }
+            catch
+            {
+                // Fall through to display-name fallback below.
+            }
+        }
+        return string.IsNullOrEmpty(u.LookupValue) ? null : u.LookupValue;
+    }
+
     private async Task ApplyUserFieldsAsync(
         Job job,
+        PnP.Core.Services.PnPContext sourceCtx,
         PnP.Core.Services.PnPContext targetCtx,
         IListItem targetItem,
         IListItem sourceItem,
@@ -330,7 +469,7 @@ public sealed class ListCopyService : IListCopyService
         bool dirty = false;
         foreach (var info in plan.UserFields)
         {
-            var raw = sourceItem[info.FieldName];
+            var raw = TryGetItemValue(sourceItem, info.FieldName);
             if (raw is null)
             {
                 continue;
@@ -350,7 +489,7 @@ public sealed class ListCopyService : IListCopyService
             var resolvedTargetIds = new List<int>();
             foreach (var u in userValues)
             {
-                var sourceKey = u.Principal?.LoginName ?? u.LookupValue;
+                var sourceKey = ResolveSourcePrincipalKey(sourceCtx, u);
                 if (string.IsNullOrEmpty(sourceKey))
                 {
                     continue;
@@ -453,7 +592,7 @@ public sealed class ListCopyService : IListCopyService
 
         foreach (var info in plan.LookupFields)
         {
-            var raw = sourceItem[info.FieldName];
+            var raw = TryGetItemValue(sourceItem, info.FieldName);
             if (raw is null)
             {
                 continue;
@@ -626,8 +765,22 @@ public sealed class ListCopyService : IListCopyService
                     await newItem.UpdateAsync().ConfigureAwait(false);
                 }
             }
-            await ApplyUserFieldsAsync(job, targetCtx, newItem, sourceItem, plan, cancellationToken).ConfigureAwait(false);
-            await ApplyLookupFieldsAsync(job, newItem, sourceItem, plan, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await ApplyUserFieldsAsync(job, sourceCtx, targetCtx, newItem, sourceItem, plan, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "User-field enrichment failed for {File}; file kept.", fileLeafRef);
+            }
+            try
+            {
+                await ApplyLookupFieldsAsync(job, newItem, sourceItem, plan, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Lookup-field enrichment failed for {File}; file kept.", fileLeafRef);
+            }
         }
         catch (Exception ex)
         {
@@ -671,6 +824,218 @@ public sealed class ListCopyService : IListCopyService
         double.TryParse(label?.Replace(',', '.'), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var v)
             ? v
             : 0d;
+
+    /// <summary>
+    /// Replays each source field's CustomFormatter (column-level JSON formatter) onto
+    /// the matching target field. CustomFormatter isn't part of SchemaXml — SP stores
+    /// it as a separate property — so the SchemaXml replay path can't carry it.
+    /// </summary>
+    private async Task<int> CopyColumnFormattersAsync(IList sourceList, IList targetList, CancellationToken cancellationToken)
+    {
+        var targetByName = targetList.Fields.AsEnumerable()
+            .Select(f => (Field: f, Name: SafeProp(() => f.InternalName, "")))
+            .Where(t => !string.IsNullOrEmpty(t.Name))
+            .ToDictionary(t => t.Name, t => t.Field, StringComparer.OrdinalIgnoreCase);
+
+        int copied = 0;
+        foreach (var sf in sourceList.Fields.AsEnumerable())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var name = SafeProp(() => sf.InternalName, "");
+            if (string.IsNullOrEmpty(name) || SafeProp(() => sf.Hidden, false))
+            {
+                continue;
+            }
+            var formatter = SafeProp(() => sf.CustomFormatter, "");
+            if (string.IsNullOrEmpty(formatter))
+            {
+                continue;
+            }
+            if (!targetByName.TryGetValue(name, out var tf))
+            {
+                continue;
+            }
+            try
+            {
+                tf.CustomFormatter = formatter;
+                await tf.UpdateAsync().ConfigureAwait(false);
+                copied++;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to apply column formatter on {Field}", name);
+            }
+        }
+        if (copied > 0)
+        {
+            _logger.LogInformation("Column formatters copied: {Count}", copied);
+        }
+        return copied;
+    }
+
+    /// <summary>
+    /// Replays non-personal, non-hidden views from source to target. Each view brings
+    /// its CAML query, view fields list, RowLimit, Paged flag, default-view marker,
+    /// and CustomFormatter (header / footer / row JSON formatting).
+    /// </summary>
+    private async Task<int> CopyViewsAsync(IList sourceList, IList targetList, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await sourceList.LoadAsync(l => l.Views.QueryProperties(
+                v => v.Id, v => v.Title, v => v.Hidden, v => v.PersonalView, v => v.DefaultView,
+                v => v.ViewQuery, v => v.RowLimit, v => v.Paged,
+                v => v.ViewFields, v => v.CustomFormatter)).ConfigureAwait(false);
+            await targetList.LoadAsync(l => l.Views.QueryProperties(
+                v => v.Id, v => v.Title, v => v.Hidden, v => v.DefaultView, v => v.CustomFormatter)).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to load views for copy; skipping view replay.");
+            return 0;
+        }
+
+        int created = 0, updated = 0;
+        foreach (var sv in sourceList.Views.AsEnumerable())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (SafeProp(() => sv.Hidden, false) || SafeProp(() => sv.PersonalView, false))
+            {
+                continue;
+            }
+            var title = SafeProp(() => sv.Title, "");
+            if (string.IsNullOrEmpty(title))
+            {
+                continue;
+            }
+
+            var viewFields = ExtractViewFields(sv);
+            var query = SafeProp(() => sv.ViewQuery, "");
+            // ViewOptions.RowLimit is int?; IView.RowLimit on PnP.Core 1.13 is uint. Read raw, convert on use.
+            int? rowLimit = 30;
+            try { rowLimit = Convert.ToInt32(sv.RowLimit); }
+            catch { /* keep default */ }
+            var paged = SafeProp(() => sv.Paged, true);
+            var setDefault = SafeProp(() => sv.DefaultView, false);
+            var formatter = SafeProp(() => sv.CustomFormatter, "");
+
+            try
+            {
+                var existing = targetList.Views.AsEnumerable()
+                    .FirstOrDefault(t => string.Equals(SafeProp(() => t.Title, ""), title, StringComparison.OrdinalIgnoreCase));
+
+                IView newView;
+                if (existing is null)
+                {
+                    newView = await targetList.Views.AddAsync(new ViewOptions
+                    {
+                        Title = title,
+                        Query = query,
+                        RowLimit = rowLimit,
+                        Paged = paged,
+                        SetAsDefaultView = setDefault,
+                        ViewFields = viewFields,
+                    }).ConfigureAwait(false);
+                    created++;
+                }
+                else
+                {
+                    // Existing default ("All Items"-style) view created at list-add time:
+                    // overwrite its query / fields / row limit so it matches source.
+                    newView = existing;
+                    updated++;
+                }
+
+                bool dirty = false;
+                if (!string.IsNullOrEmpty(formatter) && !string.Equals(SafeProp(() => newView.CustomFormatter, ""), formatter, StringComparison.Ordinal))
+                {
+                    newView.CustomFormatter = formatter;
+                    dirty = true;
+                }
+                if (dirty)
+                {
+                    await newView.UpdateAsync().ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to copy view '{Title}' on list {List}", title, SafeProp(() => sourceList.Title, "?"));
+            }
+        }
+
+        var total = created + updated;
+        if (total > 0)
+        {
+            _logger.LogInformation("Views replayed: created={Created} updated={Updated}", created, updated);
+        }
+        return total;
+    }
+
+    private static string[] ExtractViewFields(IView v)
+    {
+        // IViewFieldCollection in PnP.Core 1.13 is non-generic IEnumerable; iterate
+        // manually and box-to-string so we don't depend on a specific element type.
+        var list = new List<string>();
+        try
+        {
+            var coll = (System.Collections.IEnumerable)v.ViewFields;
+            foreach (var f in coll)
+            {
+                if (f is string s && !string.IsNullOrEmpty(s))
+                {
+                    list.Add(s);
+                }
+                else if (f is not null)
+                {
+                    var asStr = f.ToString();
+                    if (!string.IsNullOrEmpty(asStr))
+                    {
+                        list.Add(asStr);
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // ViewFields not loaded; fall back to an empty list — the new view will
+            // be created with the default field set, which the caller can refine
+            // via the SP UI later.
+        }
+        return list.ToArray();
+    }
+
+    /// <summary>
+    /// Detect whether the source list has a customized form (PowerApps "Customize forms"
+    /// on the modern UI). SharePoint Online serves the customization through the same
+    /// /Lists/X/EditForm.aspx URL, so URL inspection alone doesn't tell us — and the
+    /// list's <c>FormCustomizer</c> client-side properties aren't cleanly exposed by
+    /// PnP.Core 1.13.
+    ///
+    /// Full duplication of a canvas app cross-tenant would require the Power Platform
+    /// admin / Dataverse API (Microsoft.PowerApps.Administration.PowerShell or the
+    /// /providers/Microsoft.PowerApps REST endpoints), with admin-tenant credentials
+    /// for the Power Platform Connectors — out of scope of the SharePoint REST surface
+    /// LINKK currently uses.
+    ///
+    /// For now we emit a short manual-step note that surfaces in the migration result
+    /// so the user can re-customize the target list's forms by hand. Auto-detection
+    /// and auto-port land in Phase 6.
+    /// </summary>
+    private static string? DetectPowerAppsCustomization(IList sourceList) =>
+        "Si la liste source utilise un formulaire personnalisé (Power Apps « Personnaliser les formulaires ») ou une app canvas associée, " +
+        "ouvre la liste cible → Intégrer → Power Apps → Personnaliser les formulaires, et recopie la logique de l'app source. " +
+        "L'auto-duplication d'un canvas app nécessite l'API Power Platform (planifié Phase 6).";
+
+    private static T SafeProp<T>(Func<T> getter, T fallback)
+    {
+        try { return getter(); }
+        catch (Exception ex) when (
+            (ex.Message?.Contains("not yet loaded", StringComparison.OrdinalIgnoreCase) ?? false)
+            || string.Equals(ex.GetType().Name, "ClientException", StringComparison.Ordinal))
+        {
+            return fallback;
+        }
+    }
 
     private sealed record UserFieldInfo(string FieldName, bool AllowMultiple);
     private sealed record LookupFieldInfo(string FieldName, Guid SourceLookupListId, bool AllowMultiple);

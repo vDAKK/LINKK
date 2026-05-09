@@ -3,46 +3,49 @@
              xmlns:vm="using:LINKK.Desktop.ViewModels"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-             mc:Ignorable="d" d:DesignWidth="1100" d:DesignHeight="600"
+             mc:Ignorable="d" d:DesignWidth="1100" d:DesignHeight="640"
              x:Class="LINKK.Desktop.Views.JobHistoryView"
              x:DataType="vm:JobHistoryViewModel">
 
-    <DockPanel Margin="32">
-        <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="0,0,0,16">
-            <TextBlock Text="Historique des migrations" FontSize="28" FontWeight="SemiBold"/>
-            <TextBlock Text="{Binding Status}" Opacity="0.7"/>
-            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
-                <Button Content="Rafraîchir" Command="{Binding RefreshCommand}" IsEnabled="{Binding !IsLoading}"/>
-                <ProgressBar IsIndeterminate="True" Width="160" IsVisible="{Binding IsLoading}"/>
+    <DockPanel Margin="48,40,48,40">
+        <StackPanel DockPanel.Dock="Top" Spacing="8" Margin="0,0,0,20">
+            <TextBlock Text="Historique" Classes="h1"/>
+            <TextBlock Text="{Binding Status}" Classes="muted"/>
+            <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,8,0,0">
+                <Button Content="Rafraîchir" Command="{Binding RefreshCommand}" IsEnabled="{Binding !IsLoading}" Classes="primary"/>
+                <ProgressBar IsIndeterminate="True" Width="160" IsVisible="{Binding IsLoading}" VerticalAlignment="Center"/>
             </StackPanel>
         </StackPanel>
 
-        <Border CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource SystemBaseLowColor}">
+        <Border Classes="card" Padding="0">
             <DockPanel>
-                <Grid DockPanel.Dock="Top" ColumnDefinitions="2*,80,2*,2*,140,80,80,Auto" Margin="12,8" Background="{DynamicResource SystemRegionBrush}">
-                    <TextBlock Grid.Column="0" Text="Nom" FontWeight="SemiBold"/>
-                    <TextBlock Grid.Column="1" Text="État" FontWeight="SemiBold"/>
-                    <TextBlock Grid.Column="2" Text="Source" FontWeight="SemiBold"/>
-                    <TextBlock Grid.Column="3" Text="Cible" FontWeight="SemiBold"/>
-                    <TextBlock Grid.Column="4" Text="Démarré" FontWeight="SemiBold"/>
-                    <TextBlock Grid.Column="5" Text="Listes" FontWeight="SemiBold" HorizontalAlignment="Right"/>
-                    <TextBlock Grid.Column="6" Text="Items" FontWeight="SemiBold" HorizontalAlignment="Right"/>
+                <Grid DockPanel.Dock="Top" ColumnDefinitions="2*,90,2*,2*,140,80,80,Auto" Margin="20,16">
+                    <TextBlock Grid.Column="0" Text="Nom" Classes="label"/>
+                    <TextBlock Grid.Column="1" Text="État" Classes="label"/>
+                    <TextBlock Grid.Column="2" Text="Source" Classes="label"/>
+                    <TextBlock Grid.Column="3" Text="Cible" Classes="label"/>
+                    <TextBlock Grid.Column="4" Text="Démarré" Classes="label"/>
+                    <TextBlock Grid.Column="5" Text="Listes" Classes="label" HorizontalAlignment="Right"/>
+                    <TextBlock Grid.Column="6" Text="Items" Classes="label" HorizontalAlignment="Right"/>
                     <TextBlock Grid.Column="7" Text="" Width="80"/>
                 </Grid>
+                <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource BorderSoft}"/>
                 <ScrollViewer>
                     <ItemsControl ItemsSource="{Binding Items}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:JobHistoryRowViewModel">
-                                <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource SystemBaseLowColor}" Padding="12,8">
-                                    <Grid ColumnDefinitions="2*,80,2*,2*,140,80,80,Auto">
-                                        <TextBlock Grid.Column="0" Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock Grid.Column="1" Text="{Binding State}"/>
-                                        <TextBlock Grid.Column="2" Text="{Binding SourceDomain}" Opacity="0.7" TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock Grid.Column="3" Text="{Binding TargetDomain}" Opacity="0.7" TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock Grid.Column="4" Text="{Binding CreatedAt}"/>
-                                        <TextBlock Grid.Column="5" Text="{Binding ListsCopied}" HorizontalAlignment="Right"/>
-                                        <TextBlock Grid.Column="6" Text="{Binding ItemsCopied}" HorizontalAlignment="Right"/>
-                                        <Button Grid.Column="7" Content="Supprimer" Command="{Binding DeleteCommand}" Margin="8,0,0,0"/>
+                                <Border BorderThickness="0,0,0,1" BorderBrush="{StaticResource BorderSoft}" Padding="20,12">
+                                    <Grid ColumnDefinitions="2*,90,2*,2*,140,80,80,Auto">
+                                        <TextBlock Grid.Column="0" Text="{Binding Name}" FontWeight="SemiBold" Classes="body" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                        <Border Grid.Column="1" Classes="pill neutral" HorizontalAlignment="Left">
+                                            <TextBlock Text="{Binding State}" FontSize="11" FontWeight="SemiBold"/>
+                                        </Border>
+                                        <TextBlock Grid.Column="2" Text="{Binding SourceDomain}" Classes="muted" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="3" Text="{Binding TargetDomain}" Classes="muted" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="4" Text="{Binding CreatedAt}" Classes="muted" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="5" Text="{Binding ListsCopied}" HorizontalAlignment="Right" Classes="body" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="6" Text="{Binding ItemsCopied}" HorizontalAlignment="Right" Classes="body" VerticalAlignment="Center"/>
+                                        <Button Grid.Column="7" Content="Supprimer" Command="{Binding DeleteCommand}" Margin="12,0,0,0" Classes="danger"/>
                                     </Grid>
                                 </Border>
                             </DataTemplate>

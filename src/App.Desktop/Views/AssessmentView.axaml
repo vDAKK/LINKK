@@ -4,50 +4,48 @@
              xmlns:assess="using:LINKK.Workers.Discovery.Assessment"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-             mc:Ignorable="d" d:DesignWidth="1100" d:DesignHeight="700"
+             mc:Ignorable="d" d:DesignWidth="1100" d:DesignHeight="600"
              x:Class="LINKK.Desktop.Views.AssessmentView"
              x:DataType="vm:AssessmentViewModel">
 
-    <DockPanel Margin="32">
-        <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="0,0,0,16">
-            <TextBlock Text="Assessment pré-migration" FontSize="28" FontWeight="SemiBold"/>
-            <TextBlock Text="Scanne les listes sélectionnées (depuis l'onglet Migration) pour détecter les conditions qui bloqueraient ou dégraderaient la migration : items au-delà du seuil, types de champs non supportés, fichiers volumineux, caractères réservés, dépendances manquantes."
-                       Opacity="0.7" TextWrapping="Wrap"/>
-            <TextBlock Text="{Binding ScopeSummary}" Opacity="0.65" FontSize="12" TextWrapping="Wrap"/>
-            <TextBlock Text="{Binding Status}" Opacity="0.85" TextWrapping="Wrap" Margin="0,4,0,0"/>
-            <TextBlock Text="{Binding StatsLine}" FontWeight="SemiBold" TextWrapping="Wrap"/>
-            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
-                <Button Content="Lancer l'analyse" Command="{Binding ScanCommand}" IsEnabled="{Binding !IsWorking}"/>
-                <ProgressBar Width="220" Value="{Binding PercentComplete}" IsVisible="{Binding IsWorking}"/>
-                <TextBlock Text="{Binding CurrentList}" Opacity="0.6" VerticalAlignment="Center" IsVisible="{Binding IsWorking}"/>
+    <DockPanel Margin="0,8,0,8">
+        <StackPanel DockPanel.Dock="Top" Spacing="8" Margin="0,0,0,12">
+            <TextBlock Text="{Binding ScopeSummary}" Classes="faint" TextWrapping="Wrap"/>
+            <TextBlock Text="{Binding Status}" Classes="muted" TextWrapping="Wrap"/>
+            <TextBlock Text="{Binding StatsLine}" FontWeight="SemiBold" Classes="body" TextWrapping="Wrap"/>
+            <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,4,0,0">
+                <Button Content="Lancer l'analyse" Command="{Binding ScanCommand}" IsEnabled="{Binding !IsWorking}" Classes="primary"/>
+                <ProgressBar Width="220" Value="{Binding PercentComplete}" IsVisible="{Binding IsWorking}" VerticalAlignment="Center"/>
+                <TextBlock Text="{Binding CurrentList}" Classes="muted" VerticalAlignment="Center" IsVisible="{Binding IsWorking}"/>
             </StackPanel>
         </StackPanel>
 
-        <Border CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource SystemBaseLowColor}">
+        <Border Classes="card-flat" Padding="0">
             <DockPanel>
-                <Grid DockPanel.Dock="Top" ColumnDefinitions="80,120,2*,3*,2*" Margin="12,8" Background="{DynamicResource SystemRegionBrush}">
-                    <TextBlock Grid.Column="0" Text="Sévérité" FontWeight="SemiBold"/>
-                    <TextBlock Grid.Column="1" Text="Catégorie" FontWeight="SemiBold"/>
-                    <TextBlock Grid.Column="2" Text="Liste" FontWeight="SemiBold"/>
-                    <TextBlock Grid.Column="3" Text="Détail" FontWeight="SemiBold"/>
-                    <TextBlock Grid.Column="4" Text="Recommandation" FontWeight="SemiBold"/>
+                <Grid DockPanel.Dock="Top" ColumnDefinitions="80,120,2*,3*,2*" Margin="14,10" Background="Transparent">
+                    <TextBlock Grid.Column="0" Text="Sévérité" Classes="label"/>
+                    <TextBlock Grid.Column="1" Text="Catégorie" Classes="label"/>
+                    <TextBlock Grid.Column="2" Text="Liste" Classes="label"/>
+                    <TextBlock Grid.Column="3" Text="Détail" Classes="label"/>
+                    <TextBlock Grid.Column="4" Text="Recommandation" Classes="label"/>
                 </Grid>
+                <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource BorderSoft}"/>
                 <ScrollViewer>
                     <ItemsControl ItemsSource="{Binding Findings}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="assess:AssessmentFinding">
-                                <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource SystemBaseLowColor}" Padding="12,8">
+                                <Border BorderThickness="0,0,0,1" BorderBrush="{StaticResource BorderSoft}" Padding="14,10">
                                     <Grid ColumnDefinitions="80,120,2*,3*,2*">
-                                        <Border Grid.Column="0" Padding="6,2" CornerRadius="3" HorizontalAlignment="Left">
+                                        <Border Grid.Column="0" Classes="pill neutral" HorizontalAlignment="Left">
                                             <TextBlock Text="{Binding Severity}" FontWeight="SemiBold" FontSize="11"/>
                                         </Border>
-                                        <TextBlock Grid.Column="1" Text="{Binding Category}" Opacity="0.7" FontSize="12"/>
-                                        <TextBlock Grid.Column="2" Text="{Binding ListTitle}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding Category}" Classes="muted" FontSize="12"/>
+                                        <TextBlock Grid.Column="2" Text="{Binding ListTitle}" Classes="body" TextTrimming="CharacterEllipsis"/>
                                         <StackPanel Grid.Column="3" Spacing="2">
-                                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold"/>
-                                            <TextBlock Text="{Binding Detail}" Opacity="0.75" TextWrapping="Wrap" FontSize="12"/>
+                                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" Classes="body"/>
+                                            <TextBlock Text="{Binding Detail}" Classes="muted" TextWrapping="Wrap" FontSize="12"/>
                                         </StackPanel>
-                                        <TextBlock Grid.Column="4" Text="{Binding Hint}" Opacity="0.65" FontSize="12" TextWrapping="Wrap"/>
+                                        <TextBlock Grid.Column="4" Text="{Binding Hint}" Classes="faint" TextWrapping="Wrap"/>
                                     </Grid>
                                 </Border>
                             </DataTemplate>

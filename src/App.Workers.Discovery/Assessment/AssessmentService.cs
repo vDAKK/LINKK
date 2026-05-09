@@ -15,10 +15,14 @@ public sealed class AssessmentService : IAssessmentService
     private const long FileSizeWarnThresholdBytes = 100L * 1024 * 1024;
     /// <summary>List view threshold — paging required above this.</summary>
     private const int ListViewThreshold = 5000;
-    /// <summary>Field types we don't migrate today.</summary>
+    /// <summary>
+    /// Field types we still don't migrate. Calculated is no longer in this list:
+    /// the schema provisioner replays the source SchemaXml (Formula + FieldRefs),
+    /// and the items loop never writes to ReadOnly columns, so SP recomputes the
+    /// value from the migrated source columns on its own.
+    /// </summary>
     private static readonly HashSet<FieldType> UnsupportedFieldTypes =
     [
-        FieldType.Calculated,
         FieldType.Computed,
     ];
 
@@ -26,6 +30,27 @@ public sealed class AssessmentService : IAssessmentService
     [
         "#", "%", "&", "{", "}", "<", ">", "*", "?", "/", "\\", "|", "\"", "..",
     ];
+
+    /// <summary>
+    /// SharePoint internal helper columns we never warn about. These are typed as
+    /// Computed/Calculated by SP itself but aren't user data — flagging them as
+    /// "Unsupported field type" on every list scan is pure noise.
+    /// </summary>
+    private static readonly HashSet<string> InternalSystemFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ContentType", "ContentTypeId",
+        "Edit", "Type", "DocIcon",
+        "LinkTitle", "LinkTitleNoMenu", "LinkTitle2",
+        "LinkFilename", "LinkFilenameNoMenu", "LinkFilename2",
+        "FileLeafRef", "FileRef", "FileDirRef", "FSObjType", "ServerUrl",
+        "EncodedAbsUrl", "BaseName", "FileSizeDisplay", "File_x0020_Type",
+        "HTML_x0020_File_x0020_Type", "MetaInfo", "ProgId", "ScopeId", "PermMask",
+        "ItemChildCount", "FolderChildCount",
+        "SelectTitle", "SelectFilename", "Combine", "RepairDocument", "ShowRepairView",
+        "Author", "Editor", "AppAuthor", "AppEditor",
+        "Created", "Modified",
+        "WorkflowVersion", "InstanceID", "WorkflowInstanceID", "Order",
+    };
 
     private readonly IPnPContextProvider _contexts;
     private readonly ILogger<AssessmentService> _logger;
@@ -180,6 +205,13 @@ public sealed class AssessmentService : IAssessmentService
             {
                 continue;
             }
+            // Skip SharePoint internal computed/system fields (LinkTitle, Edit, DocIcon,
+            // _IsRecord, ContentType, ...). Their FieldTypeKind is Computed/Calculated
+            // but they aren't user data — flagging them as "Unsupported" is just noise.
+            if (IsInternalSystemField(f))
+            {
+                continue;
+            }
             if (UnsupportedFieldTypes.Contains(f.FieldTypeKind))
             {
                 findings.Add(new AssessmentFinding
@@ -210,6 +242,32 @@ public sealed class AssessmentService : IAssessmentService
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// True for SharePoint built-in helper columns the user never authored: LinkTitle,
+    /// LinkTitleNoMenu, Edit, DocIcon, ContentType, ContentTypeId, plus anything starting
+    /// with an underscore (the SP convention for system fields). These are correctly typed
+    /// as Computed/Calculated/etc. by SharePoint but they aren't user data and aren't
+    /// migratable — surfacing them as warnings just buries the real findings.
+    /// </summary>
+    private static bool IsInternalSystemField(IField f)
+    {
+        var name = f.InternalName;
+        if (string.IsNullOrEmpty(name))
+        {
+            return false;
+        }
+        if (name.StartsWith('_'))
+        {
+            return true;
+        }
+        if (InternalSystemFields.Contains(name))
+        {
+            return true;
+        }
+        // ReadOnly + Computed with no user payload — almost certainly an SP-managed display column.
+        return f.ReadOnlyField && f.FieldTypeKind == FieldType.Computed;
     }
 
     private static int ScanListItems(IList list, List<AssessmentFinding> findings)
