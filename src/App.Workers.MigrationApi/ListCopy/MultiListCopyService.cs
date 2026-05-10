@@ -68,6 +68,10 @@ public sealed class MultiListCopyService : IMultiListCopyService
                     OverrideTargetTitle = ov.TargetTitle ?? options.OverrideTargetTitle,
                     CopyItems = ov.CopyItems ?? options.CopyItems,
                     MaxItems = ov.MaxItems ?? options.MaxItems,
+                    Mode = ov.Mode ?? options.Mode,
+                    TargetListId = ov.TargetListId ?? options.TargetListId,
+                    ItemFilterCaml = ov.ItemFilterCaml ?? options.ItemFilterCaml,
+                    ItemIds = ov.ItemIds ?? options.ItemIds,
                 };
             }
 

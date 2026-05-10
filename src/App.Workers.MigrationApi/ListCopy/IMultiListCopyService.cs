@@ -37,6 +37,18 @@ public sealed record PerListOverride
     /// lists pointing past the cap ends up empty after migration.
     /// </summary>
     public int? MaxItems { get; init; }
+
+    /// <summary>Per-list mode override (StructureAndContent or ItemsOnly).</summary>
+    public ListCopyMode? Mode { get; init; }
+
+    /// <summary>Target list ID for ItemsOnly mode.</summary>
+    public Guid? TargetListId { get; init; }
+
+    /// <summary>OData $filter expression for ItemsOnly source-items GET.</summary>
+    public string? ItemFilterCaml { get; init; }
+
+    /// <summary>Explicit source item IDs to copy (advanced picker).</summary>
+    public IReadOnlyList<int>? ItemIds { get; init; }
 }
 
 public interface IMultiListCopyService

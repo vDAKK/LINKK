@@ -187,30 +187,61 @@
                                                                 <MenuItem Header="Copier le GUID" Command="{Binding CopyGuidCommand}"/>
                                                             </ContextMenu>
                                                         </Border.ContextMenu>
-                                                        <Grid ColumnDefinitions="40,72,*,180,90,80">
-                                                            <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}" VerticalAlignment="Center"/>
-                                                            <Border Grid.Column="1" Classes="pill neutral" HorizontalAlignment="Left" VerticalAlignment="Center">
-                                                                <TextBlock Text="{Binding Kind}" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource NeutralFg}"/>
+                                                        <StackPanel Spacing="6">
+                                                            <Grid ColumnDefinitions="40,72,*,180,90,90,80">
+                                                                <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}" VerticalAlignment="Center"/>
+                                                                <Border Grid.Column="1" Classes="pill neutral" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                                    <TextBlock Text="{Binding Kind}" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource NeutralFg}"/>
+                                                                </Border>
+                                                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" Margin="10,0,0,0" VerticalAlignment="Center">
+                                                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" VerticalAlignment="Center"
+                                                                               TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}"/>
+                                                                    <Border Classes="pill brand" IsVisible="{Binding IsAutoIncluded}"
+                                                                            ToolTip.Tip="Cette liste a été incluse automatiquement parce qu'une autre liste sélectionnée a un Lookup vers celle-ci.">
+                                                                        <TextBlock Text="dépendance" FontSize="10" FontWeight="SemiBold"
+                                                                                   Foreground="{StaticResource TopbarActiveText}"/>
+                                                                    </Border>
+                                                                </StackPanel>
+                                                                <StackPanel Grid.Column="3" Orientation="Vertical" Spacing="2" Margin="6,0,0,0" VerticalAlignment="Center">
+                                                                    <TextBox Text="{Binding TargetTitle}" Watermark="(identique à la source)"
+                                                                             IsEnabled="{Binding !IsItemsOnly}"/>
+                                                                    <Border Classes="pill warn" HorizontalAlignment="Left" IsVisible="{Binding TargetExists}">
+                                                                        <TextBlock Text="présent sur la cible" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource WarnFg}"/>
+                                                                    </Border>
+                                                                </StackPanel>
+                                                                <CheckBox Grid.Column="4" IsChecked="{Binding CopyItems}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                          IsEnabled="{Binding !IsItemsOnly}"
+                                                                          ToolTip.Tip="Décocher pour ne migrer que la structure de cette liste, sans son contenu."/>
+                                                                <CheckBox Grid.Column="5" IsChecked="{Binding IsItemsOnly}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                          Content="Items only" FontSize="11"
+                                                                          ToolTip.Tip="Cocher pour copier uniquement les items vers une liste cible existante (pas de schéma, vues, etc.)."/>
+                                                                <TextBlock Grid.Column="6" Text="{Binding ItemCount}" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}"/>
+                                                            </Grid>
+                                                            <!-- ItemsOnly sub-row: only visible when the row is in ItemsOnly mode -->
+                                                            <Border IsVisible="{Binding IsItemsOnly}" Background="{StaticResource SurfaceMuted}"
+                                                                    BorderBrush="{StaticResource BorderSoft}" BorderThickness="1" CornerRadius="6"
+                                                                    Padding="12,8" Margin="40,0,0,0">
+                                                                <Grid ColumnDefinitions="Auto,*,Auto,*,Auto" RowDefinitions="Auto,Auto" >
+                                                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Liste cible :" VerticalAlignment="Center"
+                                                                               Foreground="{StaticResource TextMuted}" FontSize="12" Margin="0,0,8,0"/>
+                                                                    <ComboBox Grid.Row="0" Grid.Column="1" ItemsSource="{Binding AvailableTargetLists}"
+                                                                              SelectedItem="{Binding SelectedTargetList}"
+                                                                              HorizontalAlignment="Stretch" Margin="0,0,16,0"/>
+                                                                    <TextBlock Grid.Row="0" Grid.Column="2" Text="Filtre OData :" VerticalAlignment="Center"
+                                                                               Foreground="{StaticResource TextMuted}" FontSize="12" Margin="0,0,8,0"/>
+                                                                    <TextBox Grid.Row="0" Grid.Column="3" Text="{Binding ItemFilter}"
+                                                                             Watermark="ex. Status eq 'Active'"
+                                                                             HorizontalAlignment="Stretch" Margin="0,0,16,0"/>
+                                                                    <Button Grid.Row="0" Grid.Column="4" Content="Choisir items…" Classes="link"
+                                                                            Command="{Binding $parent[ItemsControl].DataContext.OpenItemPickerCommand}"
+                                                                            CommandParameter="{Binding}"/>
+                                                                    <TextBlock Grid.Row="1" Grid.ColumnSpan="5" Margin="0,4,0,0"
+                                                                               IsVisible="{Binding SelectedItemIds, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                                                               Text="{Binding SelectedItemIds.Count, StringFormat='{}{0} items spécifiquement sélectionnés (ignore le filtre)'}"
+                                                                               Foreground="{StaticResource BrandFg}" FontSize="11"/>
+                                                                </Grid>
                                                             </Border>
-                                                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" Margin="10,0,0,0" VerticalAlignment="Center">
-                                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" VerticalAlignment="Center"
-                                                                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}"/>
-                                                                <Border Classes="pill brand" IsVisible="{Binding IsAutoIncluded}"
-                                                                        ToolTip.Tip="Cette liste a été incluse automatiquement parce qu'une autre liste sélectionnée a un Lookup vers celle-ci.">
-                                                                    <TextBlock Text="dépendance" FontSize="10" FontWeight="SemiBold"
-                                                                               Foreground="{StaticResource TopbarActiveText}"/>
-                                                                </Border>
-                                                            </StackPanel>
-                                                            <StackPanel Grid.Column="3" Orientation="Vertical" Spacing="2" Margin="6,0,0,0" VerticalAlignment="Center">
-                                                                <TextBox Text="{Binding TargetTitle}" Watermark="(identique à la source)"/>
-                                                                <Border Classes="pill warn" HorizontalAlignment="Left" IsVisible="{Binding TargetExists}">
-                                                                    <TextBlock Text="présent sur la cible" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource WarnFg}"/>
-                                                                </Border>
-                                                            </StackPanel>
-                                                            <CheckBox Grid.Column="4" IsChecked="{Binding CopyItems}" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                                      ToolTip.Tip="Décocher pour ne migrer que la structure de cette liste, sans son contenu."/>
-                                                            <TextBlock Grid.Column="5" Text="{Binding ItemCount}" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}"/>
-                                                        </Grid>
+                                                        </StackPanel>
                                                     </Border>
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>

@@ -5,8 +5,19 @@ using Avalonia.Input.Platform;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LINKK.Workers.Discovery;
+using LINKK.Workers.MigrationApi.ListCopy;
 
 namespace LINKK.Desktop.ViewModels;
+
+/// <summary>
+/// (Id, Title) pair used to populate the per-list "target list" dropdown
+/// when a row is in ItemsOnly mode. Sourced from the target site once at
+/// load time and shared by every row.
+/// </summary>
+public sealed record TargetListChoice(Guid Id, string Title)
+{
+    public override string ToString() => Title;
+}
 
 /// <summary>
 /// Wraps a <see cref="DiscoveredItem"/> with mutable per-row state for the migration
@@ -47,6 +58,65 @@ public partial class SelectableListItemViewModel : ObservableObject
     /// resolve to real rows on target — schema-only would leave them blank.
     /// </summary>
     [ObservableProperty] private bool _isAutoIncluded;
+
+    /// <summary>
+    /// Per-list migration mode. ShareGate-style split:
+    ///   • StructureAndContent (default) — provision target list + copy
+    ///     all schema/views/items.
+    ///   • ItemsOnly — copy items only into <see cref="SelectedTargetList"/>;
+    ///     skip schema / CT / view phases. The target list must already
+    ///     exist on the target site.
+    /// </summary>
+    [ObservableProperty] private ListCopyMode _mode = ListCopyMode.StructureAndContent;
+
+    /// <summary>
+    /// User-selected target list when <see cref="Mode"/> is ItemsOnly.
+    /// Auto-matches by source title at load time; user can override
+    /// with the dropdown in the UI.
+    /// </summary>
+    [ObservableProperty] private TargetListChoice? _selectedTargetList;
+
+    /// <summary>
+    /// Optional OData $filter expression applied to the source items
+    /// load. Used by the simple "items only" mode. Example:
+    /// <c>Status eq 'Active'</c>. When the advanced picker is used,
+    /// <see cref="SelectedItemIds"/> takes precedence over this.
+    /// </summary>
+    [ObservableProperty] private string? _itemFilter;
+
+    /// <summary>
+    /// Explicit list of source item IDs to copy, populated by the
+    /// advanced item picker. When non-null/non-empty, restricts the
+    /// copy to exactly these rows.
+    /// </summary>
+    [ObservableProperty] private IReadOnlyList<int>? _selectedItemIds;
+
+    /// <summary>
+    /// Shared collection of target lists, set by the parent view-model
+    /// after <see cref="LoadTargetTitlesAsync"/> runs. The XAML row
+    /// binds the ItemsOnly destination ComboBox to this property.
+    /// </summary>
+    public System.Collections.ObjectModel.ObservableCollection<TargetListChoice>? AvailableTargetLists { get; set; }
+
+    /// <summary>
+    /// True when this row is in ItemsOnly mode. Two-way bound to the
+    /// per-row "Items uniquement" checkbox in the UI; setting it
+    /// switches <see cref="Mode"/> accordingly.
+    /// </summary>
+    public bool IsItemsOnly
+    {
+        get => Mode == ListCopyMode.ItemsOnly;
+        set
+        {
+            var newMode = value ? ListCopyMode.ItemsOnly : ListCopyMode.StructureAndContent;
+            if (newMode != Mode) Mode = newMode;
+        }
+    }
+
+    partial void OnModeChanged(ListCopyMode value)
+    {
+        OnPropertyChanged(nameof(IsItemsOnly));
+    }
 
     public string Title => Item.Title;
     public string Kind => Item.Kind.ToString();

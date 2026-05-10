@@ -290,7 +290,45 @@ public sealed class ListCopyService : IListCopyService
             Total = totalItems,
         });
 
-        var prep = await GetOrCreateTargetListAsync(targetCtx, targetTitle, sourceTemplateType, options, cancellationToken).ConfigureAwait(false);
+        // ItemsOnly mode: don't provision a new list — open the user's
+        // chosen target list by ID and skip every schema/view/CT/format
+        // pass below. The user has already picked which existing list
+        // on target receives the items.
+        TargetListPrep prep;
+        if (options.Mode == ListCopyMode.ItemsOnly)
+        {
+            if (options.TargetListId is null || options.TargetListId.Value == Guid.Empty)
+            {
+                _logger.LogError("ItemsOnly mode requires options.TargetListId — none provided.");
+                return new ListCopyResult
+                {
+                    ItemsCopied = 0,
+                    ItemsSkipped = totalItems,
+                    Duration = stopwatch.Elapsed,
+                    Errors = ["Mode 'Items uniquement' nécessite une liste cible (TargetListId manquant)."],
+                };
+            }
+            try
+            {
+                var existingTarget = await targetCtx.Web.Lists.GetByIdAsync(options.TargetListId.Value).ConfigureAwait(false);
+                prep = new TargetListPrep(existingTarget, SkipContent: false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "ItemsOnly mode: target list {TargetId} not found on target site.", options.TargetListId.Value);
+                return new ListCopyResult
+                {
+                    ItemsCopied = 0,
+                    ItemsSkipped = totalItems,
+                    Duration = stopwatch.Elapsed,
+                    Errors = [$"Liste cible {options.TargetListId.Value:D} introuvable sur le site cible."],
+                };
+            }
+        }
+        else
+        {
+            prep = await GetOrCreateTargetListAsync(targetCtx, targetTitle, sourceTemplateType, options, cancellationToken).ConfigureAwait(false);
+        }
         if (prep.List is null)
         {
             return new ListCopyResult
@@ -340,44 +378,57 @@ public sealed class ListCopyService : IListCopyService
             return BuildResult(0, 0, totalItems, stopwatch.Elapsed, [], BuildTargetUrl(job, isLibrary, targetList.Title));
         }
 
-        // Copy list-level metadata (description, versioning settings, attachments,
-        // moderation, content-types-enabled). 1:1 fidelity at the list shell level.
-        progress?.Report(new ListCopyProgress { Phase = "Applying list metadata", Processed = 0, Total = totalItems });
-        await ApplyListMetadataAsync(sourceList, targetList, cancellationToken).ConfigureAwait(false);
+        // Schema / CT / metadata phases are skipped in ItemsOnly mode —
+        // user has chosen an existing target list and explicitly wants
+        // only items to flow. The fieldPlan still has to be computed
+        // because the items copy needs source→target field mapping.
+        var schemaResult = new TargetSchemaProvisioner.SchemaProvisioningResult(0, 0, 0);
+        if (options.Mode == ListCopyMode.StructureAndContent)
+        {
+            // Copy list-level metadata (description, versioning settings, attachments,
+            // moderation, content-types-enabled). 1:1 fidelity at the list shell level.
+            progress?.Report(new ListCopyProgress { Phase = "Applying list metadata", Processed = 0, Total = totalItems });
+            await ApplyListMetadataAsync(sourceList, targetList, cancellationToken).ConfigureAwait(false);
 
-        // Pre-create any missing target field so the FieldPlan picks them up.
-        progress?.Report(new ListCopyProgress { Phase = "Provisioning target schema", Processed = 0, Total = totalItems });
-        var schemaResult = await _schemaProvisioner.EnsureFieldsAsync(job.Id, sourceList, targetList, cancellationToken).ConfigureAwait(false);
-        if (schemaResult.Created > 0)
-        {
-            // Reload target list fields after provisioning. Title is
-            // included so ComputeFieldPlan can fall back to title-based
-            // matching when source and target end up with different
-            // internal names (a SP REST CreateFieldAsXml quirk that
-            // sometimes URL-encodes the display name even when the
-            // SchemaXml specifies an explicit Name attribute, e.g.
-            // source "StartDateTime" → target "Start_x0020_date").
-            await targetList.LoadAsync(l => l.Fields.QueryProperties(
-                f => f.InternalName, f => f.Title, f => f.ReadOnlyField, f => f.Hidden,
-                f => f.FieldTypeKind, f => f.AllowMultipleValues,
-                f => f.CustomFormatter, f => f.AutoIndexed,
-                f => f.Indexed, f => f.Group, f => f.Description)).ConfigureAwait(false);
-            _logger.LogInformation("Pre-created {Count} fields on target list before item copy", schemaResult.Created);
-        }
+            // Pre-create any missing target field so the FieldPlan picks them up.
+            progress?.Report(new ListCopyProgress { Phase = "Provisioning target schema", Processed = 0, Total = totalItems });
+            schemaResult = await _schemaProvisioner.EnsureFieldsAsync(job.Id, sourceList, targetList, cancellationToken).ConfigureAwait(false);
+            if (schemaResult.Created > 0)
+            {
+                // Reload target list fields after provisioning. Title is
+                // included so ComputeFieldPlan can fall back to title-based
+                // matching when source and target end up with different
+                // internal names (a SP REST CreateFieldAsXml quirk that
+                // sometimes URL-encodes the display name even when the
+                // SchemaXml specifies an explicit Name attribute, e.g.
+                // source "StartDateTime" → target "Start_x0020_date").
+                await targetList.LoadAsync(l => l.Fields.QueryProperties(
+                    f => f.InternalName, f => f.Title, f => f.ReadOnlyField, f => f.Hidden,
+                    f => f.FieldTypeKind, f => f.AllowMultipleValues,
+                    f => f.CustomFormatter, f => f.AutoIndexed,
+                    f => f.Indexed, f => f.Group, f => f.Description)).ConfigureAwait(false);
+                _logger.LogInformation("Pre-created {Count} fields on target list before item copy", schemaResult.Created);
+            }
 
-        // Bind any custom content types the source list uses (and that already exist
-        // at the web level on target — copied earlier by SiteSchemaCopyService).
-        // OOB CTs (Item / Document / Folder / Page) are skipped — SP creates the
-        // matching defaults on every list automatically. Isolated try/catch: a CT
-        // deserialization error here must NOT abort the whole list copy.
-        progress?.Report(new ListCopyProgress { Phase = "Linking content types", Processed = 0, Total = totalItems });
-        try
-        {
-            await LinkListContentTypesAsync(sourceList, targetList, cancellationToken).ConfigureAwait(false);
+            // Bind any custom content types the source list uses (and that already exist
+            // at the web level on target — copied earlier by SiteSchemaCopyService).
+            // OOB CTs (Item / Document / Folder / Page) are skipped — SP creates the
+            // matching defaults on every list automatically. Isolated try/catch: a CT
+            // deserialization error here must NOT abort the whole list copy.
+            progress?.Report(new ListCopyProgress { Phase = "Linking content types", Processed = 0, Total = totalItems });
+            try
+            {
+                await LinkListContentTypesAsync(sourceList, targetList, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Content-type binding failed for list {Title} — continuing with default CTs.", SafeProp(() => sourceList.Title, "?"));
+            }
         }
-        catch (Exception ex)
+        else
         {
-            _logger.LogWarning(ex, "Content-type binding failed for list {Title} — continuing with default CTs.", SafeProp(() => sourceList.Title, "?"));
+            _logger.LogInformation("ItemsOnly mode for '{Title}': skipping metadata / schema / CT phases.",
+                SafeProp(() => sourceList.Title, "?"));
         }
 
         var fieldPlan = ComputeFieldPlan(sourceList, targetList);
@@ -394,32 +445,37 @@ public sealed class ListCopyService : IListCopyService
         // target showed the default value instead of the source value.
         var itemsViewFieldsXml = BuildItemsViewFieldsXml(fieldPlan, isLibrary);
 
-        // Replay column-level JSON formatters (CustomFormatter) from source → target
-        // for every field that exists on both sides. This restores conditional row
-        // formatting, color thresholds, icon decorations, etc.
-        progress?.Report(new ListCopyProgress { Phase = "Copying column formatters", Processed = 0, Total = totalItems });
-        int formattersCopied = 0;
-        try
+        // Column formatters + view replay only run in StructureAndContent
+        // mode. ItemsOnly leaves the existing target list's formatters and
+        // views exactly as the user has them.
+        int formattersCopied = 0, viewsCopied = 0;
+        if (options.Mode == ListCopyMode.StructureAndContent)
         {
-            formattersCopied = await CopyColumnFormattersAsync(sourceList, targetList, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Column formatter copy failed for {Title} — continuing without formatters.", SafeProp(() => sourceList.Title, "?"));
-        }
+            // Replay column-level JSON formatters (CustomFormatter) from source → target
+            // for every field that exists on both sides. This restores conditional row
+            // formatting, color thresholds, icon decorations, etc.
+            progress?.Report(new ListCopyProgress { Phase = "Copying column formatters", Processed = 0, Total = totalItems });
+            try
+            {
+                formattersCopied = await CopyColumnFormattersAsync(sourceList, targetList, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Column formatter copy failed for {Title} — continuing without formatters.", SafeProp(() => sourceList.Title, "?"));
+            }
 
-        // Replay views (excluding hidden + personal). Each view carries its CAML
-        // query, view fields, RowLimit, Paged flag, and CustomFormatter (header /
-        // footer / row JSON). Default view flag is honored.
-        progress?.Report(new ListCopyProgress { Phase = "Copying views", Processed = 0, Total = totalItems });
-        int viewsCopied = 0;
-        try
-        {
-            viewsCopied = await CopyViewsAsync(sourceList, targetList, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "View copy failed for {Title} — continuing without view replay.", SafeProp(() => sourceList.Title, "?"));
+            // Replay views (excluding hidden + personal). Each view carries its CAML
+            // query, view fields, RowLimit, Paged flag, and CustomFormatter (header /
+            // footer / row JSON). Default view flag is honored.
+            progress?.Report(new ListCopyProgress { Phase = "Copying views", Processed = 0, Total = totalItems });
+            try
+            {
+                viewsCopied = await CopyViewsAsync(sourceList, targetList, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "View copy failed for {Title} — continuing without view replay.", SafeProp(() => sourceList.Title, "?"));
+            }
         }
 
         // Detect a PowerApps-customized form on the source list. We can't auto-port
@@ -828,69 +884,102 @@ public sealed class ListCopyService : IListCopyService
         var lookup = new List<LookupFieldInfo>();
         var skipped = new List<string>();
         var sourceToTarget = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        // Track which target field names are already claimed so a Title-
+        // fallback match doesn't overwrite a direct InternalName match.
+        // Without this, a source list with both "Category" (direct) AND
+        // "Category0" (Title="Category") would map BOTH to target's
+        // Category field, and the second source field's null/empty
+        // value would clobber the first one's real value at write time.
+        var usedTargetNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var f in sourceList.Fields.AsEnumerable())
+        // First pass: direct InternalName matches (highest priority — the
+        // source field IS the target field).
+        var sourceFields = sourceList.Fields.AsEnumerable().ToList();
+        var unmatched = new List<IField>();
+        foreach (var f in sourceFields)
         {
             if (f.Hidden || f.ReadOnlyField || SystemFields.Skip.Contains(f.InternalName))
             {
                 continue;
             }
-
-            // Try InternalName match first; fall back to Title match for
-            // the URL-encoding mismatch case.
-            string? targetName = null;
             if (targetByName.ContainsKey(f.InternalName))
             {
-                targetName = f.InternalName;
+                sourceToTarget[f.InternalName] = f.InternalName;
+                usedTargetNames.Add(f.InternalName);
+                AddToFieldPlan(f, f.InternalName, simple, user, lookup, skipped);
             }
             else
             {
-                var srcTitle = SafeProp(() => f.Title, "");
-                if (!string.IsNullOrEmpty(srcTitle) && targetByTitle.TryGetValue(srcTitle, out var tFld))
-                {
-                    var tName = SafeProp(() => tFld.InternalName, "");
-                    if (!string.IsNullOrEmpty(tName))
-                    {
-                        targetName = tName;
-                        _logger.LogInformation(
-                            "Field name mismatch resolved by Title: source '{Src}' → target '{Tgt}' (Title='{Title}')",
-                            f.InternalName, tName, srcTitle);
-                    }
-                }
-            }
-            if (targetName is null) continue;
-
-            // Track the mapping for downstream writes. Source-side reads
-            // use the source InternalName as the dict key; target writes
-            // translate to targetName via this map.
-            sourceToTarget[f.InternalName] = targetName;
-
-            if (SimpleFieldTypes.Contains(f.FieldTypeKind))
-            {
-                simple.Add(f.InternalName);
-            }
-            else if (f.FieldTypeKind == FieldType.User)
-            {
-                user.Add(new UserFieldInfo(f.InternalName, f.AllowMultipleValues));
-            }
-            else if (f.FieldTypeKind == FieldType.Lookup)
-            {
-                if (Guid.TryParse(f.LookupList?.Trim('{', '}'), out var sourceLookupListId))
-                {
-                    lookup.Add(new LookupFieldInfo(f.InternalName, sourceLookupListId, f.AllowMultipleValues));
-                }
-                else
-                {
-                    skipped.Add($"{f.InternalName}(Lookup-no-target)");
-                }
-            }
-            else
-            {
-                skipped.Add($"{f.InternalName}({f.FieldTypeKind})");
+                unmatched.Add(f);
             }
         }
 
+        // Second pass: Title-based fallback for source fields that
+        // didn't match by InternalName, but ONLY if the candidate
+        // target field hasn't already been claimed in pass 1.
+        foreach (var f in unmatched)
+        {
+            var srcTitle = SafeProp(() => f.Title, "");
+            if (string.IsNullOrEmpty(srcTitle)) continue;
+            if (!targetByTitle.TryGetValue(srcTitle, out var tFld)) continue;
+            var tName = SafeProp(() => tFld.InternalName, "");
+            if (string.IsNullOrEmpty(tName)) continue;
+            if (usedTargetNames.Contains(tName))
+            {
+                _logger.LogDebug(
+                    "Skipping Title fallback for source '{Src}' — target '{Tgt}' already claimed by another source field.",
+                    f.InternalName, tName);
+                continue;
+            }
+            sourceToTarget[f.InternalName] = tName;
+            usedTargetNames.Add(tName);
+            _logger.LogInformation(
+                "Field name mismatch resolved by Title: source '{Src}' → target '{Tgt}' (Title='{Title}')",
+                f.InternalName, tName, srcTitle);
+            AddToFieldPlan(f, tName, simple, user, lookup, skipped);
+        }
+
         return new FieldPlan(simple, user, lookup, skipped, targetByName, sourceToTarget);
+    }
+
+    /// <summary>
+    /// Per-field-type bucketing helper used by ComputeFieldPlan's
+    /// two-pass mapping. Centralised so the InternalName-direct and
+    /// Title-fallback passes apply identical type rules.
+    /// </summary>
+    private static void AddToFieldPlan(
+        IField f, string targetName,
+        List<string> simple, List<UserFieldInfo> user,
+        List<LookupFieldInfo> lookup, List<string> skipped)
+    {
+        // targetName is unused inside the helper — the caller already
+        // wrote it into the source→target dictionary. Bucketing is by
+        // source InternalName and FieldTypeKind only.
+        _ = targetName;
+
+        if (SimpleFieldTypes.Contains(f.FieldTypeKind))
+        {
+            simple.Add(f.InternalName);
+        }
+        else if (f.FieldTypeKind == FieldType.User)
+        {
+            user.Add(new UserFieldInfo(f.InternalName, f.AllowMultipleValues));
+        }
+        else if (f.FieldTypeKind == FieldType.Lookup)
+        {
+            if (Guid.TryParse(f.LookupList?.Trim('{', '}'), out var sourceLookupListId))
+            {
+                lookup.Add(new LookupFieldInfo(f.InternalName, sourceLookupListId, f.AllowMultipleValues));
+            }
+            else
+            {
+                skipped.Add($"{f.InternalName}(Lookup-no-target)");
+            }
+        }
+        else
+        {
+            skipped.Add($"{f.InternalName}({f.FieldTypeKind})");
+        }
     }
 
     /// <summary>
@@ -1122,22 +1211,22 @@ public sealed class ListCopyService : IListCopyService
         foreach (var (fieldName, jsonValue) in simpleJsonValues)
         {
             var typed = ConvertJsonToCsomFieldValue(jsonValue);
-            if (typed is null)
-            {
-                fieldDiagnostic.Append(fieldName).Append("=<null:").Append(jsonValue.ValueKind).Append("> ");
-                continue;
-            }
             // Translate source InternalName → target InternalName for the
             // CreateFieldAsXml-quirk case. Falls back to the source name
             // unchanged when there's no mapping (most fields).
             var targetFieldName = fieldPlan.SourceToTargetName.TryGetValue(fieldName, out var mapped)
                 ? mapped : fieldName;
-            fieldDiagnostic.Append(fieldName).Append('=').Append(typed.GetType().Name).Append(' ');
+            // Write the value even when it's null — CSOM null clears the
+            // field, which is exactly what we need to override SP's
+            // column default-on-create. Skipping the assignment leaves
+            // the column at its <Default>...</Default> SchemaXml value
+            // (e.g. Color=#008094) instead of mirroring source's empty.
+            fieldDiagnostic.Append(fieldName).Append('=').Append(typed?.GetType().Name ?? "null").Append(' ');
             try { newItem[targetFieldName] = typed; }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Could not set CSOM field {Field} (target name {TName}, type {Type})",
-                    fieldName, targetFieldName, typed.GetType().Name);
+                    fieldName, targetFieldName, typed?.GetType().Name ?? "null");
             }
         }
         _logger.LogInformation("CSOM AddItem on '{List}': simpleFields={Fields} userFields={UF} lookupFields={LF} preserveAudit={Audit}",
@@ -1707,7 +1796,29 @@ public sealed class ListCopyService : IListCopyService
         // Page via $top + the OData @odata.nextLink the server hands back.
         // Default $top=1000 stays well under the 5000-row list-view threshold
         // and gives the progress UI something to update on every hop.
-        string nextUrl = $"{apiBase}?$top=1000&$select={Uri.EscapeDataString(selectClause).Replace("%2C", ",", StringComparison.Ordinal)}";
+        // Build the OData query. Standard $top + $select for the simple
+        // case. Two ItemsOnly extras:
+        //   • options.ItemIds → restrict to a comma-OR-list of source IDs
+        //     (advanced item picker selection).
+        //   • options.ItemFilterCaml → wrapped via /Items?$filter=… for
+        //     simple text filter input. NOTE: SP REST $filter is more
+        //     restricted than CAML; we accept an OData filter expression
+        //     through the same field for the MVP. CAML <Where> support
+        //     would require RenderListDataAsStream which is heavier.
+        var queryExtras = new List<string> { "$top=1000", $"$select={Uri.EscapeDataString(selectClause).Replace("%2C", ",", StringComparison.Ordinal)}" };
+        if (options.ItemIds is { Count: > 0 })
+        {
+            // OData $filter: (Id eq 1 or Id eq 5 or Id eq 12)
+            var idClause = "(" + string.Join(" or ", options.ItemIds.Select(id => $"Id eq {id}")) + ")";
+            queryExtras.Add($"$filter={Uri.EscapeDataString(idClause)}");
+            _logger.LogInformation("ItemsOnly with explicit IDs ({Count}): only those rows will be copied.", options.ItemIds.Count);
+        }
+        else if (!string.IsNullOrWhiteSpace(options.ItemFilterCaml))
+        {
+            queryExtras.Add($"$filter={Uri.EscapeDataString(options.ItemFilterCaml!)}");
+            _logger.LogInformation("ItemsOnly with filter '{Filter}'.", options.ItemFilterCaml);
+        }
+        string nextUrl = $"{apiBase}?{string.Join("&", queryExtras)}";
         int safetyHops = 200;
 
         while (!string.IsNullOrEmpty(nextUrl) && safetyHops-- > 0)
@@ -1828,7 +1939,13 @@ public sealed class ListCopyService : IListCopyService
                     if (userIdPropByField.Values.Contains(prop.Name, StringComparer.OrdinalIgnoreCase)) continue;
                     if (lookupIdPropByField.Values.Contains(prop.Name, StringComparer.OrdinalIgnoreCase)) continue;
                     if (prop.Value.ValueKind == System.Text.Json.JsonValueKind.Object) continue;
-                    if (prop.Value.ValueKind == System.Text.Json.JsonValueKind.Null) continue;
+                    // Null is INTENTIONALLY kept — when source field is empty
+                    // (Choice/Text/etc.), we have to write null on target to
+                    // override SP's column-default-on-create. Otherwise items
+                    // land with the SchemaXml <Default>...</Default> value
+                    // and don't match source. ConvertJsonToCsomFieldValue
+                    // returns null for JsonValueKind.Null and the CSOM
+                    // setter accepts null to clear the field.
 
                     simpleJsonValues[prop.Name] = prop.Value.Clone();
                     if (string.Equals(prop.Name, "Title", StringComparison.Ordinal)

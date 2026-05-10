@@ -39,6 +39,14 @@ public partial class MigrationViewModel : ViewModelBase
     /// </summary>
     private readonly HashSet<string> _targetListTitles = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// (Id, Title) pairs of target lists, used to populate the per-row
+    /// "destination" dropdown when a row is in ItemsOnly mode. Shared
+    /// reference across every SelectableListItemViewModel so the
+    /// XAML ComboBox can bind to <c>AvailableTargetLists</c> on the row.
+    /// </summary>
+    public ObservableCollection<TargetListChoice> AvailableTargetLists { get; } = new();
+
     public AssessmentViewModel Assessment => _assessment;
     public MappingsViewModel Mappings => _mappingsVm;
 
@@ -393,6 +401,7 @@ public partial class MigrationViewModel : ViewModelBase
             foreach (var i in items)
             {
                 var vm = new SelectableListItemViewModel(i);
+                vm.AvailableTargetLists = AvailableTargetLists;
                 vm.PropertyChanged += OnSelectableChanged;
                 SourceLists.Add(vm);
             }
@@ -401,6 +410,10 @@ public partial class MigrationViewModel : ViewModelBase
 
             await targetTask.ConfigureAwait(true);
             RefreshTargetExistsHints();
+            // Pre-fill SelectedTargetList for any row that already has a
+            // matching target by title — saves a click when the user
+            // flips the row to ItemsOnly later.
+            AutoMatchTargetListsByTitle();
 
             AppendLog($"Loaded {SourceLists.Count} lists from source ({_targetListTitles.Count} on target).");
         }
@@ -417,6 +430,7 @@ public partial class MigrationViewModel : ViewModelBase
     private async Task LoadTargetTitlesAsync()
     {
         _targetListTitles.Clear();
+        AvailableTargetLists.Clear();
         if (_target is null)
         {
             return;
@@ -424,9 +438,13 @@ public partial class MigrationViewModel : ViewModelBase
         try
         {
             var targetItems = await _discovery.EnumerateListsAsync(_target, CancellationToken.None).ConfigureAwait(true);
-            foreach (var t in targetItems)
+            foreach (var t in targetItems.OrderBy(t => t.Title, StringComparer.OrdinalIgnoreCase))
             {
                 _targetListTitles.Add(t.Title);
+                if (t.ListId is { } guid && guid != Guid.Empty)
+                {
+                    AvailableTargetLists.Add(new TargetListChoice(guid, t.Title));
+                }
             }
         }
         catch (Exception ex)
@@ -442,6 +460,28 @@ public partial class MigrationViewModel : ViewModelBase
     /// reflects what would actually happen on Run. An empty TargetTitle behaves
     /// at run-time as "use source title", so we check against that instead.
     /// </summary>
+    /// <summary>
+    /// For each source row, if the target site has a list with the same
+    /// title, pre-select it as <see cref="SelectableListItemViewModel.SelectedTargetList"/>.
+    /// The user can override via the dropdown when they flip a row to
+    /// ItemsOnly mode. Only sets when not already set so a manual choice
+    /// from a previous load isn't clobbered.
+    /// </summary>
+    private void AutoMatchTargetListsByTitle()
+    {
+        if (AvailableTargetLists.Count == 0) return;
+        var byTitle = AvailableTargetLists.ToDictionary(t => t.Title, t => t, StringComparer.OrdinalIgnoreCase);
+        foreach (var row in SourceLists)
+        {
+            if (row.SelectedTargetList is not null) continue;
+            var key = row.EffectiveTargetTitleOverride ?? row.Item.Title;
+            if (key is not null && byTitle.TryGetValue(key, out var match))
+            {
+                row.SelectedTargetList = match;
+            }
+        }
+    }
+
     private void RefreshTargetExistsHints()
     {
         foreach (var row in SourceLists)
@@ -734,6 +774,18 @@ public partial class MigrationViewModel : ViewModelBase
         {
             item.IsSelected = false;
         }
+    }
+
+    /// <summary>
+    /// Stub for the advanced item picker (todo). The XAML "Choisir items…"
+    /// button binds to this command via parent-DataContext relative
+    /// binding, so we receive the row VM as <paramref name="row"/>.
+    /// </summary>
+    [RelayCommand]
+    private void OpenItemPicker(SelectableListItemViewModel? row)
+    {
+        if (row is null) return;
+        ToastBus.Show("Sélecteur d'items avancé : à venir (utilisez le filtre OData en attendant).", ToastType.Info);
     }
 
     private void OnSelectableChanged(object? sender, PropertyChangedEventArgs e)
@@ -1208,13 +1260,30 @@ public partial class MigrationViewModel : ViewModelBase
             // Lift the cap on auto-included lists so the ItemId mapping
             // table covers everything the parent list might reference.
             int? perListMaxItems = s.IsAutoIncluded ? int.MaxValue : (int?)null;
-            if (renamed is not null || perListCopyItems is not null || perListMaxItems is not null)
+
+            // ItemsOnly mode: pass the user-chosen target list id, the
+            // optional OData filter, and any explicit item-id selection.
+            // Mode is set explicitly only when the row is in ItemsOnly,
+            // so the default (StructureAndContent) inherits from bulk
+            // options for everything else.
+            ListCopyMode? perListMode = s.IsItemsOnly ? ListCopyMode.ItemsOnly : null;
+            Guid? perListTargetId = s.IsItemsOnly ? s.SelectedTargetList?.Id : null;
+            string? perListFilter = s.IsItemsOnly ? (string.IsNullOrWhiteSpace(s.ItemFilter) ? null : s.ItemFilter) : null;
+            IReadOnlyList<int>? perListItemIds = s.IsItemsOnly ? s.SelectedItemIds : null;
+
+            if (renamed is not null || perListCopyItems is not null || perListMaxItems is not null
+                || perListMode is not null || perListTargetId is not null
+                || perListFilter is not null || perListItemIds is not null)
             {
                 overrides[id] = new PerListOverride
                 {
                     TargetTitle = renamed,
                     CopyItems = perListCopyItems,
                     MaxItems = perListMaxItems,
+                    Mode = perListMode,
+                    TargetListId = perListTargetId,
+                    ItemFilterCaml = perListFilter,
+                    ItemIds = perListItemIds,
                 };
             }
         }
