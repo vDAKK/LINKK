@@ -107,15 +107,15 @@ public sealed class ListCopyService : IListCopyService
             };
         }
 
-        // Even on the "successful" path, if the list copy logged ANY errors
-        // (item-level FORMS catches, target metadata fail, etc.) the source
-        // context is likely partially poisoned. Reset proactively so the
-        // next list copy starts with a clean cache. The token cache lives
-        // on the auth provider so this is essentially free (no re-auth).
-        if (result.Errors.Count > 0)
-        {
-            try { await _contexts.ResetAsync(job.Source).ConfigureAwait(false); } catch { }
-        }
+        // ALWAYS reset the source context after each list copy. Even
+        // "successful" copies can leave the cache poisoned — for
+        // example Materials' views load fires the FORMS bug and
+        // returns OK after the raw-REST fallback, but the underlying
+        // PnP.Core cache is now in a state where subsequent list
+        // lookups (Web.Lists.AsEnumerable for Employee) throw and
+        // return cache size -1. The auth provider is kept separately
+        // so this is essentially free — no re-auth, no popup.
+        try { await _contexts.ResetAsync(job.Source).ConfigureAwait(false); } catch { }
         return result;
     }
 

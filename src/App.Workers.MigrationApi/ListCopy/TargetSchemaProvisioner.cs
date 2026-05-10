@@ -106,6 +106,26 @@ public sealed class TargetSchemaProvisioner
     /// EXCEPT for Calculated — calc fields are ReadOnly by nature but they ARE user
     /// data and we replay them via SchemaXml so SP recomputes the values on target.
     /// </summary>
+    /// <summary>
+    /// SP intrinsic field types that only make sense inside their parent
+    /// list-template content type (Reservations / Calendar / Tasks). When
+    /// we provision them onto a generic Custom List that doesn't have
+    /// the matching list-template event receivers, SP's AddItem pipeline
+    /// recognises the list as Reservations-shaped and rejects every row
+    /// with the generic 500 "Cannot complete this action" — even when
+    /// every other field is valid. The fields are also Sealed=TRUE so
+    /// they can't be deleted or hidden after the fact.
+    /// Skipping them at provisioning time keeps the target list as a
+    /// clean Custom List and lets items land cleanly. Source items
+    /// don't use them either (they live in the CT, not items).
+    /// </summary>
+    private static readonly HashSet<FieldType> IncompatibleSpecialFieldTypes =
+    [
+        FieldType.Recurrence,
+        FieldType.AllDayEvent,
+        FieldType.CrossProjectLink,
+    ];
+
     private static bool IsCopyableField(IField f, string name)
     {
         if (SafeGet(() => f.Hidden, false))
@@ -117,6 +137,10 @@ public sealed class TargetSchemaProvisioner
             return false;
         }
         var typeKind = SafeGet(() => f.FieldTypeKind, FieldType.Text);
+        if (IncompatibleSpecialFieldTypes.Contains(typeKind))
+        {
+            return false;
+        }
         var readOnly = SafeGet(() => f.ReadOnlyField, false);
         if (readOnly && typeKind != FieldType.Calculated)
         {
