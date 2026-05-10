@@ -91,7 +91,22 @@ public sealed class MultiListCopyService : IMultiListCopyService
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Multi-list copy failed for {Title}", dep.Title);
-                errors.Add($"{dep.Title}: {ex.Message}");
+                // Surface enough context to the user-facing error feed to
+                // diagnose without re-running with attached debugger. The
+                // exception type + the first PnP/LINKK call frame let us spot
+                // exactly which internal property setter triggers the
+                // recurring 'FORMS' enum deserialization bug — the first
+                // System.Enum frame (the literal throw site) is not useful
+                // on its own.
+                var origin = ex.GetType().Name;
+                var frames = ex.StackTrace?.Split('\n')
+                    .Select(s => s.Trim())
+                    .Where(s => s.StartsWith("at "))
+                    .Where(s => s.Contains("PnP.Core", StringComparison.Ordinal) || s.Contains("LINKK", StringComparison.Ordinal))
+                    .Take(3)
+                    .ToList() ?? [];
+                var origin2 = frames.Count > 0 ? string.Join("  →  ", frames) : "(no PnP/LINKK frame in stack)";
+                errors.Add($"{dep.Title}: [{origin}] {ex.Message}  ↳ {origin2}");
             }
         }
 

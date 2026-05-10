@@ -57,42 +57,166 @@ public sealed class ListCopyService : IListCopyService
         IProgress<ListCopyProgress>? progress,
         CancellationToken cancellationToken)
     {
+        // Outer safety net. The FORMS-style PnP.Core 1.15 enum-deserialization
+        // bug fires from many internal load paths we don't directly call (schema
+        // provisioner, content-type linker, item iteration, …); wrapping every
+        // one would be tedious AND would still leak via async LoadAsync chains
+        // we don't see. The pragmatic answer: wrap the entire copy body so ANY
+        // unhandled exception becomes a per-list error result, and the rest of
+        // the multi-list pipeline keeps going.
         var stopwatch = Stopwatch.StartNew();
+        try
+        {
+            return await CopyListInternalAsync(job, sourceListId, options, progress, stopwatch, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "List copy failed for {Id}", sourceListId);
+            return new ListCopyResult
+            {
+                ItemsCopied = 0,
+                ItemsFailed = 0,
+                ItemsSkipped = 0,
+                Duration = stopwatch.Elapsed,
+                Errors = [$"[{ex.GetType().Name}] {ex.Message}"],
+            };
+        }
+    }
+
+    private async Task<ListCopyResult> CopyListInternalAsync(
+        Job job,
+        Guid sourceListId,
+        ListCopyOptions options,
+        IProgress<ListCopyProgress>? progress,
+        Stopwatch stopwatch,
+        CancellationToken cancellationToken)
+    {
         var sourceCtx = await _contexts.GetOrCreateAsync(job.Source, cancellationToken).ConfigureAwait(false);
         var targetCtx = await _contexts.GetOrCreateAsync(job.Target, cancellationToken).ConfigureAwait(false);
 
         progress?.Report(new ListCopyProgress { Phase = "Loading source schema", Processed = 0, Total = 0 });
 
-        var sourceList = await sourceCtx.Web.Lists.GetByIdAsync(
-            sourceListId,
-            l => l.Title,
-            l => l.Description,
-            l => l.TemplateType,
-            l => l.ItemCount,
-            l => l.RootFolder,
-            l => l.EnableVersioning,
-            l => l.EnableMinorVersions,
-            l => l.ContentTypesEnabled,
-            l => l.EnableModeration,
-            l => l.EnableAttachments,
-            l => l.EnableFolderCreation,
-            l => l.NoCrawl,
-            l => l.Fields.QueryProperties(
-                f => f.InternalName, f => f.Title, f => f.FieldTypeKind,
-                f => f.Hidden, f => f.ReadOnlyField, f => f.SchemaXml,
-                f => f.LookupList, f => f.LookupField,
-                f => f.AllowMultipleValues, f => f.Choices,
-                f => f.CustomFormatter, f => f.AutoIndexed,
-                f => f.Indexed, f => f.Group, f => f.Description)).ConfigureAwait(false);
-        // Source ContentTypes are loaded separately inside LinkListContentTypesAsync
-        // — combining them in this big GetByIdAsync trips PnP.Core 1.13 on lists where
-        // SP returns a CT property that doesn't map to a known enum (e.g. "FORMS").
-        // Isolating the load lets that step fail-fast and skip without aborting the
-        // whole list copy.
+        // Staged load. PnP.Core 1.15 throws "Requested value 'FORMS' was not
+        // found" on certain lists (an enum-deserialization bug somewhere in
+        // its SP REST mapping — Enum.Parse(...) can't match the JSON value
+        // to the target enum). The bug is triggered by GetByIdAsync EVEN when
+        // selecting just Title — PnP.Core seems to deserialise the full
+        // response regardless of the $select clause we sent.
+        //
+        // Workaround: use the same load path that DiscoveryService uses
+        // successfully — Web.LoadAsync(w => w.Lists.QueryProperties(...)) on
+        // the LIST COLLECTION with minimal primitive properties — then
+        // iterate the in-memory collection to find our target list. From
+        // there, we LoadAsync each extra batch of properties separately, so
+        // a single offending enum property degrades gracefully instead of
+        // taking the whole list copy to FATAL.
+        //
+        // Stages:
+        //   1. Web.Lists.QueryProperties(Id, Title) → AsEnumerable lookup.
+        //      Proven-working path (matches DiscoveryService).
+        //   2. List metadata via LoadAsync — best-effort; on enum-deser
+        //      failure we fall back to defaults (TemplateType = GenericList,
+        //      ItemCount = 0, versioning toggles unset). The list still
+        //      copies with potentially-imperfect metadata fidelity.
+        //   3. Fields via LoadAsync — best-effort; if these don't load the
+        //      schema replay can't run, but we still create the target list.
 
-        var targetTitle = options.OverrideTargetTitle ?? sourceList.Title;
-        var totalItems = sourceList.ItemCount;
-        var isLibrary = sourceList.TemplateType == ListTemplateType.DocumentLibrary;
+        // Stage 1: try a fresh minimal load. If it throws (PnP.Core 1.15's
+        // FORMS enum-deserialization bug fires on the Web.Lists JSON response
+        // before our $select clause is honoured), we fall back to whatever
+        // Discovery already cached on this shared PnPContext.
+        try
+        {
+            await sourceCtx.Web.LoadAsync(w => w.Lists.QueryProperties(
+                l => l.Id, l => l.Title)).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex,
+                "Web.Lists fresh load failed in CopyListAsync — falling back to the Discovery-cached collection.");
+        }
+
+        // FirstOrDefault on an unloaded collection can also throw "property
+        // not yet loaded" — wrap the search itself so a failed fresh load
+        // followed by an empty cache produces a clean 'list-not-found'
+        // result rather than yet another stack trace in the journal.
+        IList? sourceList;
+        try
+        {
+            sourceList = sourceCtx.Web.Lists.AsEnumerable()
+                .FirstOrDefault(l => SafeProp(() => l.Id, Guid.Empty) == sourceListId);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Could not enumerate the Web.Lists cache to locate {Id}.", sourceListId);
+            sourceList = null;
+        }
+
+        if (sourceList is null)
+        {
+            _logger.LogError("Source list {Id} not found in Web.Lists collection — list copy aborted.", sourceListId);
+            return new ListCopyResult
+            {
+                ItemsCopied = 0,
+                ItemsSkipped = 0,
+                Duration = stopwatch.Elapsed,
+                Errors = [$"Liste source {sourceListId} introuvable (probable bug PnP.Core 1.15 sur la désérialisation JSON — voir le journal de Discovery)."],
+            };
+        }
+
+        bool listMetadataLoaded = true;
+        try
+        {
+            await sourceList.LoadAsync(
+                l => l.Description,
+                l => l.TemplateType,
+                l => l.ItemCount,
+                l => l.RootFolder,
+                l => l.EnableVersioning,
+                l => l.EnableMinorVersions,
+                l => l.ContentTypesEnabled,
+                l => l.EnableModeration,
+                l => l.EnableAttachments,
+                l => l.EnableFolderCreation,
+                l => l.NoCrawl).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            listMetadataLoaded = false;
+            _logger.LogWarning(ex,
+                "List metadata load failed for '{Title}' — proceeding with defaults (likely PnP.Core enum-deserialization bug)",
+                SafeProp(() => sourceList.Title, "?"));
+        }
+
+        try
+        {
+            await sourceList.LoadAsync(
+                l => l.Fields.QueryProperties(
+                    f => f.InternalName, f => f.Title, f => f.FieldTypeKind,
+                    f => f.Hidden, f => f.ReadOnlyField, f => f.SchemaXml,
+                    f => f.LookupList, f => f.LookupField,
+                    f => f.AllowMultipleValues, f => f.Choices,
+                    f => f.CustomFormatter, f => f.AutoIndexed,
+                    f => f.Indexed, f => f.Group, f => f.Description)).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex,
+                "Fields load failed for '{Title}' — schema replay will be skipped",
+                SafeProp(() => sourceList.Title, "?"));
+        }
+
+        var sourceTitle = SafeProp(() => sourceList.Title, "(unknown)");
+        var targetTitle = options.OverrideTargetTitle ?? sourceTitle;
+        var totalItems = SafeProp(() => sourceList.ItemCount, 0);
+        var sourceTemplateType = SafeProp(() => sourceList.TemplateType, ListTemplateType.GenericList);
+        var isLibrary = sourceTemplateType == ListTemplateType.DocumentLibrary;
+        if (!listMetadataLoaded)
+        {
+            _logger.LogInformation("List '{Title}' falling back to default metadata: TemplateType={Tpl}, ItemCount={Items}",
+                sourceTitle, sourceTemplateType, totalItems);
+        }
 
         progress?.Report(new ListCopyProgress
         {
@@ -101,7 +225,7 @@ public sealed class ListCopyService : IListCopyService
             Total = totalItems,
         });
 
-        var prep = await GetOrCreateTargetListAsync(targetCtx, targetTitle, sourceList.TemplateType, options, cancellationToken).ConfigureAwait(false);
+        var prep = await GetOrCreateTargetListAsync(targetCtx, targetTitle, sourceTemplateType, options, cancellationToken).ConfigureAwait(false);
         if (prep.List is null)
         {
             return new ListCopyResult
@@ -113,15 +237,30 @@ public sealed class ListCopyService : IListCopyService
         }
         var targetList = prep.List;
 
-        await targetList.LoadAsync(
-            l => l.Id,
-            l => l.Title,
-            l => l.RootFolder,
-            l => l.Fields.QueryProperties(
-                f => f.InternalName, f => f.ReadOnlyField, f => f.Hidden,
-                f => f.FieldTypeKind, f => f.AllowMultipleValues,
-                f => f.CustomFormatter, f => f.AutoIndexed,
-                f => f.Indexed, f => f.Group, f => f.Description)).ConfigureAwait(false);
+        // Wrap the target-list load: the target tenant may host its own list
+        // that triggers the PnP.Core 1.15 FORMS bug (a "Form Templates" library
+        // is enough), and we don't want a target-side enum failure to abort
+        // the copy of an unrelated source list. On failure we keep the
+        // partially-loaded targetList reference and rely on SafeProp/TryAssign
+        // for the rest of the flow.
+        try
+        {
+            await targetList.LoadAsync(
+                l => l.Id,
+                l => l.Title,
+                l => l.RootFolder,
+                l => l.Fields.QueryProperties(
+                    f => f.InternalName, f => f.ReadOnlyField, f => f.Hidden,
+                    f => f.FieldTypeKind, f => f.AllowMultipleValues,
+                    f => f.CustomFormatter, f => f.AutoIndexed,
+                    f => f.Indexed, f => f.Group, f => f.Description)).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex,
+                "Target-list load failed for '{Title}' — proceeding with what's already cached on the target context.",
+                SafeProp(() => targetList.Title, "?"));
+        }
 
         // ALWAYS persist the source→target ListId mapping — even when the target list
         // already existed and we're skipping its content. Dependent lists' Lookup
@@ -412,9 +551,31 @@ public sealed class ListCopyService : IListCopyService
         ListCopyOptions options,
         CancellationToken cancellationToken)
     {
-        await targetCtx.Web.LoadAsync(w => w.Lists.QueryProperties(l => l.Title, l => l.Id, l => l.TemplateType)).ConfigureAwait(false);
-        var existing = targetCtx.Web.Lists.AsEnumerable()
-            .FirstOrDefault(l => string.Equals(l.Title, title, StringComparison.OrdinalIgnoreCase));
+        // Same pattern as the source side: wrap the target Web.Lists load and
+        // drop TemplateType (an enum) — the target tenant may host its own
+        // list that triggers the PnP.Core 1.15 FORMS deserialization bug
+        // (e.g. a "Form Templates" library), which would abort the WHOLE
+        // copy of an unrelated source list. We only need Title + Id here to
+        // detect a name clash, so the enum-typed TemplateType is dead weight.
+        try
+        {
+            await targetCtx.Web.LoadAsync(w => w.Lists.QueryProperties(l => l.Title, l => l.Id)).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Target Web.Lists load failed — falling back to the cached collection for clash detection.");
+        }
+
+        IList? existing = null;
+        try
+        {
+            existing = targetCtx.Web.Lists.AsEnumerable()
+                .FirstOrDefault(l => string.Equals(SafeProp(() => l.Title, ""), title, StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Could not enumerate target lists for clash detection — assuming no existing list with title '{Title}'.", title);
+        }
 
         if (existing is not null)
         {

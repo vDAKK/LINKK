@@ -102,6 +102,38 @@ public partial class MigrationViewModel : ViewModelBase
     /// ItemsControl so the preview rail reads as a glance summary.</summary>
     public ObservableCollection<string> ActiveOptionTags { get; } = [];
 
+    /// <summary>
+    /// Final state of the most recent run. Drives the outcome banner colour
+    /// (success / partial / failure / cancelled) at the top of the preview
+    /// rail once a run completes — the user previously had to read the
+    /// "x/y OK" string in <see cref="ResultText"/> to figure out whether the
+    /// migration actually worked.
+    /// </summary>
+    [ObservableProperty] private MigrationOutcome _outcome = MigrationOutcome.None;
+
+    public bool IsOutcomeSuccess => Outcome == MigrationOutcome.Success;
+    public bool IsOutcomePartial => Outcome == MigrationOutcome.PartialFailure;
+    public bool IsOutcomeFailure => Outcome == MigrationOutcome.Failure;
+    public bool IsOutcomeCancelled => Outcome == MigrationOutcome.Cancelled;
+
+    public string OutcomeTitle => Outcome switch
+    {
+        MigrationOutcome.Success => "Migration terminée avec succès",
+        MigrationOutcome.PartialFailure => "Migration partiellement réussie",
+        MigrationOutcome.Failure => "Échec de la migration",
+        MigrationOutcome.Cancelled => "Migration annulée",
+        _ => "",
+    };
+
+    partial void OnOutcomeChanged(MigrationOutcome value)
+    {
+        OnPropertyChanged(nameof(IsOutcomeSuccess));
+        OnPropertyChanged(nameof(IsOutcomePartial));
+        OnPropertyChanged(nameof(IsOutcomeFailure));
+        OnPropertyChanged(nameof(IsOutcomeCancelled));
+        OnPropertyChanged(nameof(OutcomeTitle));
+    }
+
     /// <summary>True on the very first wizard step — hides the Précédent button.</summary>
     public bool IsFirstStep => CurrentStep == MigrationStep.Selection;
 
@@ -315,7 +347,16 @@ public partial class MigrationViewModel : ViewModelBase
         }
     }
 
-    partial void OnFilterTextChanged(string value) => ApplyFilter();
+    partial void OnFilterTextChanged(string value)
+    {
+        ApplyFilter();
+        OnPropertyChanged(nameof(HasFilter));
+    }
+
+    /// <summary>True when a non-empty filter is active. Drives the visibility
+    /// of the "Cocher les filtrés" button — that command is only meaningful
+    /// when a filter is restricting the table.</summary>
+    public bool HasFilter => !string.IsNullOrWhiteSpace(FilterText);
 
     private void UpdateSelectionSummary()
     {
@@ -647,6 +688,7 @@ public partial class MigrationViewModel : ViewModelBase
         _cts = new CancellationTokenSource();
         IsMigrating = true;
         ResultText = "";
+        Outcome = MigrationOutcome.None;
         Phase = "Starting…";
         PercentComplete = 0;
         LogLines.Clear();
@@ -845,7 +887,14 @@ public partial class MigrationViewModel : ViewModelBase
             State = JobState.Running,
             StartedAt = DateTimeOffset.UtcNow,
         };
-        await _jobStore.SaveJobAsync(jobToRun, _cts.Token).ConfigureAwait(true);
+        // SQLite OpenAsync respects the CT and throws TaskCanceledException
+        // if the user clicks Cancel between Run and the first SaveJob — that
+        // exception escapes the outer try/catch (it's still inside RunAsync's
+        // setup phase) and surfaces as an unhandled crash. CancellationToken.None
+        // here is the right call: this initial Save is just persisting the
+        // job's "Running" snapshot for audit, and we don't want the cancel
+        // path to leave the DB in a stale state with no record of the run.
+        await _jobStore.SaveJobAsync(jobToRun, CancellationToken.None).ConfigureAwait(true);
         AppendLog($"Job {jobToRun.Id} running with {selected.Count} list(s).");
 
         try
@@ -867,8 +916,9 @@ public partial class MigrationViewModel : ViewModelBase
         }
         catch (OperationCanceledException)
         {
-            ResultText = "Migration cancelled.";
+            ResultText = "Migration annulée par l'utilisateur.";
             Phase = "Cancelled";
+            Outcome = MigrationOutcome.Cancelled;
             await _jobStore.SaveJobAsync(jobToRun with
             {
                 State = JobState.Cancelled,
@@ -878,8 +928,9 @@ public partial class MigrationViewModel : ViewModelBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "Migration failed");
-            ResultText = $"Migration failed: {ex.Message}";
+            ResultText = $"Échec de la migration : {ex.Message}";
             Phase = "Failed";
+            Outcome = MigrationOutcome.Failure;
             AppendLog($"FATAL: {ex.Message}");
             await _jobStore.SaveJobAsync(jobToRun with
             {
@@ -949,9 +1000,16 @@ public partial class MigrationViewModel : ViewModelBase
         await ApplyOptionalPermissionsAsync(job, [selectable], options, _cts.Token).ConfigureAwait(true);
 
         LastTargetUrl = result.TargetListUrl;
-        ResultText = result.TargetListUrl is null
-            ? "Migration finished."
-            : $"Migration finished. Target: {result.TargetListUrl}";
+
+        // Single-list outcome: any item-level failure or list-level error is
+        // a partial; otherwise success.
+        var hasFailures = result.ItemsFailed > 0 || result.Errors.Count > 0 || result.FieldsFailed > 0;
+        Outcome = hasFailures ? MigrationOutcome.PartialFailure : MigrationOutcome.Success;
+        ResultText = hasFailures
+            ? $"Liste copiée avec {result.ItemsFailed} item(s) en échec et {result.Errors.Count} erreur(s) — voir le journal."
+            : (result.TargetListUrl is null
+                ? "Liste copiée avec succès."
+                : $"Liste copiée avec succès vers {result.TargetListUrl}.");
         Phase = "Done";
     }
 
@@ -1025,7 +1083,31 @@ public partial class MigrationViewModel : ViewModelBase
 
         await ApplyOptionalPermissionsAsync(job, selected, options, _cts.Token).ConfigureAwait(true);
 
-        ResultText = $"Migration multi-listes terminée ({result.ListResults.Count}/{ids.Count} OK, durée {result.TotalDuration:g}).";
+        // Multi-list outcome:
+        //   - All N lists copied AND no list-level errors AND every per-list
+        //     result has 0 failed items / 0 inner errors → Success
+        //   - At least 1 success but anything went wrong elsewhere → PartialFailure
+        //   - 0 successful list copies → Failure
+        var totalRequested = ids.Count;
+        var listLevelFailures = result.Errors.Count;
+        var listsWithInnerErrors = result.ListResults.Count(r => r.Result.ItemsFailed > 0 || r.Result.Errors.Count > 0 || r.Result.FieldsFailed > 0);
+        var fullySuccessful = result.ListResults.Count(r => r.Result.ItemsFailed == 0 && r.Result.Errors.Count == 0 && r.Result.FieldsFailed == 0);
+
+        if (fullySuccessful == totalRequested)
+        {
+            Outcome = MigrationOutcome.Success;
+            ResultText = $"{totalRequested} liste(s) migrée(s) avec succès — durée {result.TotalDuration:g}.";
+        }
+        else if (result.ListResults.Count == 0)
+        {
+            Outcome = MigrationOutcome.Failure;
+            ResultText = $"Aucune liste n'a pu être migrée ({listLevelFailures} échec(s) au niveau liste — voir le journal).";
+        }
+        else
+        {
+            Outcome = MigrationOutcome.PartialFailure;
+            ResultText = $"{fullySuccessful}/{totalRequested} liste(s) migrée(s) intégralement, {listsWithInnerErrors} liste(s) avec erreurs partielles, {listLevelFailures} échec(s) liste — durée {result.TotalDuration:g}.";
+        }
         Phase = "Done";
     }
 
@@ -1038,8 +1120,17 @@ public partial class MigrationViewModel : ViewModelBase
         if (CopySitePermissions)
         {
             AppendLog("Copying site permissions …");
-            var sp = await _permissions.CopySitePermissionsAsync(job.Source, job.Target, cancellationToken).ConfigureAwait(true);
-            AppendLog($"Site role assignments: copied={sp.RoleAssignmentsCopied}, unresolved={sp.PrincipalsUnresolved}, skipped={sp.RoleAssignmentsSkipped}");
+            try
+            {
+                var sp = await _permissions.CopySitePermissionsAsync(job.Source, job.Target, cancellationToken).ConfigureAwait(true);
+                AppendLog($"Site role assignments: copied={sp.RoleAssignmentsCopied}, unresolved={sp.PrincipalsUnresolved}, skipped={sp.RoleAssignmentsSkipped}");
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Skipping site permissions step");
+                AppendLog($"⚠ Permissions de site skippées : [{ex.GetType().Name}] {ex.Message}");
+            }
         }
 
         if (CopyListPermissions || CopyItemPermissions)
@@ -1077,16 +1168,35 @@ public partial class MigrationViewModel : ViewModelBase
                     // fails to hydrate that flag during discovery, so the gate would silently
                     // skip lists that actually do have unique permissions. CopyListPermissionsAsync
                     // re-checks the property server-side per-list and short-circuits when there's
-                    // nothing to copy.
-                    var lp = await _permissions.CopyListPermissionsAsync(job.Source, srcId, job.Target, targetId, cancellationToken).ConfigureAwait(true);
-                    AppendLog($"List '{s.Title}' role assignments: copied={lp.RoleAssignmentsCopied}, unresolved={lp.PrincipalsUnresolved}");
+                    // nothing to copy. Per-list try/catch so a single list throwing on the
+                    // recurring PnP "FORMS" enum bug doesn't take the whole run to FATAL.
+                    try
+                    {
+                        var lp = await _permissions.CopyListPermissionsAsync(job.Source, srcId, job.Target, targetId, cancellationToken).ConfigureAwait(true);
+                        AppendLog($"List '{s.Title}' role assignments: copied={lp.RoleAssignmentsCopied}, unresolved={lp.PrincipalsUnresolved}");
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Skipping list permissions for {Title}", s.Title);
+                        AppendLog($"⚠ Permissions liste '{s.Title}' skippées : [{ex.GetType().Name}] {ex.Message}");
+                    }
                 }
 
                 if (CopyItemPermissions)
                 {
                     AppendLog($"Scanning '{s.Title}' for per-item unique permissions …");
-                    var ip = await _permissions.CopyItemLevelPermissionsAsync(job, srcId, targetId, null, cancellationToken).ConfigureAwait(true);
-                    AppendLog($"List '{s.Title}' per-item: copied={ip.RoleAssignmentsCopied}, skipped={ip.RoleAssignmentsSkipped}, unresolved={ip.PrincipalsUnresolved}, errors={ip.Errors.Count}");
+                    try
+                    {
+                        var ip = await _permissions.CopyItemLevelPermissionsAsync(job, srcId, targetId, null, cancellationToken).ConfigureAwait(true);
+                        AppendLog($"List '{s.Title}' per-item: copied={ip.RoleAssignmentsCopied}, skipped={ip.RoleAssignmentsSkipped}, unresolved={ip.PrincipalsUnresolved}, errors={ip.Errors.Count}");
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Skipping item permissions for {Title}", s.Title);
+                        AppendLog($"⚠ Permissions items '{s.Title}' skippées : [{ex.GetType().Name}] {ex.Message}");
+                    }
                 }
             }
         }
@@ -1304,4 +1414,18 @@ public enum MigrationStep
     Content,
     Permissions,
     Launch,
+}
+
+/// <summary>
+/// Final state of a migration run. Drives the outcome banner on the preview
+/// rail (background colour, icon, headline) so the user sees at a glance
+/// whether the run worked, partially worked, or failed.
+/// </summary>
+public enum MigrationOutcome
+{
+    None,
+    Success,
+    PartialFailure,
+    Failure,
+    Cancelled,
 }

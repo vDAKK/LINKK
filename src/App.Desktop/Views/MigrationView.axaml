@@ -41,6 +41,44 @@
             <Setter Property="Foreground" Value="{StaticResource TextStrong}"/>
             <Setter Property="LetterSpacing" Value="-0.5"/>
         </Style>
+
+        <!-- Outcome banner: background + border tinted by run state. The same
+             classes drive the small status circle's background, so the banner
+             reads as one coherent visual block. -->
+        <Style Selector="Border.outcome-success">
+            <Setter Property="Background" Value="{StaticResource SuccessBg}"/>
+            <Setter Property="BorderBrush" Value="#A7F3D0"/>
+            <Setter Property="BorderThickness" Value="1"/>
+        </Style>
+        <Style Selector="Border.outcome-partial">
+            <Setter Property="Background" Value="{StaticResource WarnBg}"/>
+            <Setter Property="BorderBrush" Value="#FCD34D"/>
+            <Setter Property="BorderThickness" Value="1"/>
+        </Style>
+        <Style Selector="Border.outcome-failure">
+            <Setter Property="Background" Value="{StaticResource DangerBg}"/>
+            <Setter Property="BorderBrush" Value="#FECACA"/>
+            <Setter Property="BorderThickness" Value="1"/>
+        </Style>
+        <Style Selector="Border.outcome-cancelled">
+            <Setter Property="Background" Value="{StaticResource NeutralBg}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderStrong}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+        </Style>
+
+        <!-- Icon circle inside the banner: solid fill in the status colour. -->
+        <Style Selector="Border.outcome-success Border">
+            <Setter Property="Background" Value="{StaticResource SuccessFg}"/>
+        </Style>
+        <Style Selector="Border.outcome-partial Border">
+            <Setter Property="Background" Value="{StaticResource WarnFg}"/>
+        </Style>
+        <Style Selector="Border.outcome-failure Border">
+            <Setter Property="Background" Value="{StaticResource DangerFg}"/>
+        </Style>
+        <Style Selector="Border.outcome-cancelled Border">
+            <Setter Property="Background" Value="{StaticResource TextMuted}"/>
+        </Style>
     </UserControl.Styles>
 
     <!-- Two-column layout (60/40). Left = stacked form sections, scrolls
@@ -89,19 +127,27 @@
                                             Classes="ghost"/>
                                 </DockPanel>
 
+                                <!-- Filter row.
+                                     "Tout le site"      → toujours visible : réinitialise le filtre et coche TOUTES les listes du site.
+                                     "Cocher les filtrés" → seulement si un filtre est actif : coche uniquement les lignes visibles.
+                                     "Décocher"          → toujours visible : décoche selon le contexte (filtré ou tout). -->
                                 <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto,Auto" Margin="20,4,20,12">
                                     <TextBox Grid.Column="0" Text="{Binding FilterText}"
                                              Watermark="Filtrer par nom"
                                              Margin="0,0,8,0"/>
                                     <Button Grid.Column="1" Content="Tout le site"
                                             Command="{Binding SelectEntireSiteCommand}"
-                                            Classes="primary-solid" Margin="0,0,4,0"/>
-                                    <Button Grid.Column="2" Content="Cocher le filtre"
+                                            Classes="primary-solid" Margin="0,0,4,0"
+                                            ToolTip.Tip="Efface le filtre et coche toutes les listes du site (équivaut à « je veux tout migrer »)."/>
+                                    <Button Grid.Column="2" Content="Cocher les filtrés"
                                             Command="{Binding SelectAllFilteredCommand}"
-                                            Classes="ghost" Margin="0,0,4,0"/>
+                                            Classes="ghost" Margin="0,0,4,0"
+                                            IsVisible="{Binding HasFilter}"
+                                            ToolTip.Tip="Coche uniquement les lignes correspondant au filtre saisi ci-dessus."/>
                                     <Button Grid.Column="3" Content="Décocher"
                                             Command="{Binding DeselectAllFilteredCommand}"
-                                            Classes="ghost"/>
+                                            Classes="ghost"
+                                            ToolTip.Tip="Décoche les lignes actuellement visibles dans la table."/>
                                 </Grid>
 
                                 <Grid DockPanel.Dock="Top" ColumnDefinitions="40,72,*,180,90,80" Margin="20,4,20,8">
@@ -338,13 +384,16 @@
                     </StackPanel>
                 </Border>
 
-                <!-- Body scrolls if content overflows -->
-                <ScrollViewer>
-                    <StackPanel Margin="28,18,28,18" Spacing="20">
+                <!-- Body — three mutually exclusive branches: Idle (pre-run),
+                     Running, and Done. Each branch has at most one nested
+                     ScrollViewer so wheel events route correctly (the previous
+                     layout had two nested ScrollViewers, which made the
+                     journal un-scrollable on Mac). -->
+                <Grid>
 
-                        <!-- Idle/edit state: live counters + selection summary -->
-                        <StackPanel Spacing="20" IsVisible="{Binding !IsMigrating}">
-
+                    <!-- === IDLE branch: scrolling summary === -->
+                    <ScrollViewer IsVisible="{Binding !IsMigrating}">
+                        <StackPanel Margin="28,18,28,18" Spacing="20">
                             <!-- Big counters -->
                             <Grid ColumnDefinitions="*,*">
                                 <StackPanel Grid.Column="0" Classes="summary-stat" Spacing="2">
@@ -383,8 +432,7 @@
 
                             <Border Classes="section-divider"/>
 
-                            <!-- Conflict alert — affiché quand une ou plusieurs listes
-                                 sélectionnées portent un nom déjà présent côté cible. -->
+                            <!-- Conflict alert -->
                             <Border Classes="card-flat" Padding="14"
                                     IsVisible="{Binding HasClashes}">
                                 <StackPanel Spacing="8">
@@ -405,9 +453,13 @@
                                            Foreground="{StaticResource TextDefault}"/>
                             </StackPanel>
                         </StackPanel>
+                    </ScrollViewer>
 
-                        <!-- Running/done state: progress + log -->
-                        <StackPanel Spacing="16" IsVisible="{Binding IsMigrating}">
+                    <!-- === RUNNING branch: phase top, journal fills remaining ===
+                         The journal ScrollViewer is the *only* scroll container in
+                         this branch — wheel events go to it directly. -->
+                    <DockPanel IsVisible="{Binding IsMigrating}" Margin="28,18,28,0">
+                        <StackPanel DockPanel.Dock="Top" Spacing="16" Margin="0,0,0,16">
                             <StackPanel Spacing="3">
                                 <TextBlock Text="PHASE" Classes="label"/>
                                 <TextBlock Text="{Binding Phase}" FontWeight="SemiBold"
@@ -421,29 +473,15 @@
                                            Foreground="{StaticResource TextDefault}"/>
                             </StackPanel>
                         </StackPanel>
-
-                        <!-- Result + log (also visible when migration is done) -->
-                        <StackPanel Spacing="12" IsVisible="{Binding HasResult}">
-                            <Border Classes="section-divider"/>
-                            <StackPanel Spacing="6">
-                                <TextBlock Text="RÉSULTAT" Classes="label"/>
-                                <TextBlock Text="{Binding ResultText}" TextWrapping="Wrap" FontSize="13"
-                                           Foreground="{StaticResource TextDefault}"/>
-                                <Button Content="Ouvrir la liste cible" Command="{Binding OpenTargetUrlCommand}"
-                                        Classes="ghost" Margin="0,4,0,0" HorizontalAlignment="Left"
-                                        IsVisible="{Binding LastTargetUrl, Converter={x:Static v:BoolToBrushConverter.NotEmptyInstance}}"/>
-                            </StackPanel>
-                        </StackPanel>
-
-                        <!-- Live log — visible during/after run. Bounded height so it doesn't push the CTA off-screen. -->
-                        <Border Classes="card-flat" Padding="0" IsVisible="{Binding LogLines.Count, Converter={x:Static v:CountToBoolConverter.IsNonZero}}">
+                        <Border Classes="card-flat" Padding="0" Margin="0,0,0,18">
                             <DockPanel>
                                 <Border DockPanel.Dock="Top" Padding="14,12,14,8"
                                         BorderBrush="{StaticResource BorderSoft}" BorderThickness="0,0,0,1">
                                     <TextBlock Text="JOURNAL" Classes="label"/>
                                 </Border>
-                                <ScrollViewer Padding="14,8" Height="280"
-                                              VerticalScrollBarVisibility="Auto"
+                                <ScrollViewer x:Name="JournalRunningScroll"
+                                              Padding="14,8"
+                                              VerticalScrollBarVisibility="Visible"
                                               HorizontalScrollBarVisibility="Disabled"
                                               AllowAutoHide="False">
                                     <ItemsControl ItemsSource="{Binding LogLines}">
@@ -459,8 +497,90 @@
                                 </ScrollViewer>
                             </DockPanel>
                         </Border>
-                    </StackPanel>
-                </ScrollViewer>
+                    </DockPanel>
+
+                    <!-- === DONE branch: outcome banner + result + journal === -->
+                    <DockPanel IsVisible="{Binding HasResult}" Margin="28,18,28,0">
+
+                        <!-- Outcome banner — colour + icon make success/failure
+                             unmistakable at a glance, instead of relying on the
+                             user to parse "x/y OK" out of the result text. -->
+                        <Border DockPanel.Dock="Top" Padding="18,14" CornerRadius="10" Margin="0,0,0,16"
+                                Classes.outcome-success="{Binding IsOutcomeSuccess}"
+                                Classes.outcome-partial="{Binding IsOutcomePartial}"
+                                Classes.outcome-failure="{Binding IsOutcomeFailure}"
+                                Classes.outcome-cancelled="{Binding IsOutcomeCancelled}">
+                            <Grid ColumnDefinitions="36,*">
+                                <!-- Status icon: filled circle with a vector glyph
+                                     (check / cross / dash / pause). Color tracks
+                                     the banner class via the same outcome bind. -->
+                                <Border Grid.Column="0" Width="32" Height="32" CornerRadius="999"
+                                        VerticalAlignment="Top"
+                                        Classes.outcome-success="{Binding IsOutcomeSuccess}"
+                                        Classes.outcome-partial="{Binding IsOutcomePartial}"
+                                        Classes.outcome-failure="{Binding IsOutcomeFailure}"
+                                        Classes.outcome-cancelled="{Binding IsOutcomeCancelled}">
+                                    <Panel>
+                                        <!-- Check (success) -->
+                                        <Path Data="M 8,16 L 13,21 L 24,10" Stroke="White" StrokeThickness="2.5"
+                                              StrokeLineCap="Round" StrokeJoin="Round" Fill="Transparent"
+                                              IsVisible="{Binding IsOutcomeSuccess}"/>
+                                        <!-- Cross (failure) -->
+                                        <Path Data="M 11,11 L 21,21 M 21,11 L 11,21" Stroke="White" StrokeThickness="2.5"
+                                              StrokeLineCap="Round" Fill="Transparent"
+                                              IsVisible="{Binding IsOutcomeFailure}"/>
+                                        <!-- Exclamation (partial) -->
+                                        <Path Data="M 16,9 L 16,17 M 16,21 L 16,22" Stroke="White" StrokeThickness="2.5"
+                                              StrokeLineCap="Round" Fill="Transparent"
+                                              IsVisible="{Binding IsOutcomePartial}"/>
+                                        <!-- Dash (cancelled) -->
+                                        <Path Data="M 9,16 L 23,16" Stroke="White" StrokeThickness="2.5"
+                                              StrokeLineCap="Round" Fill="Transparent"
+                                              IsVisible="{Binding IsOutcomeCancelled}"/>
+                                    </Panel>
+                                </Border>
+                                <StackPanel Grid.Column="1" Spacing="2" Margin="12,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding OutcomeTitle}" FontSize="15" FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextStrong}"/>
+                                    <TextBlock Text="{Binding ResultText}" TextWrapping="Wrap" FontSize="12"
+                                               Foreground="{StaticResource TextMuted}"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- "Ouvrir la liste cible" — single-list run only -->
+                        <Button DockPanel.Dock="Top" Content="Ouvrir la liste cible"
+                                Command="{Binding OpenTargetUrlCommand}"
+                                Classes="ghost" Margin="0,0,0,16" HorizontalAlignment="Left"
+                                IsVisible="{Binding LastTargetUrl, Converter={x:Static v:BoolToBrushConverter.NotEmptyInstance}}"/>
+
+                        <!-- Journal fills the rest, no nested scroll -->
+                        <Border Classes="card-flat" Padding="0" Margin="0,0,0,18">
+                            <DockPanel>
+                                <Border DockPanel.Dock="Top" Padding="14,12,14,8"
+                                        BorderBrush="{StaticResource BorderSoft}" BorderThickness="0,0,0,1">
+                                    <TextBlock Text="JOURNAL" Classes="label"/>
+                                </Border>
+                                <ScrollViewer x:Name="JournalDoneScroll"
+                                              Padding="14,8"
+                                              VerticalScrollBarVisibility="Visible"
+                                              HorizontalScrollBarVisibility="Disabled"
+                                              AllowAutoHide="False">
+                                    <ItemsControl ItemsSource="{Binding LogLines}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding}"
+                                                           FontFamily="Cascadia Mono, Consolas, monospace" FontSize="11"
+                                                           Foreground="{Binding ., Converter={x:Static v:LogLineToBrushConverter.Instance}}"
+                                                           Margin="0,1" TextWrapping="Wrap"/>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </DockPanel>
+                        </Border>
+                    </DockPanel>
+                </Grid>
             </DockPanel>
         </Border>
     </Grid>

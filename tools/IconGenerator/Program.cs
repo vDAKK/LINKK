@@ -59,29 +59,39 @@ static SKImage RenderLogo(int size)
     var canvas = surface.Canvas;
     canvas.Clear(SKColors.Transparent);
 
-    // === Rounded badge background — diagonal indigo→violet gradient,
-    //     matching the Stripe-Atlas hero CTA. Same hexes as App.axaml's
-    //     BrandGradient (#6366F1 → #8B5CF6). ===
-    float badgeRadius = size * 14f / 64f;  // 14/64 = same proportion as the SVG
-    var badgeRect = new SKRect(0, 0, size, size);
+    // === Apple's macOS app-icon template proportions ===
+    // Reference: 1024-canvas with an 824-squircle centred — 100px inset on
+    // every side (~9.77%). Apple does the drop shadow at render time, and
+    // the inset is what keeps every Dock icon visually aligned. Without it,
+    // our badge looks oversized next to standard apps in the Dock.
+    // Squircle corner radius is ~22.5% of the inner edge.
+    float inset = size * 100f / 1024f;
+    float innerEdge = size - 2 * inset;
+    float innerRadius = innerEdge * 185f / 824f;
+
+    // === Rounded badge — diagonal indigo→violet gradient, matching App.axaml's
+    //     BrandGradient (#6366F1 → #8B5CF6). Drawn inset, not edge-to-edge. ===
+    var badgeRect = new SKRect(inset, inset, size - inset, size - inset);
     using (var paint = new SKPaint
     {
         IsAntialias = true,
         Shader = SKShader.CreateLinearGradient(
-            new SKPoint(0, 0),
-            new SKPoint(size, size),
+            new SKPoint(inset, inset),
+            new SKPoint(size - inset, size - inset),
             new[] { new SKColor(0x63, 0x66, 0xF1), new SKColor(0x8B, 0x5C, 0xF6) },
             new[] { 0f, 1f },
             SKShaderTileMode.Clamp),
     })
     {
-        canvas.DrawRoundRect(badgeRect, badgeRadius, badgeRadius, paint);
+        canvas.DrawRoundRect(badgeRect, innerRadius, innerRadius, paint);
     }
 
-    // === Two interlocking chain links — white stroke, no fill, rounded
-    //     rectangles overlapping in the middle. Sizes scaled from the 64px
-    //     reference SVG so geometry stays identical at every export size. ===
-    float strokeWidth = size * 4.5f / 64f;
+    // === Two interlocking chain links — white stroke. Geometry is in the same
+    //     64-unit reference as the SVG; we scale onto innerEdge (not the full
+    //     canvas), then translate by the inset so the artwork lives inside
+    //     the squircle. ===
+    float scale = innerEdge / 64f;
+    float strokeWidth = scale * 4.5f;
     using (var stroke = new SKPaint
     {
         IsAntialias = true,
@@ -91,12 +101,13 @@ static SKImage RenderLogo(int size)
         Color = SKColors.White,
     })
     {
-        // Reference SVG (64x64): rect x=11 y=22 w=24 h=20 rx=10
-        //                        rect x=29 y=22 w=24 h=20 rx=10
-        float scale = size / 64f;
         float linkRx = 10f * scale;
-        var leftLink = new SKRect(11 * scale, 22 * scale, (11 + 24) * scale, (22 + 20) * scale);
-        var rightLink = new SKRect(29 * scale, 22 * scale, (29 + 24) * scale, (22 + 20) * scale);
+        var leftLink = new SKRect(
+            inset + 11 * scale, inset + 22 * scale,
+            inset + (11 + 24) * scale, inset + (22 + 20) * scale);
+        var rightLink = new SKRect(
+            inset + 29 * scale, inset + 22 * scale,
+            inset + (29 + 24) * scale, inset + (22 + 20) * scale);
         canvas.DrawRoundRect(leftLink, linkRx, linkRx, stroke);
         canvas.DrawRoundRect(rightLink, linkRx, linkRx, stroke);
     }

@@ -57,14 +57,34 @@ public sealed class ListDependencyAnalyzer : IListDependencyAnalyzer
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var list = await sourceCtx.Web.Lists.GetByIdAsync(
-                listId,
-                l => l.Title,
-                l => l.Fields.QueryProperties(
+            // GetByIdAsync triggers PnP.Core 1.15's FORMS enum-deserialization
+            // bug on tenants where any list returns a non-standard enum value.
+            // Locate the list via the cached Web.Lists collection (populated
+            // by Discovery), then load Fields separately. The Fields load can
+            // also trip the bug — caught and the list treated as having no
+            // dependencies rather than aborting the topo sort.
+            var list = SafeLocateList(sourceCtx, listId);
+            if (list is null)
+            {
+                _logger.LogWarning("List {Id} not in cached collection — treated as dep-free for topo sort", listId);
+                result.Add(new ListDependency(listId, listId.ToString(), []));
+                continue;
+            }
+
+            try
+            {
+                await list.LoadAsync(l => l.Fields.QueryProperties(
                     f => f.InternalName,
                     f => f.FieldTypeKind,
                     f => f.Hidden,
                     f => f.LookupList)).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Fields load failed for list {Id} — treated as dep-free", listId);
+                result.Add(new ListDependency(listId, SafeRead(() => list.Title, listId.ToString()), []));
+                continue;
+            }
 
             var deps = new HashSet<Guid>();
             foreach (var f in list.Fields.AsEnumerable())
@@ -114,14 +134,26 @@ public sealed class ListDependencyAnalyzer : IListDependencyAnalyzer
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var list = await sourceCtx.Web.Lists.GetByIdAsync(
-                listId,
-                l => l.Title,
-                l => l.Fields.QueryProperties(
+            var list = SafeLocateList(sourceCtx, listId);
+            if (list is null)
+            {
+                _logger.LogWarning("List {Id} not in cached collection — skipping dep expansion for it", listId);
+                continue;
+            }
+
+            try
+            {
+                await list.LoadAsync(l => l.Fields.QueryProperties(
                     f => f.InternalName,
                     f => f.FieldTypeKind,
                     f => f.Hidden,
                     f => f.LookupList)).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Fields load failed for list {Id} — skipping dep expansion for it", listId);
+                continue;
+            }
 
             foreach (var f in list.Fields.AsEnumerable())
             {
@@ -134,5 +166,31 @@ public sealed class ListDependencyAnalyzer : IListDependencyAnalyzer
         }
 
         return referenced;
+    }
+
+    /// <summary>
+    /// Locate a list in the shared PnPContext's already-populated Web.Lists
+    /// collection. Discovery loads the collection at app startup; using its
+    /// cache here avoids re-issuing a GetByIdAsync that would trip the
+    /// recurring PnP.Core 1.15 enum-deserialization bug ("FORMS" not found).
+    /// Returns null when the cache is missing the list (caller decides what
+    /// to do — usually skip).
+    /// </summary>
+    private static IList? SafeLocateList(PnP.Core.Services.PnPContext sourceCtx, Guid listId)
+    {
+        try
+        {
+            return sourceCtx.Web.Lists.AsEnumerable()
+                .FirstOrDefault(l => SafeRead(() => l.Id, Guid.Empty) == listId);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static T SafeRead<T>(Func<T> getter, T fallback)
+    {
+        try { return getter(); } catch { return fallback; }
     }
 }
