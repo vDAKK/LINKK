@@ -29,6 +29,14 @@ public sealed record PerListOverride
 {
     public string? TargetTitle { get; init; }
     public bool? CopyItems { get; init; }
+
+    /// <summary>
+    /// Per-list cap for the items count. Used to FORCE a higher cap on
+    /// auto-included Lookup-target lists than the global "MaxItems" knob —
+    /// if the dep list is truncated mid-way, every Lookup value in dependent
+    /// lists pointing past the cap ends up empty after migration.
+    /// </summary>
+    public int? MaxItems { get; init; }
 }
 
 public interface IMultiListCopyService

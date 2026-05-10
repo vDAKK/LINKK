@@ -42,6 +42,12 @@ internal static class AppHost
         builder.Logging.AddSerilog(Log.Logger, dispose: true);
 
         builder.Services.AddLinkkInfrastructure();
+        // ListCopyService falls back to direct REST POST against
+        // AddValidateUpdateItemUsingPath when PnP.Core's dictionary-add
+        // serialiser trips on the AutoIndexed-not-loaded bug. The fallback
+        // uses IHttpClientFactory rather than holding its own HttpClient
+        // so the runtime pools sockets correctly.
+        builder.Services.AddHttpClient();
 
         // Worker services
         builder.Services.AddSingleton<IDiscoveryService, DiscoveryService>();

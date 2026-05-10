@@ -186,7 +186,83 @@ public partial class MigrationViewModel : ViewModelBase
         _mappingsVm = mappings;
         _logger = logger;
 
+        LoadPersistedToggles();
         RecomputeActiveOptionTags();
+    }
+
+    /// <summary>
+    /// Where the toggle state file lives. Single-user app, so a flat JSON
+    /// file in the OS-specific app-data folder is plenty (no Sqlite for
+    /// pure UI preferences).
+    /// </summary>
+    private static string TogglesPath
+    {
+        get
+        {
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LINKK");
+            Directory.CreateDirectory(dir);
+            return Path.Combine(dir, "toggles.json");
+        }
+    }
+
+    private sealed record PersistedToggles(
+        bool? CopyItems, bool? PreserveVersions, bool? PreserveAuthorEditor,
+        bool? CopyListPermissions, bool? CopyItemPermissions, bool? CopySitePermissions,
+        bool? CopySiteColumns, bool? CopySiteContentTypes, bool? CopySiteGroups,
+        bool? CopySiteBranding, bool? CopyModernPages, bool? CopySubSites, bool? CopySiteNavigation,
+        int? MaxItems, string? ConflictPolicy);
+
+    /// <summary>
+    /// Restore the user's last toggle/dropdown state from disk so opening
+    /// the app doesn't reset choices on every launch.
+    /// </summary>
+    private void LoadPersistedToggles()
+    {
+        try
+        {
+            if (!File.Exists(TogglesPath)) return;
+            var json = File.ReadAllText(TogglesPath);
+            var t = System.Text.Json.JsonSerializer.Deserialize<PersistedToggles>(json);
+            if (t is null) return;
+
+            if (t.CopyItems is { } v1) CopyItems = v1;
+            if (t.PreserveVersions is { } v2) PreserveVersions = v2;
+            if (t.PreserveAuthorEditor is { } v3) PreserveAuthorEditor = v3;
+            if (t.CopyListPermissions is { } v4) CopyListPermissions = v4;
+            if (t.CopyItemPermissions is { } v5) CopyItemPermissions = v5;
+            if (t.CopySitePermissions is { } v6) CopySitePermissions = v6;
+            if (t.CopySiteColumns is { } v7) CopySiteColumns = v7;
+            if (t.CopySiteContentTypes is { } v8) CopySiteContentTypes = v8;
+            if (t.CopySiteGroups is { } v9) CopySiteGroups = v9;
+            if (t.CopySiteBranding is { } v10) CopySiteBranding = v10;
+            if (t.CopyModernPages is { } v11) CopyModernPages = v11;
+            if (t.CopySubSites is { } v12) CopySubSites = v12;
+            if (t.CopySiteNavigation is { } v13) CopySiteNavigation = v13;
+            if (t.MaxItems is { } v14) MaxItems = v14;
+            if (!string.IsNullOrEmpty(t.ConflictPolicy)) ConflictPolicy = t.ConflictPolicy;
+        }
+        catch
+        {
+            // Corrupt or unreadable file — fall back to compiled defaults.
+        }
+    }
+
+    private void PersistToggles()
+    {
+        try
+        {
+            var t = new PersistedToggles(
+                CopyItems, PreserveVersions, PreserveAuthorEditor,
+                CopyListPermissions, CopyItemPermissions, CopySitePermissions,
+                CopySiteColumns, CopySiteContentTypes, CopySiteGroups,
+                CopySiteBranding, CopyModernPages, CopySubSites, CopySiteNavigation,
+                MaxItems, ConflictPolicy);
+            File.WriteAllText(TogglesPath, System.Text.Json.JsonSerializer.Serialize(t));
+        }
+        catch
+        {
+            // Non-critical — losing the next-launch state is annoying but not fatal.
+        }
     }
 
     public void UpdateConnections(TenantConnection? source, TenantConnection? target)
@@ -223,6 +299,63 @@ public partial class MigrationViewModel : ViewModelBase
     /// once per (source) connection so the user lands on a populated screen rather than
     /// having to hunt for a "Charger" button — the ShareGate-style behavior.
     /// </summary>
+    /// <summary>
+    /// Apply a previous job's configuration to the current Migration view —
+    /// re-select the same lists and re-apply the recorded JobOptions. The
+    /// user then just has to click Lancer to replay. Source/target are NOT
+    /// reconnected here: this assumes the user is already connected to
+    /// either the same sites or compatible ones. A mismatch is logged but
+    /// not blocking.
+    /// </summary>
+    public async void ApplyReplayAsync(Job sourceJob, IReadOnlyList<Guid> sourceListIds)
+    {
+        try
+        {
+            // Make sure the source-list table is populated before we try to
+            // tick checkboxes — the user may have just landed on Migration.
+            await AutoLoadIfNeededAsync().ConfigureAwait(true);
+
+            // Connection mismatch hint: SiteUrl differing means the replay
+            // will run against a different scope than the original job.
+            if (_source is not null && !Uri.Equals(_source.SiteUrl, sourceJob.Source.SiteUrl))
+            {
+                AppendLog($"⚠ Rejeu : la connexion source actuelle ({_source.SiteUrl}) diffère du job d'origine ({sourceJob.Source.SiteUrl}). Les listes seront cochées par GUID — vérifie que les noms correspondent.");
+            }
+
+            // Restore options. Job persists PreserveVersions + OnConflict;
+            // the rest of the toggles are transient and stay at the user's
+            // current state — that matches how a re-run would behave anyway.
+            PreserveVersions = sourceJob.Options.PreserveVersions;
+            ConflictPolicy = sourceJob.Options.OnConflict.ToString();
+
+            // Pre-select lists: clear current selection, then tick every
+            // row whose ListId matches. Lists from the original job that
+            // no longer exist on the current source are silently skipped.
+            foreach (var row in SourceLists)
+            {
+                row.IsSelected = false;
+                row.IsAutoIncluded = false;
+            }
+            var wantedIds = sourceListIds.ToHashSet();
+            int matched = 0;
+            foreach (var row in SourceLists)
+            {
+                if (row.Item.ListId is Guid id && wantedIds.Contains(id))
+                {
+                    row.IsSelected = true;
+                    matched++;
+                }
+            }
+            UpdateSelectionSummary();
+            AppendLog($"Rejeu préparé : {matched}/{wantedIds.Count} liste(s) du job précédent retrouvée(s) sur la source actuelle. Clique Lancer pour démarrer.");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Replay setup failed");
+            AppendLog($"⚠ Préparation du rejeu échouée : {ex.Message}");
+        }
+    }
+
     public async Task AutoLoadIfNeededAsync()
     {
         if (_hasAutoLoadedForCurrentSource || _source is null || IsLoadingLists)
@@ -419,19 +552,27 @@ public partial class MigrationViewModel : ViewModelBase
         if (CopySitePermissions) ActiveOptionTags.Add("Perms site");
     }
 
-    partial void OnCopySiteColumnsChanged(bool value) => RecomputeActiveOptionTags();
-    partial void OnCopySiteContentTypesChanged(bool value) => RecomputeActiveOptionTags();
-    partial void OnCopySiteNavigationChanged(bool value) => RecomputeActiveOptionTags();
-    partial void OnCopySiteBrandingChanged(bool value) => RecomputeActiveOptionTags();
-    partial void OnCopyModernPagesChanged(bool value) => RecomputeActiveOptionTags();
-    partial void OnCopySubSitesChanged(bool value) => RecomputeActiveOptionTags();
-    partial void OnCopyItemsChanged(bool value) => RecomputeActiveOptionTags();
-    partial void OnPreserveVersionsChanged(bool value) => RecomputeActiveOptionTags();
-    partial void OnPreserveAuthorEditorChanged(bool value) => RecomputeActiveOptionTags();
-    partial void OnCopySiteGroupsChanged(bool value) => RecomputeActiveOptionTags();
-    partial void OnCopyListPermissionsChanged(bool value) => RecomputeActiveOptionTags();
-    partial void OnCopyItemPermissionsChanged(bool value) => RecomputeActiveOptionTags();
-    partial void OnCopySitePermissionsChanged(bool value) => RecomputeActiveOptionTags();
+    private void OnToggleChanged()
+    {
+        RecomputeActiveOptionTags();
+        PersistToggles();
+    }
+
+    partial void OnCopySiteColumnsChanged(bool value) => OnToggleChanged();
+    partial void OnCopySiteContentTypesChanged(bool value) => OnToggleChanged();
+    partial void OnCopySiteNavigationChanged(bool value) => OnToggleChanged();
+    partial void OnCopySiteBrandingChanged(bool value) => OnToggleChanged();
+    partial void OnCopyModernPagesChanged(bool value) => OnToggleChanged();
+    partial void OnCopySubSitesChanged(bool value) => OnToggleChanged();
+    partial void OnCopyItemsChanged(bool value) => OnToggleChanged();
+    partial void OnPreserveVersionsChanged(bool value) => OnToggleChanged();
+    partial void OnPreserveAuthorEditorChanged(bool value) => OnToggleChanged();
+    partial void OnCopySiteGroupsChanged(bool value) => OnToggleChanged();
+    partial void OnCopyListPermissionsChanged(bool value) => OnToggleChanged();
+    partial void OnCopyItemPermissionsChanged(bool value) => OnToggleChanged();
+    partial void OnCopySitePermissionsChanged(bool value) => OnToggleChanged();
+    partial void OnConflictPolicyChanged(string value) => PersistToggles();
+    partial void OnMaxItemsChanged(int value) => PersistToggles();
 
     partial void OnResultTextChanged(string value) =>
         HasResult = !string.IsNullOrEmpty(value);
@@ -706,43 +847,53 @@ public partial class MigrationViewModel : ViewModelBase
         // site columns onto the target web BEFORE starting list copies. Lists
         // that reuse those columns (via SchemaXml replay) will then bind to the
         // matching target site column instead of creating a list-local copy.
-        if (CopySiteColumns)
+        // Toggle behaviour:
+        //   ON  → replicate ALL custom site columns (full copy).
+        //   OFF → still replicate the columns the SELECTED lists actually
+        //         depend on (auto-include). Without this, list field /
+        //         content type creation would fail downstream when a list
+        //         field references a site column that's missing on target.
+        var selectedListIds = selected.Where(s => s.Item.ListId is not null)
+            .Select(s => s.Item.ListId!.Value)
+            .ToList();
+        try
         {
-            try
+            var siteResult = CopySiteColumns
+                ? await _siteSchema.CopySiteColumnsAsync(_source, _target, _cts.Token).ConfigureAwait(true)
+                : await _siteSchema.CopyReferencedSiteColumnsAsync(_source, _target, selectedListIds, _cts.Token).ConfigureAwait(true);
+            var label = CopySiteColumns ? "Colonnes du site" : "Colonnes du site (auto-incluses)";
+            AppendLog($"{label} : {siteResult.FieldsCreated} créées, {siteResult.FieldsAlreadyPresent} déjà présentes, {siteResult.FieldsSkippedOob} OOB ignorées, {siteResult.FieldsFailed} échec(s).");
+            foreach (var err in siteResult.Errors.Take(3))
             {
-                var siteResult = await _siteSchema.CopySiteColumnsAsync(_source, _target, _cts.Token).ConfigureAwait(true);
-                AppendLog($"Site columns: {siteResult.FieldsCreated} créées, {siteResult.FieldsAlreadyPresent} déjà présentes, {siteResult.FieldsSkippedOob} OOB ignorées, {siteResult.FieldsFailed} échec(s).");
-                foreach (var err in siteResult.Errors.Take(3))
-                {
-                    AppendLog($"  ! {err}");
-                }
+                AppendLog($"  ! {err}");
             }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Site column copy failed — continuing with list-level columns only.");
-                AppendLog($"⚠ Copie des colonnes de site échouée : {ex.Message} — on continue avec les colonnes locales aux listes.");
-            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Site column copy failed — continuing with list-level columns only.");
+            AppendLog($"⚠ Copie des colonnes de site échouée : {ex.Message} — on continue avec les colonnes locales aux listes.");
         }
 
         // Web-level content types — must come AFTER site columns so the field
-        // links can resolve. Lists that reuse a custom CT will then bind to the
-        // matching target web CT (same hierarchical ID preserves inheritance).
-        if (CopySiteContentTypes)
+        // links can resolve. Same toggle semantics as columns: OFF still
+        // copies the CTs that the selected lists derive from (prefix-match
+        // on the hierarchical StringId).
+        try
         {
-            try
+            var ctResult = CopySiteContentTypes
+                ? await _siteSchema.CopySiteContentTypesAsync(_source, _target, _cts.Token).ConfigureAwait(true)
+                : await _siteSchema.CopyReferencedSiteContentTypesAsync(_source, _target, selectedListIds, _cts.Token).ConfigureAwait(true);
+            var label = CopySiteContentTypes ? "Content types du site" : "Content types du site (auto-inclus)";
+            AppendLog($"{label} : {ctResult.ContentTypesCreated} créés, {ctResult.ContentTypesAlreadyPresent} déjà présents, {ctResult.ContentTypesSkippedOob} OOB ignorés, {ctResult.ContentTypesFailed} échec(s) — {ctResult.FieldLinksApplied} liens de champs appliqués.");
+            foreach (var err in ctResult.Errors.Take(3))
             {
-                var ctResult = await _siteSchema.CopySiteContentTypesAsync(_source, _target, _cts.Token).ConfigureAwait(true);
-                AppendLog($"Site content types: {ctResult.ContentTypesCreated} créés, {ctResult.ContentTypesAlreadyPresent} déjà présents, {ctResult.ContentTypesSkippedOob} OOB ignorés, {ctResult.ContentTypesFailed} échec(s) — {ctResult.FieldLinksApplied} liens de champs appliqués.");
-                foreach (var err in ctResult.Errors.Take(3))
-                {
-                    AppendLog($"  ! {err}");
-                }
+                AppendLog($"  ! {err}");
             }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Site content-types copy failed — continuing without web-level CTs.");
-                AppendLog($"⚠ Copie des content types de site échouée : {ex.Message} — on continue avec les CTs locaux aux listes.");
-            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Site content-types copy failed — continuing without web-level CTs.");
+            AppendLog($"⚠ Copie des content types de site échouée : {ex.Message} — on continue avec les CTs locaux aux listes.");
         }
 
         // Site navigation — disabled by default in this version. PnP.Core 1.13's
@@ -944,8 +1095,16 @@ public partial class MigrationViewModel : ViewModelBase
             IsMigrating = false;
             _cts?.Dispose();
             _cts = null;
+            // Notify the shell so it can refresh the history view (which
+            // already-mounted in the background tab) without the user having
+            // to click "Rafraîchir" themselves.
+            MigrationCompleted?.Invoke(this, EventArgs.Empty);
         }
     }
+
+    /// <summary>Raised after each migration run finishes (success / failure
+    /// / cancelled). ShellViewModel listens to refresh the History tab.</summary>
+    public event EventHandler? MigrationCompleted;
 
     private async Task RunSingleAsync(Job job, SelectableListItemViewModel selectable, ListCopyOptions options)
     {
@@ -1043,12 +1202,19 @@ public partial class MigrationViewModel : ViewModelBase
             bool? perListCopyItems = s.IsAutoIncluded
                 ? true
                 : (s.CopyItems ? null : false);
-            if (renamed is not null || perListCopyItems is not null)
+            // Same reasoning for MaxItems: the global cap (default 1000) is
+            // a "test" knob, but on a Lookup-target list the cap silently
+            // breaks every dependent Lookup value pointing past the cap.
+            // Lift the cap on auto-included lists so the ItemId mapping
+            // table covers everything the parent list might reference.
+            int? perListMaxItems = s.IsAutoIncluded ? int.MaxValue : (int?)null;
+            if (renamed is not null || perListCopyItems is not null || perListMaxItems is not null)
             {
                 overrides[id] = new PerListOverride
                 {
                     TargetTitle = renamed,
                     CopyItems = perListCopyItems,
+                    MaxItems = perListMaxItems,
                 };
             }
         }

@@ -29,6 +29,12 @@
          three; the upgrade should make the defensives unnecessary on the happy path.
          If a 1.13→1.15 API break shows up at compile time, revert this two-version
          bump to 1.14.0 which has fewer changes. -->
+    <!-- Reverted from 1.15.373-nightly: that nightly transitively pulled
+         MSAL 4.73.0, which broke interactive auth on macOS 26 (Tahoe) — the
+         user got "Failed: macOS 26.3.1" trying to connect either tenant.
+         Until we have a known-good MSAL+macOS 26 combination we stay on
+         1.15.0 and live with the FORMS enum bug, which only degrades
+         migration runs (and is now caught + reported, not FATAL). -->
     <PackageVersion Include="PnP.Core" Version="1.15.0" />
     <PackageVersion Include="PnP.Core.Auth" Version="1.15.0" />
     <PackageVersion Include="Microsoft.Graph" Version="5.56.0" />
@@ -43,6 +49,10 @@
   </ItemGroup>
 
   <ItemGroup Label="Auth (MSAL)">
+    <!-- MSAL 4.70.2 was the last version that authenticates cleanly on
+         macOS 26 (Tahoe). 4.73.0 (pulled by PnP.Core nightly) regressed
+         on this OS and surfaces "Failed: macOS 26.3.1" on every
+         interactive sign-in. Stay pinned to 4.70.2. -->
     <PackageVersion Include="Microsoft.Identity.Client" Version="4.70.2" />
     <PackageVersion Include="Microsoft.Identity.Client.Broker" Version="4.70.2" />
     <PackageVersion Include="Microsoft.Identity.Client.Extensions.Msal" Version="4.70.2" />

@@ -1,4 +1,9 @@
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input.Platform;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using LINKK.Workers.Discovery;
 
 namespace LINKK.Desktop.ViewModels;
@@ -65,4 +70,64 @@ public partial class SelectableListItemViewModel : ObservableObject
         string.Equals(TargetTitle?.Trim(), Item.Title, StringComparison.Ordinal)
             ? null
             : (string.IsNullOrWhiteSpace(TargetTitle) ? null : TargetTitle.Trim());
+
+    /// <summary>Open the source list URL in the system browser. Bound to a
+    /// right-click context-menu entry on each row.</summary>
+    [RelayCommand]
+    private void OpenInBrowser()
+    {
+        if (string.IsNullOrEmpty(Url))
+        {
+            return;
+        }
+        try
+        {
+            Process.Start(new ProcessStartInfo(Url) { UseShellExecute = true });
+        }
+        catch
+        {
+            // Best-effort.
+        }
+    }
+
+    [RelayCommand]
+    private async Task CopyUrlAsync()
+    {
+        if (await SetClipboardTextAsync(Url))
+        {
+            ToastBus.Show("URL copiée dans le presse-papiers", ToastType.Success);
+        }
+    }
+
+    [RelayCommand]
+    private async Task CopyGuidAsync()
+    {
+        var g = Item.ListId?.ToString("N") ?? "";
+        if (await SetClipboardTextAsync(g))
+        {
+            ToastBus.Show("GUID copié dans le presse-papiers", ToastType.Success);
+        }
+    }
+
+    private static async Task<bool> SetClipboardTextAsync(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        try
+        {
+            // Avalonia 11 routes clipboard through the active TopLevel; on the
+            // classic desktop lifetime the MainWindow's clipboard is the right
+            // surface to push to. Fully-qualified to disambiguate from the
+            // LINKK.Application namespace.
+            if (global::Avalonia.Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop
+                && desktop.MainWindow?.Clipboard is IClipboard cb)
+            {
+                await cb.SetTextAsync(text).ConfigureAwait(false);
+                return true;
+            }
+        }
+        catch
+        {
+        }
+        return false;
+    }
 }

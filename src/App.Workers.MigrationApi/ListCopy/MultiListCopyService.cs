@@ -67,6 +67,7 @@ public sealed class MultiListCopyService : IMultiListCopyService
                 {
                     OverrideTargetTitle = ov.TargetTitle ?? options.OverrideTargetTitle,
                     CopyItems = ov.CopyItems ?? options.CopyItems,
+                    MaxItems = ov.MaxItems ?? options.MaxItems,
                 };
             }
 

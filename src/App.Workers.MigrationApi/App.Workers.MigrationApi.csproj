@@ -22,6 +22,7 @@
     <PackageReference Include="Azure.Storage.Blobs" />
     <PackageReference Include="Polly" />
     <PackageReference Include="PnP.Core" />
+    <PackageReference Include="Microsoft.SharePointOnline.CSOM" />
   </ItemGroup>
 
 </Project>

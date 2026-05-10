@@ -76,6 +76,19 @@ public interface ISiteSchemaCopyService
         CancellationToken cancellationToken);
 
     /// <summary>
+    /// Same as <see cref="CopySiteColumnsAsync"/> but only replicates the site
+    /// columns referenced by the given source list IDs (auto-include path).
+    /// Used when the user opts out of full site-column copy but we still need
+    /// to satisfy list-level dependencies — without these the list field /
+    /// content type creation would fail downstream.
+    /// </summary>
+    Task<SiteSchemaCopyResult> CopyReferencedSiteColumnsAsync(
+        TenantConnection source,
+        TenantConnection target,
+        IReadOnlyCollection<Guid> sourceListIds,
+        CancellationToken cancellationToken);
+
+    /// <summary>
     /// Copies non-OOB web-level content types from source to target. Each custom CT
     /// is recreated with the same hierarchical ID (so SP preserves inheritance from
     /// the same parent), name, group and description; then its field links are
@@ -85,6 +98,18 @@ public interface ISiteSchemaCopyService
     Task<SiteContentTypesCopyResult> CopySiteContentTypesAsync(
         TenantConnection source,
         TenantConnection target,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Same as <see cref="CopySiteContentTypesAsync"/> but only replicates the
+    /// custom content types actually used by the given source list IDs. Avoids
+    /// flooding the target with site CTs the migration scope doesn't need,
+    /// while still satisfying the per-list CT dependency.
+    /// </summary>
+    Task<SiteContentTypesCopyResult> CopyReferencedSiteContentTypesAsync(
+        TenantConnection source,
+        TenantConnection target,
+        IReadOnlyCollection<Guid> sourceListIds,
         CancellationToken cancellationToken);
 
     /// <summary>

@@ -8,6 +8,16 @@
              x:Class="LINKK.Desktop.Views.MigrationView"
              x:DataType="vm:MigrationViewModel">
 
+    <!-- Power-user keyboard shortcuts. ⌘⏎ on macOS = Ctrl+Enter on Windows
+         (Avalonia maps "Cmd" to the platform meta key). Triggered from any
+         focusable element inside the view. -->
+    <UserControl.KeyBindings>
+        <KeyBinding Gesture="Cmd+Enter" Command="{Binding RunMigrationCommand}"/>
+        <KeyBinding Gesture="Ctrl+Enter" Command="{Binding RunMigrationCommand}"/>
+        <KeyBinding Gesture="Cmd+R" Command="{Binding LoadSourceListsCommand}"/>
+        <KeyBinding Gesture="Ctrl+R" Command="{Binding LoadSourceListsCommand}"/>
+    </UserControl.KeyBindings>
+
     <UserControl.Styles>
         <!-- Section number badge (Stripe Checkout-style left-rail numerals).
              Displayed at the top-left of each form section to give the long
@@ -81,16 +91,22 @@
         </Style>
     </UserControl.Styles>
 
-    <!-- Two-column layout (60/40). Left = stacked form sections, scrolls
-         independently. Right = sticky preview rail that summarises the run
-         live and hosts the gradient CTA. The split kills the old wizard
-         click flow: user scrolls top→bottom to review every section, then
-         clicks the persistent "Lancer" CTA when satisfied. -->
-    <Grid ColumnDefinitions="*,400">
+    <!-- Two-column layout. Left = stacked form sections, scrolls
+         independently. Middle = drag handle (GridSplitter) to resize the
+         rail. Right = sticky preview rail that summarises the run live
+         and hosts the gradient CTA.
+         Initial width 400 px, with 320–700 px clamp so the rail can't
+         become too narrow for the counters or take over the whole window. -->
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="5"/>
+            <ColumnDefinition Width="400" MinWidth="320" MaxWidth="720"/>
+        </Grid.ColumnDefinitions>
 
         <!-- ========== LEFT COLUMN (form sections) ========== -->
         <ScrollViewer Grid.Column="0">
-            <StackPanel Margin="48,40,40,40" Spacing="32" MaxWidth="780" HorizontalAlignment="Stretch">
+            <StackPanel Margin="48,40,40,40" Spacing="32" HorizontalAlignment="Stretch">
 
                 <!-- Page header -->
                 <StackPanel Spacing="6">
@@ -164,6 +180,13 @@
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate x:DataType="vm:SelectableListItemViewModel">
                                                     <Border BorderBrush="{StaticResource BorderSoft}" BorderThickness="0,0,0,1" Padding="20,8">
+                                                        <Border.ContextMenu>
+                                                            <ContextMenu>
+                                                                <MenuItem Header="Ouvrir la liste dans le navigateur" Command="{Binding OpenInBrowserCommand}"/>
+                                                                <MenuItem Header="Copier l'URL" Command="{Binding CopyUrlCommand}"/>
+                                                                <MenuItem Header="Copier le GUID" Command="{Binding CopyGuidCommand}"/>
+                                                            </ContextMenu>
+                                                        </Border.ContextMenu>
                                                         <Grid ColumnDefinitions="40,72,*,180,90,80">
                                                             <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}" VerticalAlignment="Center"/>
                                                             <Border Grid.Column="1" Classes="pill neutral" HorizontalAlignment="Left" VerticalAlignment="Center">
@@ -199,11 +222,35 @@
                                             <TextBlock Text="Chargement des listes…" Classes="muted" HorizontalAlignment="Center"/>
                                         </StackPanel>
                                     </Border>
-                                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6"
+                                    <!-- Empty state: pédagogique, met en avant l'action utile.
+                                         Affiché uniquement quand le tableau est vide ET pas en cours
+                                         de chargement (sinon le placeholder "Chargement des listes…"
+                                         juste au-dessus prend le relais). -->
+                                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14" MaxWidth="400"
                                                 IsVisible="{Binding SourceLists.Count, Converter={x:Static v:CountToBoolConverter.IsZero}}">
-                                        <TextBlock Text="Aucune liste chargée" FontWeight="SemiBold" Classes="muted" HorizontalAlignment="Center"
+                                        <Border Width="56" Height="56" CornerRadius="14"
+                                                Background="{StaticResource SubtleSurface}"
+                                                BorderBrush="{StaticResource BorderSoft}"
+                                                BorderThickness="1"
+                                                HorizontalAlignment="Center"
+                                                IsVisible="{Binding !IsLoadingLists}">
+                                            <Path Data="M 4,5 L 20,5 M 4,12 L 20,12 M 4,19 L 14,19"
+                                                  Stroke="{StaticResource TextMuted}"
+                                                  StrokeThickness="2"
+                                                  StrokeLineCap="Round"
+                                                  Width="26" Height="26"
+                                                  Stretch="Uniform"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                        <TextBlock Text="Aucune liste chargée"
+                                                   FontSize="15" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TextStrong}"
+                                                   HorizontalAlignment="Center"
                                                    IsVisible="{Binding !IsLoadingLists}"/>
-                                        <TextBlock Text="Vérifiez la connexion source ou cliquez sur Recharger." Classes="faint" HorizontalAlignment="Center"
+                                        <TextBlock Text="Connectez la source dans l'onglet Connexions, puis revenez ici. Les listes apparaîtront automatiquement. Vous pouvez aussi cliquer sur Recharger pour réessayer."
+                                                   FontSize="13" TextWrapping="Wrap"
+                                                   Foreground="{StaticResource TextMuted}"
+                                                   HorizontalAlignment="Center" TextAlignment="Center"
                                                    IsVisible="{Binding !IsLoadingLists}"/>
                                     </StackPanel>
                                 </Grid>
@@ -246,22 +293,22 @@
                     <StackPanel Grid.Column="1" Spacing="12">
                         <StackPanel Spacing="4">
                             <TextBlock Text="Structure du site" Classes="h2"/>
-                            <TextBlock Classes="muted" Text="L'architecture d'information SharePoint partagée par toutes les listes — colonnes réutilisables, content types, navigation."/>
+                            <TextBlock Classes="muted" Text="L'architecture d'information SharePoint partagée par toutes les listes — colonnes réutilisables au niveau du site, content types, navigation. Ces éléments sont définis sur le site (pas sur les listes individuelles) et référencés par plusieurs listes."/>
                         </StackPanel>
                         <Border Classes="card">
                             <StackPanel Spacing="14">
-                                <CheckBox Content="Copier les colonnes de site" IsChecked="{Binding CopySiteColumns}"
-                                          ToolTip.Tip="Réplique les colonnes définies au niveau du site source vers la galerie du site cible AVANT les listes. OOB ignorées par groupe."/>
-                                <CheckBox Content="Copier les content types de site" IsChecked="{Binding CopySiteContentTypes}"
-                                          ToolTip.Tip="Réplique les CTs personnalisés avec leurs FieldLinks. Nécessite que les colonnes de site soient copiées."/>
+                                <CheckBox Content="Copier toutes les colonnes du site" IsChecked="{Binding CopySiteColumns}"
+                                          ToolTip.Tip="COCHÉ : copie l'intégralité des colonnes personnalisées du site source vers la galerie du site cible (utile pour une migration de site complète). DÉCOCHÉ : seules les colonnes du site dont une liste sélectionnée a besoin sont copiées automatiquement (auto-include). Les colonnes spécifiques aux listes sont migrées avec leur liste dans tous les cas."/>
+                                <CheckBox Content="Copier tous les content types du site" IsChecked="{Binding CopySiteContentTypes}"
+                                          ToolTip.Tip="COCHÉ : copie l'intégralité des content types personnalisés du site source. DÉCOCHÉ : seuls les content types dont une liste sélectionnée hérite sont copiés automatiquement. Les FieldLinks sont rejoués dans tous les cas après la copie des colonnes."/>
                                 <CheckBox Content="Copier la navigation (top + quick launch)" IsChecked="{Binding CopySiteNavigation}"
-                                          ToolTip.Tip="⚠ Désactivé dans cette version — limitation PnP.Core 1.13. À ré-activer en Phase 7.4."/>
+                                          ToolTip.Tip="Désactivé dans cette version — limitation PnP.Core 1.13. À réactiver dans une version future."/>
                                 <CheckBox Content="Copier le branding (logo, header, megamenu)" IsChecked="{Binding CopySiteBranding}"
-                                          ToolTip.Tip="Réplique l'apparence du site : URL du logo, layout du header, emphase de couleur, megamenu activé."/>
+                                          ToolTip.Tip="Réplique l'apparence du site : URL du logo, layout du header, emphase de couleur, megamenu activé. Les thèmes custom du tenant (palettes uploadées via PowerShell) ne sont pas couverts — ils nécessitent l'API admin SharePoint."/>
                                 <CheckBox Content="Copier les pages modernes (expérimental)" IsChecked="{Binding CopyModernPages}"
-                                          ToolTip.Tip="Recopie les pages client-side avec leur structure. Les web parts non-text (Hero, News, Image, custom SPFx) ne sont PAS migrés — un placeholder est posé."/>
+                                          ToolTip.Tip="Recopie les pages client-side du site avec leur structure (sections, colonnes) et les blocs texte. Les web parts non-textuels (Hero, News, Image, QuickLinks, SPFx custom) ne sont PAS migrés — un placeholder est posé à leur emplacement."/>
                                 <CheckBox Content="Créer les sous-sites (shells)" IsChecked="{Binding CopySubSites}"
-                                          ToolTip.Tip="Détecte les sous-sites de la source et crée des shells vides. Le contenu des sous-sites n'est pas migré ici."/>
+                                          ToolTip.Tip="Détecte les sous-sites de la source et crée des shells vides côté cible (titre, URL, template, langue). Le CONTENU de chaque sous-site (listes, pages) doit être migré séparément en lançant une nouvelle migration avec le sous-site comme source."/>
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -333,10 +380,16 @@
             </StackPanel>
         </ScrollViewer>
 
+        <!-- Drag handle between the form column and the preview rail. -->
+        <GridSplitter Grid.Column="1"
+                      Background="{StaticResource BorderSoft}"
+                      HorizontalAlignment="Stretch"
+                      ResizeDirection="Columns"/>
+
         <!-- ========== RIGHT COLUMN (sticky preview rail) ========== -->
-        <Border Grid.Column="1"
+        <Border Grid.Column="2"
                 BorderBrush="{StaticResource BorderSoft}"
-                BorderThickness="1,0,0,0"
+                BorderThickness="0"
                 Background="{StaticResource SubtleSurface}">
             <DockPanel>
 
@@ -487,10 +540,10 @@
                                     <ItemsControl ItemsSource="{Binding LogLines}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
-                                                <TextBlock Text="{Binding}"
-                                                           FontFamily="Cascadia Mono, Consolas, monospace" FontSize="11"
-                                                           Foreground="{Binding ., Converter={x:Static v:LogLineToBrushConverter.Instance}}"
-                                                           Margin="0,1" TextWrapping="Wrap"/>
+                                                <SelectableTextBlock Text="{Binding}"
+                                                                     FontFamily="Cascadia Mono, Consolas, monospace" FontSize="11"
+                                                                     Foreground="{Binding ., Converter={x:Static v:LogLineToBrushConverter.Instance}}"
+                                                                     Margin="0,1" TextWrapping="Wrap"/>
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
@@ -569,10 +622,10 @@
                                     <ItemsControl ItemsSource="{Binding LogLines}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
-                                                <TextBlock Text="{Binding}"
-                                                           FontFamily="Cascadia Mono, Consolas, monospace" FontSize="11"
-                                                           Foreground="{Binding ., Converter={x:Static v:LogLineToBrushConverter.Instance}}"
-                                                           Margin="0,1" TextWrapping="Wrap"/>
+                                                <SelectableTextBlock Text="{Binding}"
+                                                                     FontFamily="Cascadia Mono, Consolas, monospace" FontSize="11"
+                                                                     Foreground="{Binding ., Converter={x:Static v:LogLineToBrushConverter.Instance}}"
+                                                                     Margin="0,1" TextWrapping="Wrap"/>
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>

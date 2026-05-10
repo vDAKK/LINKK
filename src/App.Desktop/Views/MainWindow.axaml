@@ -13,6 +13,14 @@
         Title="LINKK"
         Icon="avares://LINKK.Desktop/Assets/linkk-logo.png">
 
+    <!-- Window-level shortcuts: "?" to open the shortcuts help overlay,
+         Esc to dismiss whichever overlay is currently open. -->
+    <Window.KeyBindings>
+        <KeyBinding Gesture="Shift+OemQuestion" Command="{Binding OpenShortcutsHelpCommand}"/>
+        <KeyBinding Gesture="Escape" Command="{Binding DismissOverlaysCommand}"/>
+    </Window.KeyBindings>
+
+    <Panel>
     <DockPanel>
         <!-- Horizontal topbar (replaces the previous dark left sidebar). Light
              surface, hairline border at the bottom, three sections:
@@ -76,26 +84,58 @@
                     </Button>
                 </StackPanel>
 
-                <!-- Right-side: tenant chip showing current Source → Target pair
-                     when at least one is connected. Acts as a passive status
-                     indicator without taking nav space. -->
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center"
+                <!-- Right-side: tenant chip with clickable Source → Target site
+                     URLs + an info button that opens the About panel. -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <Border Classes="pill"
+                            Classes.brand="{Binding BothConnected, FallbackValue=False}"
+                            Classes.warn="{Binding !BothConnected, FallbackValue=False}"
+                            Padding="10,3"
+                            VerticalAlignment="Center"
                             IsVisible="{Binding HasAnyConnection, FallbackValue=False}">
-                    <Border Classes="pill" Classes.brand="{Binding BothConnected, FallbackValue=False}"
-                            Classes.warn="{Binding !BothConnected, FallbackValue=False}">
-                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <Ellipse Width="6" Height="6"
-                                     Fill="{StaticResource BrandPrimary}"
-                                     IsVisible="{Binding BothConnected, FallbackValue=False}"
+                                     Fill="{StaticResource SuccessFg}"
+                                     IsVisible="{Binding HasSource, FallbackValue=False}"
                                      VerticalAlignment="Center"/>
                             <Ellipse Width="6" Height="6"
-                                     Fill="{StaticResource WarnFg}"
-                                     IsVisible="{Binding !BothConnected, FallbackValue=False}"
+                                     Fill="{StaticResource TextFaint}"
+                                     IsVisible="{Binding !HasSource, FallbackValue=False}"
                                      VerticalAlignment="Center"/>
-                            <TextBlock Text="{Binding ConnectionTag}" FontSize="12" FontWeight="Medium"
-                                       Foreground="{StaticResource TextDefault}" VerticalAlignment="Center"/>
+                            <Button Classes="link"
+                                    Content="{Binding SourceLabel}"
+                                    Command="{Binding OpenSourceInBrowserCommand}"
+                                    ToolTip.Tip="{Binding SourceUrl}"
+                                    IsEnabled="{Binding HasSource, FallbackValue=False}"/>
+                            <TextBlock Text="→" FontSize="13" VerticalAlignment="Center"
+                                       Foreground="{StaticResource TextFaint}" Margin="2,0"/>
+                            <Ellipse Width="6" Height="6"
+                                     Fill="{StaticResource SuccessFg}"
+                                     IsVisible="{Binding HasTarget, FallbackValue=False}"
+                                     VerticalAlignment="Center"/>
+                            <Ellipse Width="6" Height="6"
+                                     Fill="{StaticResource TextFaint}"
+                                     IsVisible="{Binding !HasTarget, FallbackValue=False}"
+                                     VerticalAlignment="Center"/>
+                            <Button Classes="link"
+                                    Content="{Binding TargetLabel}"
+                                    Command="{Binding OpenTargetInBrowserCommand}"
+                                    ToolTip.Tip="{Binding TargetUrl}"
+                                    IsEnabled="{Binding HasTarget, FallbackValue=False}"/>
                         </StackPanel>
                     </Border>
+
+                    <!-- About button — opens the LINKK info popup. -->
+                    <Button Classes="topnav" Command="{Binding OpenAboutCommand}"
+                            ToolTip.Tip="À propos de LINKK"
+                            Padding="8,8">
+                        <Path Data="M 12,2 A 10,10 0 1,0 12,22 A 10,10 0 1,0 12,2 Z M 12,7 L 12,7.01 M 12,11 L 12,17"
+                              Stroke="{StaticResource TextMuted}"
+                              StrokeThickness="1.6"
+                              StrokeLineCap="Round"
+                              Width="18" Height="18"
+                              Stretch="Uniform"/>
+                    </Button>
                 </StackPanel>
 
                 <!-- Bottom hairline gradient accent — 1px line that hints at the
@@ -112,4 +152,152 @@
         <!-- Active page content -->
         <ContentControl Content="{Binding CurrentPage}"/>
     </DockPanel>
+
+    <!-- About panel: full-window backdrop + centred card. Click on the
+         backdrop or the close button dismisses it. Rendered above the
+         DockPanel via the outer Panel so it occludes both topbar + page. -->
+    <Border Background="#80000000"
+            IsVisible="{Binding IsAboutOpen}"
+            Tapped="AboutBackdropTapped">
+        <Border Classes="card-hero" MaxWidth="480" VerticalAlignment="Center" HorizontalAlignment="Center"
+                Tapped="AboutCardTapped">
+            <StackPanel Spacing="20">
+                <StackPanel Orientation="Horizontal" Spacing="14" HorizontalAlignment="Center">
+                    <Border Width="56" Height="56" CornerRadius="14" Background="{StaticResource BrandGradient}">
+                        <Canvas Width="56" Height="56">
+                            <Rectangle Width="21" Height="17.5" RadiusX="8.75" RadiusY="8.75"
+                                       Stroke="White" StrokeThickness="3" Fill="Transparent"
+                                       Canvas.Left="9.6" Canvas.Top="19.25"/>
+                            <Rectangle Width="21" Height="17.5" RadiusX="8.75" RadiusY="8.75"
+                                       Stroke="White" StrokeThickness="3" Fill="Transparent"
+                                       Canvas.Left="25.4" Canvas.Top="19.25"/>
+                        </Canvas>
+                    </Border>
+                </StackPanel>
+                <StackPanel Spacing="4" HorizontalAlignment="Center">
+                    <TextBlock Text="LINKK" FontSize="28" FontWeight="Bold"
+                               Foreground="{StaticResource TextStrong}"
+                               LetterSpacing="-0.5" HorizontalAlignment="Center"/>
+                    <TextBlock Text="Outil de migration SharePoint Online → SharePoint Online"
+                               FontSize="13" Foreground="{StaticResource TextMuted}"
+                               HorizontalAlignment="Center" TextAlignment="Center"
+                               TextWrapping="Wrap" MaxWidth="380"/>
+                </StackPanel>
+                <Border Classes="surface" Padding="16,12">
+                    <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,6,Auto,6,Auto">
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="VERSION" Classes="label" Margin="0,0,16,0"/>
+                        <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding AppVersion}"
+                                   FontFamily="Cascadia Mono, Consolas, monospace" FontSize="12"
+                                   Foreground="{StaticResource TextDefault}"/>
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="STACK" Classes="label" Margin="0,0,16,0"/>
+                        <TextBlock Grid.Row="2" Grid.Column="1" Text=".NET 10 · Avalonia 11 · PnP.Core 1.15"
+                                   FontSize="12" Foreground="{StaticResource TextDefault}"/>
+                        <TextBlock Grid.Row="4" Grid.Column="0" Text="DONNÉES" Classes="label" Margin="0,0,16,0"/>
+                        <TextBlock Grid.Row="4" Grid.Column="1" Text="~/Library/Application Support/LINKK/"
+                                   FontFamily="Cascadia Mono, Consolas, monospace" FontSize="11"
+                                   Foreground="{StaticResource TextMuted}"/>
+                    </Grid>
+                </Border>
+                <Button Content="Fermer" Command="{Binding CloseAboutCommand}"
+                        Classes="ghost" HorizontalAlignment="Center" Padding="32,10"/>
+            </StackPanel>
+        </Border>
+    </Border>
+
+    <!-- Keyboard shortcut help overlay. Triggered by "?" or the topbar
+         button (not exposed yet — accessible via the About panel link). -->
+    <Border Background="#80000000"
+            IsVisible="{Binding IsShortcutsHelpOpen}"
+            Tapped="ShortcutsBackdropTapped">
+        <Border Classes="card-hero" MaxWidth="520" VerticalAlignment="Center" HorizontalAlignment="Center"
+                Tapped="ShortcutsCardTapped">
+            <StackPanel Spacing="20">
+                <StackPanel Spacing="2" HorizontalAlignment="Center">
+                    <TextBlock Text="Raccourcis clavier" FontSize="22" FontWeight="SemiBold"
+                               Foreground="{StaticResource TextStrong}" HorizontalAlignment="Center"/>
+                    <TextBlock Text="Accélérez les actions courantes" FontSize="13"
+                               Foreground="{StaticResource TextMuted}" HorizontalAlignment="Center"/>
+                </StackPanel>
+                <Border Classes="surface" Padding="20,16">
+                    <StackPanel Spacing="10">
+                        <Grid ColumnDefinitions="180,*">
+                            <Border Grid.Column="0" Classes="pill neutral" HorizontalAlignment="Left">
+                                <TextBlock Text="⌘ ⏎  ·  Ctrl+Enter" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="11" FontWeight="SemiBold"/>
+                            </Border>
+                            <TextBlock Grid.Column="1" Text="Lancer la migration" FontSize="13" VerticalAlignment="Center" Margin="14,0,0,0"
+                                       Foreground="{StaticResource TextDefault}"/>
+                        </Grid>
+                        <Grid ColumnDefinitions="180,*">
+                            <Border Grid.Column="0" Classes="pill neutral" HorizontalAlignment="Left">
+                                <TextBlock Text="⌘ R  ·  Ctrl+R" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="11" FontWeight="SemiBold"/>
+                            </Border>
+                            <TextBlock Grid.Column="1" Text="Recharger les listes source" FontSize="13" VerticalAlignment="Center" Margin="14,0,0,0"
+                                       Foreground="{StaticResource TextDefault}"/>
+                        </Grid>
+                        <Grid ColumnDefinitions="180,*">
+                            <Border Grid.Column="0" Classes="pill neutral" HorizontalAlignment="Left">
+                                <TextBlock Text="?" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="11" FontWeight="SemiBold"/>
+                            </Border>
+                            <TextBlock Grid.Column="1" Text="Afficher cette aide" FontSize="13" VerticalAlignment="Center" Margin="14,0,0,0"
+                                       Foreground="{StaticResource TextDefault}"/>
+                        </Grid>
+                        <Grid ColumnDefinitions="180,*">
+                            <Border Grid.Column="0" Classes="pill neutral" HorizontalAlignment="Left">
+                                <TextBlock Text="Échap" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="11" FontWeight="SemiBold"/>
+                            </Border>
+                            <TextBlock Grid.Column="1" Text="Fermer une fenêtre / popup" FontSize="13" VerticalAlignment="Center" Margin="14,0,0,0"
+                                       Foreground="{StaticResource TextDefault}"/>
+                        </Grid>
+                        <Grid ColumnDefinitions="180,*">
+                            <Border Grid.Column="0" Classes="pill neutral" HorizontalAlignment="Left">
+                                <TextBlock Text="Click-droit (liste)" FontFamily="Cascadia Mono, Consolas, monospace" FontSize="11" FontWeight="SemiBold"/>
+                            </Border>
+                            <TextBlock Grid.Column="1" Text="Ouvrir, copier l'URL ou le GUID d'une liste" FontSize="13" VerticalAlignment="Center" Margin="14,0,0,0"
+                                       Foreground="{StaticResource TextDefault}"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+                <Button Content="Fermer" Command="{Binding CloseShortcutsHelpCommand}"
+                        Classes="ghost" HorizontalAlignment="Center" Padding="32,10"/>
+            </StackPanel>
+        </Border>
+    </Border>
+
+    <!-- Toast stack — bottom-right floating cards, auto-dismissed. Pointer-
+         events let the user hover/click a card without freezing the timer
+         (Phase 2). Margin keeps cards out of the topbar/scrollbar area. -->
+    <ItemsControl ItemsSource="{Binding Toasts}"
+                  HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                  Margin="0,0,24,24"
+                  IsHitTestVisible="False">
+        <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+                <StackPanel Orientation="Vertical"/>
+            </ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:ToastViewModel">
+                <Border Classes="toast"
+                        Classes.toast-info="{Binding IsInfo}"
+                        Classes.toast-success="{Binding IsSuccess}"
+                        Classes.toast-warning="{Binding IsWarning}"
+                        Classes.toast-error="{Binding IsError}">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Ellipse Width="8" Height="8" VerticalAlignment="Center"
+                                 Fill="{StaticResource SuccessFg}" IsVisible="{Binding IsSuccess}"/>
+                        <Ellipse Width="8" Height="8" VerticalAlignment="Center"
+                                 Fill="{StaticResource WarnFg}" IsVisible="{Binding IsWarning}"/>
+                        <Ellipse Width="8" Height="8" VerticalAlignment="Center"
+                                 Fill="{StaticResource DangerFg}" IsVisible="{Binding IsError}"/>
+                        <Ellipse Width="8" Height="8" VerticalAlignment="Center"
+                                 Fill="{StaticResource BrandPrimary}" IsVisible="{Binding IsInfo}"/>
+                        <TextBlock Text="{Binding Message}" FontSize="13" FontWeight="Medium"
+                                   Foreground="{StaticResource TextStrong}"
+                                   TextWrapping="Wrap" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Border>
+            </DataTemplate>
+        </ItemsControl.ItemTemplate>
+    </ItemsControl>
+    </Panel>
 </Window>

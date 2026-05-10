@@ -93,9 +93,137 @@ public sealed class SiteSchemaCopyService : ISiteSchemaCopyService
         _logger = logger;
     }
 
-    public async Task<SiteSchemaCopyResult> CopySiteColumnsAsync(
+    public Task<SiteSchemaCopyResult> CopySiteColumnsAsync(
         TenantConnection source,
         TenantConnection target,
+        CancellationToken cancellationToken) =>
+        CopySiteColumnsCoreAsync(source, target, restrictToIds: null, cancellationToken);
+
+    public async Task<SiteSchemaCopyResult> CopyReferencedSiteColumnsAsync(
+        TenantConnection source,
+        TenantConnection target,
+        IReadOnlyCollection<Guid> sourceListIds,
+        CancellationToken cancellationToken)
+    {
+        // Walk the selected lists' Fields and collect every Id that's also
+        // present on the source web — that intersection is the set of site
+        // columns the lists actually depend on. SharePoint reuses the site
+        // column's GUID when adding it to a list, so the list-field Id ==
+        // site-column Id check is reliable.
+        //
+        // SAFETY NET: PnP.Core 1.15's recurring "FORMS" enum bug fires from
+        // many JSON-deser paths, including Web.Fields and List.Fields loads.
+        // If detection throws ENTIRELY (zero lists analysed) we'd silently
+        // skip every site column — and the user's lists would then fail to
+        // create their fields on target. So we fall back to copying the
+        // FULL custom set in that case: the user lifted the toggle to save
+        // time, but a working migration beats a fast broken one.
+        bool detectionFailed = false;
+        HashSet<Guid> referencedIds = [];
+        int listsScanned = 0;
+        try
+        {
+            (referencedIds, listsScanned) = await CollectReferencedSiteColumnIdsAsync(source, sourceListIds, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Site-column dependency detection threw — falling back to copying ALL custom site columns to keep dependent lists healthy.");
+            detectionFailed = true;
+        }
+
+        if (detectionFailed || listsScanned == 0)
+        {
+            _logger.LogInformation("Site-column dep detection produced no analysable lists — falling back to full copy.");
+            var full = await CopySiteColumnsCoreAsync(source, target, restrictToIds: null, cancellationToken).ConfigureAwait(false);
+            return full with
+            {
+                Errors = [.. full.Errors, "Détection des dépendances impossible (chargement des champs des listes échoué) — toutes les colonnes personnalisées du site ont été copiées par sécurité."],
+            };
+        }
+
+        if (referencedIds.Count == 0)
+        {
+            _logger.LogInformation("No site-column dependencies detected — none of the {N} list(s) reference a custom site column.", listsScanned);
+            return new SiteSchemaCopyResult { FieldsCreated = 0 };
+        }
+        return await CopySiteColumnsCoreAsync(source, target, referencedIds, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Returns (referenced site-column IDs, count of lists actually analysed).
+    /// The second value lets the caller distinguish "0 deps because nothing
+    /// matched" from "0 deps because every list-Fields load failed".
+    /// </summary>
+    private async Task<(HashSet<Guid> Ids, int ListsScanned)> CollectReferencedSiteColumnIdsAsync(
+        TenantConnection source,
+        IReadOnlyCollection<Guid> sourceListIds,
+        CancellationToken cancellationToken)
+    {
+        var sourceCtx = await _contexts.GetOrCreateAsync(source, cancellationToken).ConfigureAwait(false);
+
+        // Snapshot the set of site-column Ids so we can intersect with each
+        // list's field Ids. Wrapped in try/catch — if Web.Fields load tips
+        // the FORMS bug, the caller treats this as "detection failed" and
+        // falls back to the full copy.
+        HashSet<Guid> siteColumnIds;
+        try
+        {
+            await sourceCtx.Web.LoadAsync(w => w.Fields.QueryProperties(f => f.Id, f => f.InternalName)).ConfigureAwait(false);
+            siteColumnIds = sourceCtx.Web.Fields.AsEnumerable()
+                .Select(f => SafeProp(() => f.Id, Guid.Empty))
+                .Where(id => id != Guid.Empty)
+                .ToHashSet();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Web.Fields load failed during site-column dep detection.");
+            return ([], 0);
+        }
+
+        var referenced = new HashSet<Guid>();
+        int scanned = 0;
+        foreach (var listId in sourceListIds)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var list = sourceCtx.Web.Lists.AsEnumerable()
+                .FirstOrDefault(l => SafeProp(() => l.Id, Guid.Empty) == listId);
+            if (list is null)
+            {
+                continue;
+            }
+
+            try
+            {
+                await list.LoadAsync(l => l.Fields.QueryProperties(f => f.Id)).ConfigureAwait(false);
+                scanned++;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Could not enumerate fields for list {Id} during dep-detection — skipping that list.", listId);
+                continue;
+            }
+
+            // Don't filter on Hidden — a "hidden" list-field can still be a
+            // valid binding to a site column we need to copy. The site-column
+            // copy step itself decides whether to emit the column based on
+            // its own Hidden flag at the WEB level.
+            foreach (var f in list.Fields.AsEnumerable())
+            {
+                var fid = SafeProp(() => f.Id, Guid.Empty);
+                if (fid != Guid.Empty && siteColumnIds.Contains(fid))
+                {
+                    referenced.Add(fid);
+                }
+            }
+        }
+        return (referenced, scanned);
+    }
+
+    private async Task<SiteSchemaCopyResult> CopySiteColumnsCoreAsync(
+        TenantConnection source,
+        TenantConnection target,
+        HashSet<Guid>? restrictToIds,
         CancellationToken cancellationToken)
     {
         var sourceCtx = await _contexts.GetOrCreateAsync(source, cancellationToken).ConfigureAwait(false);
@@ -126,6 +254,18 @@ public sealed class SiteSchemaCopyService : ISiteSchemaCopyService
             {
                 continue;
             }
+
+            // Auto-include filter: only act on the requested set of column
+            // Ids when caller restricted the scope (dependency-only mode).
+            if (restrictToIds is not null)
+            {
+                var fid = SafeProp(() => f.Id, Guid.Empty);
+                if (fid == Guid.Empty || !restrictToIds.Contains(fid))
+                {
+                    continue;
+                }
+            }
+
             if (SafeProp(() => f.Hidden, false))
             {
                 continue;
@@ -175,7 +315,8 @@ public sealed class SiteSchemaCopyService : ISiteSchemaCopyService
         }
 
         _logger.LogInformation(
-            "Site columns: created={Created} present={Present} skipped-oob={SkippedOob} failed={Failed}",
+            "Site columns ({Mode}): created={Created} present={Present} skipped-oob={SkippedOob} failed={Failed}",
+            restrictToIds is null ? "all" : $"deps-only ({restrictToIds.Count})",
             created, present, skippedOob, failed);
 
         return new SiteSchemaCopyResult
@@ -188,9 +329,132 @@ public sealed class SiteSchemaCopyService : ISiteSchemaCopyService
         };
     }
 
-    public async Task<SiteContentTypesCopyResult> CopySiteContentTypesAsync(
+    public Task<SiteContentTypesCopyResult> CopySiteContentTypesAsync(
         TenantConnection source,
         TenantConnection target,
+        CancellationToken cancellationToken) =>
+        CopySiteContentTypesCoreAsync(source, target, restrictToIds: null, cancellationToken);
+
+    public async Task<SiteContentTypesCopyResult> CopyReferencedSiteContentTypesAsync(
+        TenantConnection source,
+        TenantConnection target,
+        IReadOnlyCollection<Guid> sourceListIds,
+        CancellationToken cancellationToken)
+    {
+        // Same safety net as columns: if dep detection throws (PnP.Core 1.15
+        // FORMS bug, etc.) we fall back to full custom-CT copy. The user
+        // chose "no full copy" but a working migration trumps a fast broken one.
+        bool detectionFailed = false;
+        HashSet<string> referencedIds = new(StringComparer.OrdinalIgnoreCase);
+        int listsScanned = 0;
+        try
+        {
+            (referencedIds, listsScanned) = await CollectReferencedSiteContentTypeIdsAsync(source, sourceListIds, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Site content-type dependency detection threw — falling back to full custom CT copy.");
+            detectionFailed = true;
+        }
+
+        if (detectionFailed || listsScanned == 0)
+        {
+            var full = await CopySiteContentTypesCoreAsync(source, target, restrictToIds: null, cancellationToken).ConfigureAwait(false);
+            return full with
+            {
+                Errors = [.. full.Errors, "Détection des dépendances impossible — tous les content types personnalisés du site ont été copiés par sécurité."],
+            };
+        }
+
+        if (referencedIds.Count == 0)
+        {
+            _logger.LogInformation("No site content-type dependencies detected — none of the {N} list(s) inherit from a custom CT.", listsScanned);
+            return new SiteContentTypesCopyResult { ContentTypesCreated = 0 };
+        }
+        return await CopySiteContentTypesCoreAsync(source, target, referencedIds, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<(HashSet<string> Ids, int ListsScanned)> CollectReferencedSiteContentTypeIdsAsync(
+        TenantConnection source,
+        IReadOnlyCollection<Guid> sourceListIds,
+        CancellationToken cancellationToken)
+    {
+        var sourceCtx = await _contexts.GetOrCreateAsync(source, cancellationToken).ConfigureAwait(false);
+
+        // Snapshot custom (non-OOB) site CT Ids. List CTs that derive from one
+        // of these will share the site CT's Id as a prefix of their hierarchical
+        // StringId — that's how SharePoint encodes the parent-child chain.
+        // Wrapped: a failure here is the FORMS-bug recurrence and the caller
+        // treats it as "detection failed → full copy fallback".
+        List<string> customSiteCtIds;
+        try
+        {
+            await sourceCtx.Web.LoadAsync(w => w.ContentTypes.QueryProperties(
+                c => c.Id, c => c.Group, c => c.Hidden)).ConfigureAwait(false);
+            customSiteCtIds = sourceCtx.Web.ContentTypes.AsEnumerable()
+                .Where(c => !SafeProp(() => c.Hidden, false))
+                .Where(c => !IsOobContentTypeGroup(SafeProp(() => c.Group, "")))
+                .Select(c => SafeProp(() => c.Id ?? "", ""))
+                .Where(s => !string.IsNullOrEmpty(s))
+                .ToList();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Web.ContentTypes load failed during dep detection.");
+            return (new HashSet<string>(StringComparer.OrdinalIgnoreCase), 0);
+        }
+
+        var referenced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int scanned = 0;
+        foreach (var listId in sourceListIds)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var list = sourceCtx.Web.Lists.AsEnumerable()
+                .FirstOrDefault(l => SafeProp(() => l.Id, Guid.Empty) == listId);
+            if (list is null) continue;
+
+            try
+            {
+                await list.LoadAsync(l => l.ContentTypes.QueryProperties(c => c.Id, c => c.Name)).ConfigureAwait(false);
+                scanned++;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Could not load content types for list {Id} during dep-detection — skipping.", listId);
+                continue;
+            }
+
+            foreach (var lct in list.ContentTypes.AsEnumerable())
+            {
+                var lctId = SafeProp(() => lct.Id ?? "", "");
+                if (string.IsNullOrEmpty(lctId)) continue;
+
+                // Walk every custom site CT and find the longest one whose Id is a
+                // strict prefix of the list CT's Id — that's the closest custom
+                // ancestor. (We also accept exact matches: a list might directly
+                // expose a site CT without inheriting.)
+                string? bestMatch = null;
+                foreach (var siteCtId in customSiteCtIds)
+                {
+                    if (!lctId.StartsWith(siteCtId, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (bestMatch is null || siteCtId.Length > bestMatch.Length)
+                    {
+                        bestMatch = siteCtId;
+                    }
+                }
+                if (bestMatch is not null)
+                {
+                    referenced.Add(bestMatch);
+                }
+            }
+        }
+        return (referenced, scanned);
+    }
+
+    private async Task<SiteContentTypesCopyResult> CopySiteContentTypesCoreAsync(
+        TenantConnection source,
+        TenantConnection target,
+        HashSet<string>? restrictToIds,
         CancellationToken cancellationToken)
     {
         var sourceCtx = await _contexts.GetOrCreateAsync(source, cancellationToken).ConfigureAwait(false);
@@ -232,6 +496,14 @@ public sealed class SiteSchemaCopyService : ISiteSchemaCopyService
             {
                 continue;
             }
+
+            // Auto-include filter: only act on the requested set when caller
+            // restricted the scope (dependency-only mode).
+            if (restrictToIds is not null && !restrictToIds.Contains(ctId))
+            {
+                continue;
+            }
+
             if (existingTargetCtIds.Contains(ctId))
             {
                 present++;

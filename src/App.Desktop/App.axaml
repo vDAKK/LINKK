@@ -116,10 +116,12 @@
         <Style Selector="TextBlock.muted">
             <Setter Property="Foreground" Value="{StaticResource TextMuted}"/>
             <Setter Property="FontSize" Value="13"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
         </Style>
         <Style Selector="TextBlock.faint">
             <Setter Property="Foreground" Value="{StaticResource TextFaint}"/>
             <Setter Property="FontSize" Value="12"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
         </Style>
         <Style Selector="TextBlock.stat-value">
             <Setter Property="FontSize" Value="32"/>
@@ -226,7 +228,11 @@
 
         <!-- ===== Buttons ===== -->
         <!-- Hero gradient primary — signature CTA. Gradient indigo→violet,
-             shadow long, no border. Used on the topbar "Run" / "Connect" CTAs. -->
+             shadow long, no border. Used on the topbar "Run" / "Connect" CTAs.
+             Hover/pressed feedback comes from a subtle opacity dim with a
+             120 ms transition rather than a hard gradient swap — a hard swap
+             reads as a flicker on a coloured button. The cursor switches to
+             "hand" so the affordance is unambiguous. -->
         <Style Selector="Button.primary">
             <Setter Property="Background" Value="{StaticResource BrandGradient}"/>
             <Setter Property="Foreground" Value="White"/>
@@ -235,24 +241,33 @@
             <Setter Property="Padding" Value="20,10"/>
             <Setter Property="CornerRadius" Value="10"/>
             <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Transitions">
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.12"/>
+                </Transitions>
+            </Setter>
         </Style>
         <Style Selector="Button.primary /template/ ContentPresenter">
             <Setter Property="CornerRadius" Value="10"/>
         </Style>
-        <Style Selector="Button.primary:pointerover /template/ ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource BrandGradientHover}"/>
+        <Style Selector="Button.primary:pointerover">
+            <Setter Property="Opacity" Value="0.9"/>
         </Style>
-        <Style Selector="Button.primary:pressed /template/ ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource BrandPrimaryPressed}"/>
+        <Style Selector="Button.primary:pressed">
+            <Setter Property="Opacity" Value="0.78"/>
+        </Style>
+        <Style Selector="Button.primary:disabled">
+            <Setter Property="Opacity" Value="0.5"/>
         </Style>
         <Style Selector="Button.primary:disabled /template/ ContentPresenter">
             <Setter Property="Background" Value="{StaticResource BorderStrong}"/>
             <Setter Property="Foreground" Value="White"/>
-            <Setter Property="Opacity" Value="0.7"/>
         </Style>
 
         <!-- Solid (non-gradient) primary — for secondary "primary-ish" CTAs
-             that shouldn't compete with the hero gradient. -->
+             that shouldn't compete with the hero gradient. Same opacity-based
+             hover so the colour stays stable and only brightness shifts. -->
         <Style Selector="Button.primary-solid">
             <Setter Property="Background" Value="{StaticResource BrandPrimary}"/>
             <Setter Property="Foreground" Value="White"/>
@@ -261,12 +276,18 @@
             <Setter Property="Padding" Value="16,9"/>
             <Setter Property="CornerRadius" Value="8"/>
             <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Transitions">
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.12"/>
+                </Transitions>
+            </Setter>
         </Style>
-        <Style Selector="Button.primary-solid:pointerover /template/ ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource BrandPrimaryHover}"/>
+        <Style Selector="Button.primary-solid:pointerover">
+            <Setter Property="Opacity" Value="0.9"/>
         </Style>
-        <Style Selector="Button.primary-solid:pressed /template/ ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource BrandPrimaryPressed}"/>
+        <Style Selector="Button.primary-solid:pressed">
+            <Setter Property="Opacity" Value="0.78"/>
         </Style>
 
         <Style Selector="Button.ghost">
@@ -326,6 +347,57 @@
         <Style Selector="Button.topnav.active">
             <Setter Property="Foreground" Value="{StaticResource TopbarActiveText}"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+
+        <!-- Toast cards (bottom-right of the window). Background tinted by
+             status, drop-shadow lifts them off the page content. Width is
+             capped so a long message wraps inside the card rather than
+             stretching across the screen. -->
+        <Style Selector="Border.toast">
+            <Setter Property="MinWidth" Value="280"/>
+            <Setter Property="MaxWidth" Value="420"/>
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="Padding" Value="14,12"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Margin" Value="0,4"/>
+            <Setter Property="BoxShadow" Value="0 8 24 0 #2A000000"/>
+        </Style>
+        <Style Selector="Border.toast.toast-info">
+            <Setter Property="Background" Value="{StaticResource CardBg}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderStrong}"/>
+        </Style>
+        <Style Selector="Border.toast.toast-success">
+            <Setter Property="Background" Value="{StaticResource SuccessBg}"/>
+            <Setter Property="BorderBrush" Value="#A7F3D0"/>
+        </Style>
+        <Style Selector="Border.toast.toast-warning">
+            <Setter Property="Background" Value="{StaticResource WarnBg}"/>
+            <Setter Property="BorderBrush" Value="#FCD34D"/>
+        </Style>
+        <Style Selector="Border.toast.toast-error">
+            <Setter Property="Background" Value="{StaticResource DangerBg}"/>
+            <Setter Property="BorderBrush" Value="#FECACA"/>
+        </Style>
+
+        <!-- Inline-link button — styled like a hyperlink (no border, no
+             background, accent color underline-on-hover). Used in the topbar
+             to make site URLs clickable so they open in the system browser. -->
+        <Style Selector="Button.link">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="2,1"/>
+            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="Foreground" Value="{StaticResource TextDefault}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style Selector="Button.link /template/ ContentPresenter">
+            <Setter Property="CornerRadius" Value="4"/>
+        </Style>
+        <Style Selector="Button.link:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource BrandSubtle}"/>
+            <Setter Property="Foreground" Value="{StaticResource TopbarActiveText}"/>
         </Style>
 
         <!-- Legacy sidebar selector kept for backward-compat with any view that
