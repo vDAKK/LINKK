@@ -1,0 +1,155 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:LINKK.Desktop.ViewModels"
+        xmlns:v="using:LINKK.Desktop.Views"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d" d:DesignWidth="900" d:DesignHeight="640"
+        x:Class="LINKK.Desktop.Views.ItemPickerWindow"
+        x:DataType="vm:ItemPickerViewModel"
+        Width="900" Height="640"
+        MinWidth="640" MinHeight="420"
+        Background="{StaticResource AppBg}"
+        WindowStartupLocation="CenterOwner"
+        CanResize="True"
+        ShowInTaskbar="False"
+        Title="Sélection d'items">
+
+    <Window.KeyBindings>
+        <KeyBinding Gesture="Escape" Command="{Binding CancelCommand}"/>
+        <KeyBinding Gesture="Cmd+Enter" Command="{Binding AcceptCommand}"/>
+        <KeyBinding Gesture="Ctrl+Enter" Command="{Binding AcceptCommand}"/>
+    </Window.KeyBindings>
+
+    <DockPanel>
+
+        <!-- Header band: list title + dismiss-by-X (handled by the OS chrome). -->
+        <Border DockPanel.Dock="Top" Padding="24,18,24,16"
+                Background="{StaticResource CardBg}"
+                BorderBrush="{StaticResource BorderSoft}"
+                BorderThickness="0,0,0,1">
+            <StackPanel Spacing="3">
+                <TextBlock Text="ITEMS À COPIER" Classes="label"/>
+                <TextBlock Text="{Binding ListTitle}" Classes="h2"
+                           TextTrimming="CharacterEllipsis"/>
+                <TextBlock Classes="faint"
+                           Text="Cochez les items à inclure. Les rows non cochés sont ignorés. Le filtre OData renseigné dans la grille principale est ignoré quand au moins un item est sélectionné ici."/>
+            </StackPanel>
+        </Border>
+
+        <!-- Footer band: counters + actions. Sticky so the OK button is always reachable. -->
+        <Border DockPanel.Dock="Bottom" Padding="24,14,24,18"
+                Background="{StaticResource CardBg}"
+                BorderBrush="{StaticResource BorderSoft}"
+                BorderThickness="0,1,0,0">
+            <Grid ColumnDefinitions="*,Auto,Auto">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
+                    <Border Classes="pill brand">
+                        <TextBlock Text="{Binding SelectedCount, StringFormat='{}{0} sélectionné(s)'}"
+                                   FontSize="11" FontWeight="SemiBold"
+                                   Foreground="{StaticResource TopbarActiveText}"/>
+                    </Border>
+                    <TextBlock Text="{Binding StatusText}" Classes="faint" VerticalAlignment="Center"/>
+                </StackPanel>
+                <Button Grid.Column="1" Content="Annuler" Classes="ghost"
+                        Command="{Binding CancelCommand}" Margin="0,0,8,0"/>
+                <Button Grid.Column="2" Content="Valider la sélection" Classes="primary-solid"
+                        Command="{Binding AcceptCommand}"/>
+            </Grid>
+        </Border>
+
+        <!-- Body. Toolbar (search + bulk ops) above, grid fills the remaining space. -->
+        <DockPanel Margin="24,16,24,16">
+
+            <!-- Toolbar -->
+            <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto,Auto" Margin="0,0,0,12">
+                <TextBox Grid.Column="0" Text="{Binding SearchText}"
+                         Watermark="Rechercher dans le titre…"
+                         Margin="0,0,8,0"/>
+                <Button Grid.Column="1" Content="Tout cocher (visible)" Classes="ghost"
+                        Command="{Binding SelectAllVisibleCommand}" Margin="0,0,4,0"/>
+                <Button Grid.Column="2" Content="Décocher" Classes="ghost"
+                        Command="{Binding DeselectAllCommand}" Margin="0,0,4,0"/>
+                <Button Grid.Column="3" Content="Charger plus" Classes="ghost"
+                        Command="{Binding LoadMoreCommand}"
+                        IsVisible="{Binding HasMore}"/>
+            </Grid>
+
+            <!-- Error banner -->
+            <Border DockPanel.Dock="Top" Classes="card-flat"
+                    Background="{StaticResource DangerBg}"
+                    BorderBrush="#FECACA"
+                    Padding="12,10" Margin="0,0,0,12"
+                    IsVisible="{Binding ErrorText, Converter={x:Static v:BoolToBrushConverter.NotEmptyInstance}}">
+                <TextBlock Text="{Binding ErrorText}" Foreground="{StaticResource DangerFg}"
+                           FontSize="13" TextWrapping="Wrap"/>
+            </Border>
+
+            <!-- Grid header (4 columns, sticky look matches MigrationView's selection grid). -->
+            <Border Classes="card-flat" Padding="0">
+                <DockPanel>
+                    <Grid DockPanel.Dock="Top" ColumnDefinitions="40,80,*,170,160" Margin="14,12,14,8">
+                        <TextBlock Grid.Column="1" Text="ID" Classes="label"/>
+                        <TextBlock Grid.Column="2" Text="Titre" Classes="label" Margin="6,0,0,0"/>
+                        <TextBlock Grid.Column="3" Text="Modifié" Classes="label" Margin="6,0,0,0"/>
+                        <TextBlock Grid.Column="4" Text="Éditeur" Classes="label" Margin="6,0,0,0"/>
+                    </Grid>
+                    <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource BorderSoft}"/>
+                    <Grid>
+                        <ScrollViewer>
+                            <ItemsControl ItemsSource="{Binding Items}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:ItemPickerRowViewModel">
+                                        <Border BorderBrush="{StaticResource BorderSoft}"
+                                                BorderThickness="0,0,0,1"
+                                                Padding="14,8">
+                                            <Grid ColumnDefinitions="40,80,*,170,160">
+                                                <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}"
+                                                          VerticalAlignment="Center"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding Id}"
+                                                           VerticalAlignment="Center"
+                                                           Foreground="{StaticResource TextMuted}"
+                                                           FontFamily="Cascadia Mono, Consolas, monospace" FontSize="12"/>
+                                                <TextBlock Grid.Column="2" Text="{Binding Title}"
+                                                           Margin="6,0,0,0" VerticalAlignment="Center"
+                                                           FontWeight="SemiBold"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           ToolTip.Tip="{Binding Title}"/>
+                                                <TextBlock Grid.Column="3" Text="{Binding ModifiedText}"
+                                                           Margin="6,0,0,0" VerticalAlignment="Center"
+                                                           Foreground="{StaticResource TextMuted}" FontSize="12"/>
+                                                <TextBlock Grid.Column="4" Text="{Binding EditorName}"
+                                                           Margin="6,0,0,0" VerticalAlignment="Center"
+                                                           Foreground="{StaticResource TextMuted}" FontSize="12"
+                                                           TextTrimming="CharacterEllipsis"/>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+
+                        <!-- Loading overlay — visible during initial fetch and reloads. -->
+                        <Border Background="{StaticResource CardBg}"
+                                IsVisible="{Binding IsLoading}">
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
+                                <ProgressBar IsIndeterminate="True" Width="200"/>
+                                <TextBlock Text="Chargement des items…" Classes="muted" HorizontalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Empty state. Visible only once initial load is done AND no rows landed. -->
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6"
+                                    IsVisible="{Binding Items.Count, Converter={x:Static v:CountToBoolConverter.IsZero}}">
+                            <TextBlock Text="Aucun item" Classes="h3" HorizontalAlignment="Center"
+                                       IsVisible="{Binding !IsLoading}"/>
+                            <TextBlock Text="Essayez d'élargir la recherche."
+                                       Classes="faint" HorizontalAlignment="Center"
+                                       IsVisible="{Binding !IsLoading}"/>
+                        </StackPanel>
+                    </Grid>
+                </DockPanel>
+            </Border>
+        </DockPanel>
+    </DockPanel>
+</Window>

@@ -375,6 +375,25 @@ public sealed class ListCopyService : IListCopyService
         // above so dependent lists can resolve, but we don't touch content/schema/views.
         if (prep.SkipContent)
         {
+            // Bootstrap source→target ItemId mappings by matching item Titles.
+            // Without this, dependent lists' Lookup fields land empty when
+            // the lookup-source list pre-existed on target (Skip policy
+            // means no item-create = no PersistItemIdMapping). ShareGate-
+            // equivalent of "match existing items by Title" — first match
+            // wins on duplicate Titles. Best-effort: any failure here just
+            // means dependent Lookups can't resolve, copy still proceeds.
+            try
+            {
+                await BootstrapItemIdMappingByTitleAsync(
+                    job, sourceCtx, targetCtx, sourceListId, targetList.Id, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex,
+                    "ItemId mapping bootstrap failed for skipped list '{Title}' — dependent Lookups may land empty.",
+                    SafeProp(() => targetList.Title, "?"));
+            }
             return BuildResult(0, 0, totalItems, stopwatch.Elapsed, [], BuildTargetUrl(job, isLibrary, targetList.Title));
         }
 
@@ -3521,6 +3540,127 @@ public sealed class ListCopyService : IListCopyService
             TargetKey = targetItemId.ToString(System.Globalization.CultureInfo.InvariantCulture),
             Status = MappingStatus.Resolved,
         }, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Bootstrap source→target ItemId mappings by matching items on Title.
+    /// Used when a list's content was skipped (target pre-existed + Skip
+    /// policy, or no items copied for any reason) but dependent lists need
+    /// the ItemId mapping populated for their Lookup remap. ShareGate's
+    /// classic "match existing items by Title" behaviour: first match wins
+    /// on duplicates, mismatches are silently ignored. Reads via raw REST
+    /// (same path the copy pipeline uses) so we don't trip the PnP.Core
+    /// 1.15 FORMS bug.
+    /// </summary>
+    private async Task<int> BootstrapItemIdMappingByTitleAsync(
+        Job job,
+        PnP.Core.Services.PnPContext sourceCtx,
+        PnP.Core.Services.PnPContext targetCtx,
+        Guid sourceListId,
+        Guid targetListId,
+        CancellationToken cancellationToken)
+    {
+        var targetByTitle = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        int dupTitles = 0;
+        foreach (var t in await ReadIdTitlePagesAsync(targetCtx, targetListId, cancellationToken).ConfigureAwait(false))
+        {
+            var key = (t.Title ?? string.Empty).Trim();
+            if (key.Length == 0) continue;
+            if (!targetByTitle.TryAdd(key, t.Id)) dupTitles++;
+        }
+
+        int matched = 0, unmatched = 0;
+        foreach (var s in await ReadIdTitlePagesAsync(sourceCtx, sourceListId, cancellationToken).ConfigureAwait(false))
+        {
+            var key = (s.Title ?? string.Empty).Trim();
+            if (key.Length == 0) { unmatched++; continue; }
+            if (targetByTitle.TryGetValue(key, out var tgtId))
+            {
+                await PersistItemIdMappingAsync(job.Id, sourceListId, s.Id, tgtId, cancellationToken).ConfigureAwait(false);
+                matched++;
+            }
+            else unmatched++;
+        }
+
+        _logger.LogInformation(
+            "Bootstrapped {Matched} ItemId mappings on list {ListId} (skipped {Unmatched} unmatched, {Dups} target Title duplicates).",
+            matched, sourceListId, unmatched, dupTitles);
+        return matched;
+    }
+
+    /// <summary>
+    /// Page through a list's items via raw REST, pulling only Id + Title.
+    /// Used by the bootstrap path — full enough to match items by Title,
+    /// cheap enough that a 5000-row referential list comes back in one
+    /// hop. Honours OData v4 (<c>@odata.nextLink</c>) and v3 (<c>__next</c>).
+    /// </summary>
+    private async Task<List<(int Id, string? Title)>> ReadIdTitlePagesAsync(
+        PnP.Core.Services.PnPContext ctx,
+        Guid listId,
+        CancellationToken cancellationToken)
+    {
+        var apiBase = $"{ctx.Uri.GetLeftPart(UriPartial.Path).TrimEnd('/')}/_api/Web/Lists(guid'{listId:D}')/Items";
+        string nextUrl = $"{apiBase}?$top=5000&$select=Id,Title";
+        var rows = new List<(int Id, string? Title)>(256);
+        int hops = 100;
+        while (!string.IsNullOrEmpty(nextUrl) && hops-- > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string body;
+            using (var http = _httpFactory.CreateClient("LinkkRest"))
+            using (var req = new HttpRequestMessage(HttpMethod.Get, nextUrl))
+            {
+                req.Headers.Accept.Add(new System.Net.Http.Headers.MediaTypeWithQualityHeaderValue("application/json"));
+                req.Headers.Add("OData-Version", "");
+                await ctx.AuthenticationProvider.AuthenticateRequestAsync(ctx.Uri, req).ConfigureAwait(false);
+                using var resp = await http.SendAsync(req, cancellationToken).ConfigureAwait(false);
+                body = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode)
+                {
+                    _logger.LogDebug("ReadIdTitlePages REST GET {Code}: {Body}", (int)resp.StatusCode, Truncate(body, 200));
+                    break;
+                }
+            }
+            using var doc = System.Text.Json.JsonDocument.Parse(body);
+            System.Text.Json.JsonElement valueArr;
+            bool found = false;
+            if (doc.RootElement.TryGetProperty("value", out var vEl) && vEl.ValueKind == System.Text.Json.JsonValueKind.Array)
+            {
+                valueArr = vEl; found = true;
+            }
+            else if (doc.RootElement.TryGetProperty("d", out var dEl)
+                     && dEl.TryGetProperty("results", out var rEl)
+                     && rEl.ValueKind == System.Text.Json.JsonValueKind.Array)
+            {
+                valueArr = rEl; found = true;
+            }
+            else
+            {
+                valueArr = default;
+            }
+            if (!found) break;
+
+            foreach (var el in valueArr.EnumerateArray())
+            {
+                int id = el.TryGetProperty("Id", out var idEl) && idEl.ValueKind == System.Text.Json.JsonValueKind.Number
+                    ? idEl.GetInt32() : 0;
+                string? title = el.TryGetProperty("Title", out var tEl) && tEl.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? tEl.GetString() : null;
+                if (id > 0) rows.Add((id, title));
+            }
+
+            nextUrl = "";
+            if (doc.RootElement.TryGetProperty("@odata.nextLink", out var nl) && nl.ValueKind == System.Text.Json.JsonValueKind.String)
+            {
+                nextUrl = nl.GetString() ?? "";
+            }
+            else if (doc.RootElement.TryGetProperty("d", out var dRoot)
+                     && dRoot.TryGetProperty("__next", out var n3) && n3.ValueKind == System.Text.Json.JsonValueKind.String)
+            {
+                nextUrl = n3.GetString() ?? "";
+            }
+        }
+        return rows;
     }
 
     private async Task PersistListIdMappingAsync(Guid jobId, Guid sourceListId, Guid targetListId, CancellationToken cancellationToken)

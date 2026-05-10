@@ -21,6 +21,7 @@ public partial class MigrationViewModel : ViewModelBase
     private readonly IPermissionsCopyService _permissions;
     private readonly ISiteSchemaCopyService _siteSchema;
     private readonly ISitePagesCopyService _sitePages;
+    private readonly ISourceItemBrowser _itemBrowser;
     private readonly IJobStore _jobStore;
     private readonly AssessmentViewModel _assessment;
     private readonly MappingsViewModel _mappingsVm;
@@ -177,6 +178,7 @@ public partial class MigrationViewModel : ViewModelBase
         IPermissionsCopyService permissions,
         ISiteSchemaCopyService siteSchema,
         ISitePagesCopyService sitePages,
+        ISourceItemBrowser itemBrowser,
         IJobStore jobStore,
         AssessmentViewModel assessment,
         MappingsViewModel mappings,
@@ -189,6 +191,7 @@ public partial class MigrationViewModel : ViewModelBase
         _permissions = permissions;
         _siteSchema = siteSchema;
         _sitePages = sitePages;
+        _itemBrowser = itemBrowser;
         _jobStore = jobStore;
         _assessment = assessment;
         _mappingsVm = mappings;
@@ -777,15 +780,61 @@ public partial class MigrationViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Stub for the advanced item picker (todo). The XAML "Choisir items…"
-    /// button binds to this command via parent-DataContext relative
-    /// binding, so we receive the row VM as <paramref name="row"/>.
+    /// Open the advanced item picker for the given row. The XAML "Choisir items…"
+    /// button binds to this command via parent-DataContext relative binding, so
+    /// we receive the row VM as <paramref name="row"/>. Builds a fresh
+    /// <see cref="ItemPickerViewModel"/> seeded with the current row's
+    /// <c>SelectedItemIds</c> (so reopening the dialog pre-ticks past choices),
+    /// shows it as a modal child of the main window, and on Valider copies
+    /// the picker's accepted IDs back onto the row. Cancel leaves
+    /// <c>SelectedItemIds</c> untouched.
     /// </summary>
     [RelayCommand]
-    private void OpenItemPicker(SelectableListItemViewModel? row)
+    private async Task OpenItemPickerAsync(SelectableListItemViewModel? row)
     {
         if (row is null) return;
-        ToastBus.Show("Sélecteur d'items avancé : à venir (utilisez le filtre OData en attendant).", ToastType.Info);
+        if (_source is null)
+        {
+            ToastBus.Show("Connectez la source avant de choisir des items.", ToastType.Warning);
+            return;
+        }
+        if (row.Item.ListId is not { } listId)
+        {
+            ToastBus.Show("Cette ligne n'a pas d'ID de liste — impossible de charger les items.", ToastType.Error);
+            return;
+        }
+
+        var picker = new ItemPickerViewModel(_itemBrowser, _source, listId, row.Title, _logger);
+        picker.Initialize(row.SelectedItemIds);
+
+        var window = new Views.ItemPickerWindow { DataContext = picker };
+        var owner = (global::Avalonia.Application.Current?.ApplicationLifetime
+                        as global::Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime)
+                        ?.MainWindow;
+
+        if (owner is not null)
+        {
+            await window.ShowDialog(owner);
+        }
+        else
+        {
+            // Headless / unusual lifetime — fall back to non-modal show. The
+            // VM's RequestClose still wires Window.Close, so the dialog
+            // closes correctly even without an owner.
+            window.Show();
+        }
+
+        if (picker.AcceptedIds is not null)
+        {
+            // Empty-list semantics: user explicitly unticked everything →
+            // treat as "no explicit selection" so the OData filter (or
+            // unfiltered) takes over again.
+            row.SelectedItemIds = picker.AcceptedIds.Count > 0 ? picker.AcceptedIds : null;
+            if (picker.AcceptedIds.Count > 0)
+            {
+                ToastBus.Show($"{picker.AcceptedIds.Count} items sélectionnés pour « {row.Title} ».", ToastType.Success);
+            }
+        }
     }
 
     private void OnSelectableChanged(object? sender, PropertyChangedEventArgs e)
