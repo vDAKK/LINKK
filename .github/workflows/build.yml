@@ -1,0 +1,104 @@
+name: Build (on-demand)
+
+# Manual trigger only — clicked from the Actions tab. Avoids burning minutes
+# on every push. If we later want auto-builds on tag / release, add a
+# release trigger here; the job logic stays the same.
+on:
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: 'Build configuration'
+        required: true
+        default: 'Release'
+        type: choice
+        options:
+          - Release
+          - Debug
+
+jobs:
+  build:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      # Don't cancel the other OSes if one fails — packaging issues are
+      # often platform-specific and we'd rather see all three results.
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            rid: win-x64
+            label: Windows x64
+            artifact-ext: zip
+          - os: ubuntu-latest
+            rid: linux-x64
+            label: Linux x64
+            artifact-ext: tar.gz
+          - os: macos-13
+            rid: osx-x64
+            label: macOS Intel
+            artifact-ext: tar.gz
+          - os: macos-14
+            rid: osx-arm64
+            label: macOS Apple Silicon
+            artifact-ext: tar.gz
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET (from global.json)
+        # Honors the SDK version pinned in repo's global.json so the CI
+        # build uses the same toolchain the dev does locally. The
+        # rollForward=latestFeature in global.json lets minor SDK updates
+        # through without an edit here.
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Show .NET version
+        run: dotnet --info
+
+      - name: Restore
+        run: dotnet restore src/App.Desktop/App.Desktop.csproj
+
+      - name: Publish self-contained
+        # Self-contained + single file = one drop-and-run executable per
+        # OS. No trimming: Avalonia's view-locator uses reflection and
+        # trimming silently drops VM↔View bindings. Single-file is fine
+        # because the runtime extracts to a temp dir on first launch.
+        run: >
+          dotnet publish src/App.Desktop/App.Desktop.csproj
+          -c ${{ github.event.inputs.configuration }}
+          -r ${{ matrix.rid }}
+          --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:DebugType=embedded
+          -o publish/${{ matrix.rid }}
+
+      - name: Package (Windows zip)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $out = "LINKK-${{ matrix.rid }}.zip"
+          Compress-Archive -Path "publish/${{ matrix.rid }}/*" -DestinationPath $out -Force
+          Get-Item $out | Format-List Name,Length
+
+      - name: Package (Linux / macOS tar.gz)
+        if: matrix.os != 'windows-latest'
+        shell: bash
+        # Use tar.gz on POSIX so executable bits + symlinks survive the
+        # round-trip (a plain zip would strip the chmod +x on the binary,
+        # making the artifact unusable without a manual chmod by the user).
+        run: |
+          out="LINKK-${{ matrix.rid }}.tar.gz"
+          tar -czvf "$out" -C "publish/${{ matrix.rid }}" .
+          ls -lh "$out"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LINKK-${{ matrix.rid }}
+          path: LINKK-${{ matrix.rid }}.${{ matrix.artifact-ext }}
+          if-no-files-found: error
+          retention-days: 30
