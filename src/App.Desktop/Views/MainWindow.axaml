@@ -293,19 +293,31 @@
                         Classes.toast-success="{Binding IsSuccess}"
                         Classes.toast-warning="{Binding IsWarning}"
                         Classes.toast-error="{Binding IsError}">
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <Ellipse Width="8" Height="8" VerticalAlignment="Center"
+                    <!-- DockPanel instead of horizontal StackPanel: an
+                         Orientation=Horizontal StackPanel measures children
+                         with infinite width, so the TextBlock's
+                         TextWrapping=Wrap is a no-op there and long messages
+                         got clipped by the outer Border's MaxWidth=420.
+                         DockPanel docks the colored dot to the left and lets
+                         the TextBlock fill the remaining width — wrap now
+                         actually wraps. -->
+                    <DockPanel LastChildFill="True">
+                        <Ellipse DockPanel.Dock="Left" Width="8" Height="8" Margin="0,6,10,0"
+                                 VerticalAlignment="Top"
                                  Fill="{StaticResource SuccessFg}" IsVisible="{Binding IsSuccess}"/>
-                        <Ellipse Width="8" Height="8" VerticalAlignment="Center"
+                        <Ellipse DockPanel.Dock="Left" Width="8" Height="8" Margin="0,6,10,0"
+                                 VerticalAlignment="Top"
                                  Fill="{StaticResource WarnFg}" IsVisible="{Binding IsWarning}"/>
-                        <Ellipse Width="8" Height="8" VerticalAlignment="Center"
+                        <Ellipse DockPanel.Dock="Left" Width="8" Height="8" Margin="0,6,10,0"
+                                 VerticalAlignment="Top"
                                  Fill="{StaticResource DangerFg}" IsVisible="{Binding IsError}"/>
-                        <Ellipse Width="8" Height="8" VerticalAlignment="Center"
+                        <Ellipse DockPanel.Dock="Left" Width="8" Height="8" Margin="0,6,10,0"
+                                 VerticalAlignment="Top"
                                  Fill="{StaticResource BrandPrimary}" IsVisible="{Binding IsInfo}"/>
                         <TextBlock Text="{Binding Message}" FontSize="13" FontWeight="Medium"
                                    Foreground="{StaticResource TextStrong}"
                                    TextWrapping="Wrap" VerticalAlignment="Center"/>
-                    </StackPanel>
+                    </DockPanel>
                 </Border>
             </DataTemplate>
         </ItemsControl.ItemTemplate>
