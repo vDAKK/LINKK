@@ -1,0 +1,135 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:LINKK.Desktop.ViewModels"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d" d:DesignWidth="640" d:DesignHeight="540"
+        x:Class="LINKK.Desktop.Views.SiteCreationDialog"
+        x:DataType="vm:SiteCreationViewModel"
+        Width="640" Height="540"
+        MinWidth="520" MinHeight="460"
+        Background="{StaticResource AppBg}"
+        WindowStartupLocation="CenterOwner"
+        CanResize="True"
+        ShowInTaskbar="False"
+        Title="Créer un nouveau site SharePoint">
+
+    <Window.KeyBindings>
+        <KeyBinding Gesture="Escape" Command="{Binding CancelCommand}"/>
+        <KeyBinding Gesture="Ctrl+Enter" Command="{Binding CreateCommand}"/>
+        <KeyBinding Gesture="Cmd+Enter" Command="{Binding CreateCommand}"/>
+    </Window.KeyBindings>
+
+    <DockPanel>
+        <!-- Header -->
+        <Border DockPanel.Dock="Top" Padding="24,18,24,16"
+                Background="{StaticResource CardBg}"
+                BorderBrush="{StaticResource BorderSoft}"
+                BorderThickness="0,0,0,1">
+            <StackPanel Spacing="3">
+                <TextBlock Text="NOUVEAU SITE" Classes="label"/>
+                <TextBlock Text="Créer un site SharePoint moderne" Classes="h2"/>
+                <TextBlock Classes="faint"
+                           Text="Provisionne un nouveau site sur le tenant actuellement authentifié. Une fois créé, l'URL est utilisée comme cible pour la migration LINKK."/>
+            </StackPanel>
+        </Border>
+
+        <!-- Footer actions -->
+        <Border DockPanel.Dock="Bottom" Padding="24,14,24,18"
+                Background="{StaticResource CardBg}"
+                BorderBrush="{StaticResource BorderSoft}"
+                BorderThickness="0,1,0,0">
+            <Grid ColumnDefinitions="*,Auto,Auto">
+                <ProgressBar Grid.Column="0" IsIndeterminate="True" Width="140" Height="2"
+                             VerticalAlignment="Center" HorizontalAlignment="Left"
+                             IsVisible="{Binding IsCreating}"/>
+                <Button Grid.Column="1" Content="Annuler" Classes="ghost"
+                        Command="{Binding CancelCommand}" Margin="0,0,8,0"
+                        IsEnabled="{Binding !IsCreating}"/>
+                <Button Grid.Column="2" Content="Créer le site" Classes="primary-solid"
+                        Command="{Binding CreateCommand}"
+                        IsEnabled="{Binding !IsCreating}"/>
+            </Grid>
+        </Border>
+
+        <ScrollViewer>
+            <StackPanel Margin="24,18,24,18" Spacing="14">
+
+                <StackPanel Spacing="6">
+                    <TextBlock Text="Tenant" Classes="label"/>
+                    <TextBlock Text="{Binding TenantHost}" FontWeight="SemiBold" FontSize="14"
+                               Foreground="{StaticResource TextStrong}"/>
+                    <TextBlock Classes="faint"
+                               Text="Le site sera créé sur ce tenant (basé sur la connexion actuelle)."/>
+                </StackPanel>
+
+                <StackPanel Spacing="6">
+                    <TextBlock Text="URL du site" Classes="label"/>
+                    <Grid ColumnDefinitions="Auto,*">
+                        <TextBlock Grid.Column="0" Text="/sites/" VerticalAlignment="Center"
+                                   Foreground="{StaticResource TextMuted}" FontSize="13"
+                                   FontFamily="Cascadia Mono, Consolas, monospace"/>
+                        <TextBox Grid.Column="1" Text="{Binding SiteSlug}"
+                                 Watermark="MonNouveauSite"
+                                 FontFamily="Cascadia Mono, Consolas, monospace"/>
+                    </Grid>
+                    <TextBlock Text="{Binding PreviewUrl}" Classes="faint"
+                               FontFamily="Cascadia Mono, Consolas, monospace"/>
+                </StackPanel>
+
+                <StackPanel Spacing="6">
+                    <TextBlock Text="Titre du site" Classes="label"/>
+                    <TextBox Text="{Binding DisplayName}"
+                             Watermark="Mon Nouveau Site"/>
+                </StackPanel>
+
+                <StackPanel Spacing="6">
+                    <TextBlock Text="Modèle" Classes="label"/>
+                    <Grid ColumnDefinitions="*,*">
+                        <Border Grid.Column="0" Classes="card" Padding="14" Margin="0,0,8,0"
+                                BorderBrush="{StaticResource BorderSoft}">
+                            <StackPanel Spacing="6">
+                                <RadioButton GroupName="Template"
+                                             IsChecked="{Binding IsCommunication, Mode=TwoWay}"
+                                             Content="Communication" FontWeight="SemiBold"/>
+                                <TextBlock Classes="faint"
+                                           Text="Site de communication moderne (SITEPAGEPUBLISHING). Recommandé pour les sites de diffusion / portails."/>
+                            </StackPanel>
+                        </Border>
+                        <Border Grid.Column="1" Classes="card" Padding="14" Margin="8,0,0,0"
+                                BorderBrush="{StaticResource BorderSoft}">
+                            <StackPanel Spacing="6">
+                                <RadioButton GroupName="Template"
+                                             IsChecked="{Binding IsTeamWithoutGroup, Mode=TwoWay}"
+                                             Content="Team (sans groupe M365)" FontWeight="SemiBold"/>
+                                <TextBlock Classes="faint"
+                                           Text="Site d'équipe moderne sans groupe M365 (STS#3). Permissions SP classiques."/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </StackPanel>
+
+                <StackPanel Spacing="6">
+                    <TextBlock Text="Propriétaire (optionnel)" Classes="label"/>
+                    <TextBox Text="{Binding OwnerLogin}"
+                             Watermark="user@contoso.com (laisser vide = utilisateur connecté)"/>
+                </StackPanel>
+
+                <Border Background="{StaticResource DangerBg}" BorderBrush="#FECACA"
+                        BorderThickness="1" CornerRadius="6" Padding="12,10"
+                        IsVisible="{Binding ErrorText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                    <SelectableTextBlock Text="{Binding ErrorText}"
+                                         Foreground="{StaticResource DangerFg}" FontSize="12"
+                                         TextWrapping="Wrap"/>
+                </Border>
+
+                <Border Background="{StaticResource SubtleSurface}" BorderBrush="{StaticResource BorderSoft}"
+                        BorderThickness="1" CornerRadius="6" Padding="12,10"
+                        IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                    <TextBlock Text="{Binding StatusText}" FontSize="12"
+                               Foreground="{StaticResource TextMuted}" TextWrapping="Wrap"/>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

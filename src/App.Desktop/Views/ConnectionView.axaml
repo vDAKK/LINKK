@@ -111,6 +111,24 @@
                                     Classes="warning"
                                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                                     IsVisible="{Binding TargetNeedsConsent}"/>
+
+                            <!-- "Le site cible n'existe pas ? Créer-le ici."
+                                 Opens a modal that provisions a modern SP site
+                                 (Communication / Team-without-group) via the
+                                 REST SPSiteManager endpoint. After success the
+                                 target URL is auto-populated; user clicks
+                                 Connecter la cible to actually bind. -->
+                            <Border BorderBrush="{StaticResource BorderSoft}" BorderThickness="0,1,0,0"
+                                    Padding="0,12,0,0" Margin="0,4,0,0">
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="Le site cible n'existe pas encore ?" Classes="faint"/>
+                                    <Button Content="Créer un nouveau site SharePoint"
+                                            Command="{Binding CreateTargetSiteCommand}"
+                                            Classes="ghost"
+                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                            ToolTip.Tip="Provisionne un nouveau site moderne sur le tenant déjà authentifié (source ou cible). Une fois créé, son URL devient la cible — tu cliques ensuite Connecter pour la migration."/>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                     </Grid>
 

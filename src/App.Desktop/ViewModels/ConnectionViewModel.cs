@@ -4,13 +4,19 @@ using CommunityToolkit.Mvvm.Input;
 using LINKK.Domain;
 using LINKK.Infrastructure.Persistence;
 using LINKK.Workers.Discovery;
+using LINKK.Workers.Provisioning;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace LINKK.Desktop.ViewModels;
 
 public partial class ConnectionViewModel : ViewModelBase
 {
-    private const string DefaultClientId = "31359c7f-bd7e-475c-86db-fdb8c937548e";
+    // Azure PowerShell first-party app — multi-tenant, broadly pre-consented
+    // for SharePoint + Dataverse + BAP. Unified across LINKK's auth surface
+    // so users see one consent flow instead of one per worker. See
+    // PnPContextProvider.DefaultClientId for the same value + history.
+    private const string DefaultClientId = "1950a258-227b-4e31-a9cf-717495945fc2";
 
     private readonly IDiscoveryService _discovery;
     private readonly IConnectionStore _store;
@@ -52,6 +58,53 @@ public partial class ConnectionViewModel : ViewModelBase
     private void ContinueToMigration() =>
         ContinueToMigrationRequested?.Invoke(this, EventArgs.Empty);
 
+    /// <summary>
+    /// Open the "Créer un nouveau site SP" dialog. Requires that at least
+    /// one connection (source OR target) is already established — we
+    /// piggyback its MSAL auth provider to call SPSiteManager/Create
+    /// without a second sign-in. Preference is given to Target (the
+    /// typical workflow: connect to target tenant, then provision a new
+    /// site there); falls back to Source. On success, the dialog stamps
+    /// the new URL into <see cref="TargetSiteUrl"/>.
+    /// </summary>
+    [RelayCommand]
+    private async Task CreateTargetSiteAsync()
+    {
+        var authCtx = Target ?? Source;
+        if (authCtx is null)
+        {
+            ToastBus.Show("Connecte d'abord au tenant (source ou cible) pour créer un site.", ToastType.Warning);
+            return;
+        }
+        var provisioner = LINKK.Desktop.AppHost.Services.GetService<ISiteProvisioner>();
+        var loggerFactory = LINKK.Desktop.AppHost.Services.GetService<ILoggerFactory>();
+        if (provisioner is null || loggerFactory is null)
+        {
+            ToastBus.Show("Service de provisioning non disponible.", ToastType.Error);
+            return;
+        }
+        var vmLogger = loggerFactory.CreateLogger<SiteCreationViewModel>();
+        var vm = new SiteCreationViewModel(provisioner, vmLogger, authCtx);
+        var dlg = new Views.SiteCreationDialog { DataContext = vm };
+        var owner = (global::Avalonia.Application.Current?.ApplicationLifetime
+                        as global::Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime)
+                        ?.MainWindow;
+        if (owner is not null) await dlg.ShowDialog(owner);
+        else dlg.Show();
+
+        if (vm.CreatedSiteUrl is { } newUrl)
+        {
+            TargetSiteUrl = newUrl.ToString();
+            // Reuse the auth-context tenant id for the new target by
+            // default — the new site lives on the same tenant.
+            if (string.IsNullOrEmpty(TargetTenantId) || TargetTenantId == "common")
+            {
+                TargetTenantId = authCtx.TenantId == Guid.Empty ? "common" : authCtx.TenantId.ToString("D");
+            }
+            ToastBus.Show($"Site créé. Clique « Connecter la cible » pour t'y connecter.", ToastType.Success);
+        }
+    }
+
     public ConnectionViewModel(IDiscoveryService discovery, IConnectionStore store, ILogger<ConnectionViewModel> logger)
     {
         _discovery = discovery;
@@ -60,6 +113,11 @@ public partial class ConnectionViewModel : ViewModelBase
 
         _ = LoadStoredAsync();
     }
+
+    /// <summary>Legacy clientId we used before unifying on Azure PowerShell —
+    /// stored connections from older sessions still carry it. Treat as
+    /// "use default" so the new clientId kicks in transparently on next launch.</summary>
+    private static readonly Guid LegacyPnPMgmtShellId = Guid.Parse("31359c7f-bd7e-475c-86db-fdb8c937548e");
 
     private async Task LoadStoredAsync()
     {
@@ -70,13 +128,17 @@ public partial class ConnectionViewModel : ViewModelBase
             {
                 SourceSiteUrl = s.SiteUrl.ToString();
                 SourceTenantId = s.TenantId == Guid.Empty ? "common" : s.TenantId.ToString("D");
-                SourceClientId = s.AppClientId == Guid.Empty ? SourceClientId : s.AppClientId.ToString("D");
+                SourceClientId = (s.AppClientId == Guid.Empty || s.AppClientId == LegacyPnPMgmtShellId)
+                    ? SourceClientId
+                    : s.AppClientId.ToString("D");
             }
             if (stored?.Target is { } t)
             {
                 TargetSiteUrl = t.SiteUrl.ToString();
                 TargetTenantId = t.TenantId == Guid.Empty ? "common" : t.TenantId.ToString("D");
-                TargetClientId = t.AppClientId == Guid.Empty ? TargetClientId : t.AppClientId.ToString("D");
+                TargetClientId = (t.AppClientId == Guid.Empty || t.AppClientId == LegacyPnPMgmtShellId)
+                    ? TargetClientId
+                    : t.AppClientId.ToString("D");
             }
         }
         catch (Exception ex)
