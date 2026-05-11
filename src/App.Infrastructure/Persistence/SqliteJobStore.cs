@@ -105,16 +105,26 @@ public sealed class SqliteJobStore : IJobStore
     public async Task SaveMappingAsync(Mapping mapping, CancellationToken cancellationToken)
     {
         await using var conn = await _connectionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
+        // Upsert on the LOGICAL key (JobId, Type, SourceKey) rather than the
+        // surrogate Id. Callers (PersistItemIdMappingAsync, PersistListIdMappingAsync,
+        // the bootstrap path) generate a fresh GUID for Id every call, so an
+        // ON CONFLICT(Id) clause never fires — repeated calls for the same
+        // logical key piled up duplicate rows and made FindMappingAsync throw
+        // on the second lookup. Done in a transaction so we don't end up with
+        // a delete that succeeded and an insert that didn't.
+        await using var tx = await conn.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await conn.ExecuteAsync(
+            "DELETE FROM Mappings WHERE JobId = @JobId AND Type = @Type AND SourceKey = @SourceKey COLLATE NOCASE",
+            new { JobId = mapping.JobId.ToString("D"), Type = mapping.Type.ToString(), SourceKey = mapping.SourceKey },
+            transaction: tx).ConfigureAwait(false);
         await conn.ExecuteAsync(
             """
             INSERT INTO Mappings (Id, JobId, Type, SourceKey, TargetKey, Status, Note)
-            VALUES (@Id, @JobId, @Type, @SourceKey, @TargetKey, @Status, @Note)
-            ON CONFLICT(Id) DO UPDATE SET
-                TargetKey = excluded.TargetKey,
-                Status = excluded.Status,
-                Note = excluded.Note;
+            VALUES (@Id, @JobId, @Type, @SourceKey, @TargetKey, @Status, @Note);
             """,
-            MappingRow.FromDomain(mapping)).ConfigureAwait(false);
+            MappingRow.FromDomain(mapping),
+            transaction: tx).ConfigureAwait(false);
+        await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<IReadOnlyList<Mapping>> GetMappingsAsync(Guid jobId, MappingType? type, CancellationToken cancellationToken)
@@ -133,8 +143,15 @@ public sealed class SqliteJobStore : IJobStore
     public async Task<Mapping?> FindMappingAsync(Guid jobId, MappingType type, string sourceKey, CancellationToken cancellationToken)
     {
         await using var conn = await _connectionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
-        var row = await conn.QuerySingleOrDefaultAsync<MappingRow>(
-            "SELECT * FROM Mappings WHERE JobId = @JobId AND Type = @Type AND SourceKey = @SourceKey COLLATE NOCASE",
+        // QueryFirstOrDefault — not Single — because the (JobId, Type, SourceKey)
+        // tuple isn't UNIQUE in the schema and historical runs occasionally
+        // produce duplicate rows (the same logical mapping inserted twice).
+        // Throwing here cascades into a full migration failure even though
+        // any of the duplicate rows would resolve to the correct target.
+        // PersistItemIdMappingAsync now upserts on the logical key so new
+        // duplicates shouldn't appear, but we stay tolerant of pre-existing ones.
+        var row = await conn.QueryFirstOrDefaultAsync<MappingRow>(
+            "SELECT * FROM Mappings WHERE JobId = @JobId AND Type = @Type AND SourceKey = @SourceKey COLLATE NOCASE ORDER BY Id LIMIT 1",
             new { JobId = jobId.ToString("D"), Type = type.ToString(), SourceKey = sourceKey }).ConfigureAwait(false);
         return row?.ToDomain();
     }

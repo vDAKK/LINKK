@@ -563,13 +563,14 @@ public sealed class ListCopyService : IListCopyService
                 progress, tenantKey, cancellationToken).ConfigureAwait(false);
             copied = rest.Copied;
             failed = rest.Failed;
-            processed = rest.Copied + rest.Failed;
+            skipped = rest.Skipped;
+            processed = rest.Copied + rest.Failed + rest.Skipped;
             if (rest.Errors.Count > 0)
             {
                 errors.AddRange(rest.Errors);
             }
-            _logger.LogInformation("List copy complete (REST primary): copied={Copied} failed={Failed} duration={Duration}",
-                copied, failed, stopwatch.Elapsed);
+            _logger.LogInformation("List copy complete (REST primary): copied={Copied} failed={Failed} skipped={Skipped} duration={Duration}",
+                copied, failed, skipped, stopwatch.Elapsed);
             return BuildResult(copied, failed, skipped, stopwatch.Elapsed, errors, BuildTargetUrl(job, isLibrary, targetList.Title),
                 viewsCopied: viewsCopied, formattersCopied: formattersCopied, powerAppsNote: powerAppsWarning,
                 fieldsCreated: schemaResult.Created, fieldsSkipped: schemaResult.Skipped, fieldsFailed: schemaResult.Failed);
@@ -1811,7 +1812,38 @@ public sealed class ListCopyService : IListCopyService
         }
         var selectClause = string.Join(",", selectCols);
 
-        int copied = 0, failed = 0;
+        // Skip policy at the ITEM level: pre-load target items (Id+Title)
+        // so we can match incoming source items by Title and either skip them
+        // (Skip policy) or know which target row to overwrite (Overwrite).
+        // Without this the copy loop AddItems unconditionally and produces
+        // duplicates on every re-run. Only paid when the policy actually
+        // needs it — neither Rename nor VersionedMerge benefit from this map.
+        Dictionary<string, int>? targetByTitle = null;
+        if (options.OnConflict == ConflictPolicy.Skip || options.OnConflict == ConflictPolicy.Overwrite)
+        {
+            try
+            {
+                targetByTitle = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                foreach (var t in await ReadIdTitlePagesAsync(targetCtx, targetList.Id, cancellationToken).ConfigureAwait(false))
+                {
+                    var key = (t.Title ?? string.Empty).Trim();
+                    if (key.Length == 0) continue;
+                    // First match wins on duplicate target Titles — pre-existing
+                    // duplicates are out of scope for this pass.
+                    targetByTitle.TryAdd(key, t.Id);
+                }
+                _logger.LogInformation(
+                    "Pre-loaded {Count} target items by Title for {Policy} policy on '{List}'.",
+                    targetByTitle.Count, options.OnConflict, SafeProp(() => targetList.Title, "?"));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Could not pre-load target items for conflict detection — proceeding without item-level skip/overwrite.");
+                targetByTitle = null;
+            }
+        }
+
+        int copied = 0, failed = 0, skipped = 0;
         // Page via $top + the OData @odata.nextLink the server hands back.
         // Default $top=1000 stays well under the 5000-row list-view threshold
         // and gives the progress UI something to update on every hop.
@@ -2012,6 +2044,36 @@ public sealed class ListCopyService : IListCopyService
                     if (resolved.Count > 0) lookupIdsByField[lf.FieldName] = resolved;
                 }
 
+                // Item-level Skip policy: if a target item with the same Title
+                // already exists, do NOT create a duplicate. Persist the
+                // mapping (source ItemId → existing target ItemId) so any
+                // dependent Lookups still resolve to a real row, then move on.
+                // This is what users expect when they pick "Skip" — it should
+                // apply at item granularity, not just at list granularity.
+                // Title is the matching key here; it's the same heuristic the
+                // SkipContent bootstrap uses, kept identical for predictability.
+                if (options.OnConflict == ConflictPolicy.Skip
+                    && targetByTitle is not null
+                    && !string.IsNullOrEmpty(label)
+                    && targetByTitle.TryGetValue(label.Trim(), out var existingTargetId))
+                {
+                    if (sourceItemId > 0 && existingTargetId > 0)
+                    {
+                        await PersistItemIdMappingAsync(job.Id, sourceListId, sourceItemId, existingTargetId, cancellationToken).ConfigureAwait(false);
+                    }
+                    skipped++;
+                    _logger.LogInformation("Skipped existing item '{Title}' on '{List}' (target Id={Id}) per Skip policy.",
+                        label, SafeProp(() => targetList.Title, "?"), existingTargetId);
+                    progress?.Report(new ListCopyProgress
+                    {
+                        Phase = "Copying items",
+                        Processed = copied + failed + skipped,
+                        Total = totalItems,
+                        CurrentItem = label,
+                    });
+                    continue;
+                }
+
                 try
                 {
                     // CSOM-based create with SystemUpdate — the canonical
@@ -2068,10 +2130,10 @@ public sealed class ListCopyService : IListCopyService
             }
         }
 
-        _logger.LogInformation("REST item copy complete on '{Title}': copied={Copied} failed={Failed}",
-            SafeProp(() => sourceList.Title, "?"), copied, failed);
+        _logger.LogInformation("REST item copy complete on '{Title}': copied={Copied} failed={Failed} skipped={Skipped}",
+            SafeProp(() => sourceList.Title, "?"), copied, failed, skipped);
 
-        return new RestItemCopyResult(copied, failed, errors);
+        return new RestItemCopyResult(copied, failed, skipped, errors);
     }
 
     /// <summary>
@@ -2419,7 +2481,7 @@ public sealed class ListCopyService : IListCopyService
         return false;
     }
 
-    private sealed record RestItemCopyResult(int Copied, int Failed, IReadOnlyList<string> Errors);
+    private sealed record RestItemCopyResult(int Copied, int Failed, int Skipped, IReadOnlyList<string> Errors);
 
     /// <summary>
     /// SP REST FieldValue stringification for AddValidateUpdateItemUsingPath.
