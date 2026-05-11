@@ -82,6 +82,17 @@
                             Classes.active="{Binding ActiveTab, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=History}">
                         <TextBlock Text="Historique" VerticalAlignment="Center"/>
                     </Button>
+                    <Button Command="{Binding GoPowerPlatformCommand}"
+                            Classes="topnav"
+                            Classes.active="{Binding ActiveTab, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=PowerPlatform}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="Power Platform" VerticalAlignment="Center"/>
+                            <Border Classes="pill brand" Padding="6,1" VerticalAlignment="Center">
+                                <TextBlock Text="POC" FontSize="9" FontWeight="SemiBold"
+                                           Foreground="{StaticResource TopbarActiveText}"/>
+                            </Border>
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
 
                 <!-- Right-side: tenant chip with clickable Source → Target site

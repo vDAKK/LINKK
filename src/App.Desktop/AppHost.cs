@@ -7,6 +7,7 @@ using LINKK.Workers.Identity;
 using LINKK.Workers.MigrationApi.ListCopy;
 using LINKK.Workers.MigrationApi.SiteSchema;
 using LINKK.Workers.Permissions;
+using LINKK.Workers.PowerPlatform;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -62,6 +63,11 @@ internal static class AppHost
         builder.Services.AddSingleton<IPermissionsCopyService, PermissionsCopyService>();
         builder.Services.AddSingleton<IMappingService, MappingService>();
 
+        // Power Platform POC services (auth + discovery — solution export +
+        // SP-ref scan). MSAL token cache lives on the singleton.
+        builder.Services.AddSingleton<IPowerPlatformAuth, PowerPlatformAuth>();
+        builder.Services.AddSingleton<IPowerPlatformDiscoveryService, PowerPlatformDiscoveryService>();
+
         // ViewModels
         builder.Services.AddSingleton<ShellViewModel>();
         builder.Services.AddSingleton<ConnectionViewModel>();
@@ -70,6 +76,7 @@ internal static class AppHost
         builder.Services.AddSingleton<MappingsViewModel>();
         builder.Services.AddSingleton<MigrationViewModel>();
         builder.Services.AddSingleton<JobHistoryViewModel>();
+        builder.Services.AddSingleton<PowerPlatformViewModel>();
 
         // Window factory
         builder.Services.AddSingleton<MainWindow>();

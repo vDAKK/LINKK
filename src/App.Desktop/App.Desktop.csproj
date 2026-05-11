@@ -30,6 +30,7 @@
     <ProjectReference Include="..\App.Workers.Identity\App.Workers.Identity.csproj" />
     <ProjectReference Include="..\App.Workers.Discovery\App.Workers.Discovery.csproj" />
     <ProjectReference Include="..\App.Workers.Pages\App.Workers.Pages.csproj" />
+    <ProjectReference Include="..\App.Workers.PowerPlatform\App.Workers.PowerPlatform.csproj" />
   </ItemGroup>
 
   <ItemGroup>

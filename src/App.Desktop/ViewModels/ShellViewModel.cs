@@ -18,6 +18,7 @@ public partial class ShellViewModel : ViewModelBase
     private readonly ConnectionViewModel _connection;
     private readonly MigrationViewModel _migration;
     private readonly JobHistoryViewModel _history;
+    private readonly PowerPlatformViewModel _powerPlatform;
 
     [ObservableProperty]
     private ViewModelBase? _currentPage;
@@ -115,11 +116,13 @@ public partial class ShellViewModel : ViewModelBase
     public ShellViewModel(
         ConnectionViewModel connection,
         MigrationViewModel migration,
-        JobHistoryViewModel history)
+        JobHistoryViewModel history,
+        PowerPlatformViewModel powerPlatform)
     {
         _connection = connection;
         _migration = migration;
         _history = history;
+        _powerPlatform = powerPlatform;
 
         _connection.ConnectionsChanged += OnConnectionsChanged;
         _connection.ContinueToMigrationRequested += (_, _) => GoMigrationCommand.Execute(null);
@@ -237,6 +240,13 @@ public partial class ShellViewModel : ViewModelBase
         _ = _history.RefreshAsync();
     }
 
+    [RelayCommand]
+    private void GoPowerPlatform()
+    {
+        ActiveTab = NavTab.PowerPlatform;
+        CurrentPage = _powerPlatform;
+    }
+
     private bool CanGoMigration() =>
         _connection.Source is not null && _connection.Target is not null;
 }
@@ -246,4 +256,5 @@ public enum NavTab
     Connection,
     Migration,
     History,
+    PowerPlatform,
 }

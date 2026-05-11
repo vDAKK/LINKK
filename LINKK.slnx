@@ -10,6 +10,7 @@
     <Project Path="src/App.Workers.MigrationApi/App.Workers.MigrationApi.csproj" />
     <Project Path="src/App.Workers.Pages/App.Workers.Pages.csproj" />
     <Project Path="src/App.Workers.Permissions/App.Workers.Permissions.csproj" />
+    <Project Path="src/App.Workers.PowerPlatform/App.Workers.PowerPlatform.csproj" />
     <Project Path="src/App.Workers.Provisioning/App.Workers.Provisioning.csproj" />
   </Folder>
   <Folder Name="/tests/">
