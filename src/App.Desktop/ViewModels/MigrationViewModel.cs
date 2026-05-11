@@ -85,7 +85,66 @@ public partial class MigrationViewModel : ViewModelBase
     [ObservableProperty] private string _filterText = "";
     [ObservableProperty] private string _selectionSummary = "0 sélectionnée(s)";
     [ObservableProperty] private string _runEstimate = "";
-    [ObservableProperty] private MigrationStep _currentStep = MigrationStep.Selection;
+    [ObservableProperty] private MigrationStep _currentStep = MigrationStep.Mode;
+
+    /// <summary>
+    /// Global migration mode. Drives the per-row sub-row visibility (target
+    /// list dropdown / OData filter / item picker only show in ItemsOnly)
+    /// and the per-row override built before sending to MultiListCopyService —
+    /// every selected list inherits this mode unless we add a per-list
+    /// advanced override later.
+    /// </summary>
+    [ObservableProperty] private ListCopyMode _mode = ListCopyMode.StructureAndContent;
+
+    /// <summary>
+    /// True when the global mode is ItemsOnly. Two-way bindable — assigning
+    /// true flips <see cref="Mode"/> to ItemsOnly, false flips it to
+    /// StructureAndContent. Used by the Step 1 "Items uniquement" radio
+    /// card and by Step 2 row template visibility bindings.
+    /// </summary>
+    public bool IsItemsOnlyMode
+    {
+        get => Mode == ListCopyMode.ItemsOnly;
+        set
+        {
+            var newMode = value ? ListCopyMode.ItemsOnly : ListCopyMode.StructureAndContent;
+            if (newMode != Mode) Mode = newMode;
+        }
+    }
+
+    /// <summary>
+    /// True when the global mode is StructureAndContent. Inverse of
+    /// <see cref="IsItemsOnlyMode"/>, exposed as its own get/set property
+    /// so the Step 1 "Structure + contenu" radio card can two-way bind
+    /// without relying on the non-writable <c>!</c> operator.
+    /// </summary>
+    public bool IsStructureAndContentMode
+    {
+        get => Mode == ListCopyMode.StructureAndContent;
+        set
+        {
+            var newMode = value ? ListCopyMode.StructureAndContent : ListCopyMode.ItemsOnly;
+            if (newMode != Mode) Mode = newMode;
+        }
+    }
+
+    partial void OnModeChanged(ListCopyMode value)
+    {
+        OnPropertyChanged(nameof(IsItemsOnlyMode));
+        OnPropertyChanged(nameof(IsStructureAndContentMode));
+        // Push the global mode to every row so existing per-row code keeps
+        // working (the override builder still reads s.IsItemsOnly). The
+        // per-row UI no longer exposes its own checkbox.
+        foreach (var s in SourceLists)
+        {
+            s.IsItemsOnly = value == ListCopyMode.ItemsOnly;
+        }
+        // The next-step destination depends on Mode (ItemsMapping is only
+        // reachable in ItemsOnly), so the Suivant button's enable state on
+        // Step 2 should re-evaluate immediately.
+        GoNextStepCommand.NotifyCanExecuteChanged();
+        RecomputeActiveOptionTags();
+    }
 
     /// <summary>Number of currently-selected source rows. Drives the big "LISTES"
     /// counter on the preview rail.</summary>
@@ -144,10 +203,19 @@ public partial class MigrationViewModel : ViewModelBase
     }
 
     /// <summary>True on the very first wizard step — hides the Précédent button.</summary>
-    public bool IsFirstStep => CurrentStep == MigrationStep.Selection;
+    public bool IsFirstStep => CurrentStep == MigrationStep.Mode;
 
-    /// <summary>True on the very last wizard step — hides the Suivant button (the Lancer button takes over there).</summary>
-    public bool IsLastStep => CurrentStep == MigrationStep.Launch;
+    /// <summary>True on the very last wizard step — hides the Suivant button (the Lancer button on the rail takes over).</summary>
+    public bool IsLastStep => CurrentStep == MigrationStep.Options;
+
+    /// <summary>True when Step 1 is current. Drives the IsVisible binding on the Mode card stack.</summary>
+    public bool IsOnModeStep => CurrentStep == MigrationStep.Mode;
+    /// <summary>True when Step 2 is current. Drives the IsVisible binding on the Selection grid.</summary>
+    public bool IsOnSelectionStep => CurrentStep == MigrationStep.Selection;
+    /// <summary>True when the ItemsMapping step is current (ItemsOnly mode only).</summary>
+    public bool IsOnItemsMappingStep => CurrentStep == MigrationStep.ItemsMapping;
+    /// <summary>True when the Options step is current. Drives the IsVisible binding on the Options accordion.</summary>
+    public bool IsOnOptionsStep => CurrentStep == MigrationStep.Options;
 
     /// <summary>
     /// Drives the ProgressBar's <c>IsIndeterminate</c>: true while migration is
@@ -1492,30 +1560,32 @@ public partial class MigrationViewModel : ViewModelBase
         _cts?.Cancel();
     }
 
-    /// <summary>Move to the next wizard step. Bound to "Suivant" buttons.</summary>
+    /// <summary>Move to the next wizard step. Bound to "Suivant" buttons.
+    /// ItemsMapping is skipped automatically when Mode != ItemsOnly so users
+    /// in Structure+Content flow only see 3 steps; ItemsOnly users see 4.</summary>
     [RelayCommand(CanExecute = nameof(CanGoNextStep))]
     private void GoNextStep()
     {
         CurrentStep = CurrentStep switch
         {
-            MigrationStep.Selection => MigrationStep.SiteStructure,
-            MigrationStep.SiteStructure => MigrationStep.Content,
-            MigrationStep.Content => MigrationStep.Permissions,
-            MigrationStep.Permissions => MigrationStep.Launch,
+            MigrationStep.Mode => MigrationStep.Selection,
+            MigrationStep.Selection => IsItemsOnlyMode ? MigrationStep.ItemsMapping : MigrationStep.Options,
+            MigrationStep.ItemsMapping => MigrationStep.Options,
             _ => CurrentStep,
         };
     }
 
-    /// <summary>Move to the previous wizard step. Bound to "Précédent" buttons.</summary>
+    /// <summary>Move to the previous wizard step. Bound to "Précédent" buttons.
+    /// Mirrors GoNextStep's mode-aware path: from Options, return to ItemsMapping
+    /// in ItemsOnly flow, otherwise back to Selection.</summary>
     [RelayCommand(CanExecute = nameof(CanGoPreviousStep))]
     private void GoPreviousStep()
     {
         CurrentStep = CurrentStep switch
         {
-            MigrationStep.SiteStructure => MigrationStep.Selection,
-            MigrationStep.Content => MigrationStep.SiteStructure,
-            MigrationStep.Permissions => MigrationStep.Content,
-            MigrationStep.Launch => MigrationStep.Permissions,
+            MigrationStep.Selection => MigrationStep.Mode,
+            MigrationStep.ItemsMapping => MigrationStep.Selection,
+            MigrationStep.Options => IsItemsOnlyMode ? MigrationStep.ItemsMapping : MigrationStep.Selection,
             _ => CurrentStep,
         };
     }
@@ -1523,21 +1593,53 @@ public partial class MigrationViewModel : ViewModelBase
     private bool CanGoNextStep() =>
         CurrentStep switch
         {
-            // Step 1 → 2 requires at least one selection (otherwise the user has nothing to migrate).
+            // Step 1 → 2 is always allowed (mode is just a radio with a sensible default).
+            MigrationStep.Mode => true,
+            // Step 2 → next requires at least one selection.
             MigrationStep.Selection => SourceLists.Any(s => s.IsSelected),
-            // Steps 2-4 are always allowed forward; only the Launch step has no Next.
-            MigrationStep.SiteStructure or MigrationStep.Content or MigrationStep.Permissions => true,
+            // Step 3 (ItemsMapping) — always allowed forward; per-row mapping
+            // can be left empty (= copy ALL items per OData filter / or all).
+            MigrationStep.ItemsMapping => true,
+            // Options is the last step — the rail's Lancer button takes over.
             _ => false,
         };
 
-    private bool CanGoPreviousStep() => CurrentStep != MigrationStep.Selection;
+    private bool CanGoPreviousStep() => CurrentStep != MigrationStep.Mode;
 
     partial void OnCurrentStepChanged(MigrationStep value)
     {
         OnPropertyChanged(nameof(IsFirstStep));
         OnPropertyChanged(nameof(IsLastStep));
+        OnPropertyChanged(nameof(IsOnModeStep));
+        OnPropertyChanged(nameof(IsOnSelectionStep));
+        OnPropertyChanged(nameof(IsOnItemsMappingStep));
+        OnPropertyChanged(nameof(IsOnOptionsStep));
+        // Refresh the selected-rows snapshot used by the mapping step's
+        // ItemsControl every time we land on it — additions/removals of
+        // checkmarks on Step 2 must show up here without a manual refresh.
+        if (value == MigrationStep.ItemsMapping)
+        {
+            RebuildItemsMappingRows();
+        }
         GoNextStepCommand.NotifyCanExecuteChanged();
         GoPreviousStepCommand.NotifyCanExecuteChanged();
+    }
+
+    /// <summary>
+    /// Snapshot of selected source rows shown on the ItemsMapping step
+    /// (one card per row). Filtered down from <see cref="SourceLists"/>
+    /// to just the ticked ones so the user only sees what they'll
+    /// migrate. Rebuilt every time we enter the step.
+    /// </summary>
+    public ObservableCollection<SelectableListItemViewModel> ItemsMappingRows { get; } = [];
+
+    private void RebuildItemsMappingRows()
+    {
+        ItemsMappingRows.Clear();
+        foreach (var s in SourceLists)
+        {
+            if (s.IsSelected) ItemsMappingRows.Add(s);
+        }
     }
 
     /// <summary>
@@ -1691,13 +1793,25 @@ public partial class MigrationViewModel : ViewModelBase
 /// own options to keep the page focused. The user navigates with Précédent /
 /// Suivant on each step; the final step exposes the Lancer button + journal.
 /// </summary>
+/// <summary>
+/// Steps of the migration wizard. Restructured to 3 user-visible steps —
+/// the previous 5-step Selection → SiteStructure → Content → Permissions →
+/// Launch flow was both deeper than needed and rendered as one monolithic
+/// page, so users couldn't tell where they were. The new flow puts the
+/// type-of-migration choice up front (matching ShareGate/AvePoint) and
+/// folds every option into a single Options step.
+/// </summary>
 public enum MigrationStep
 {
+    /// <summary>Step 1 — type of migration (Structure+Content vs Items only).</summary>
+    Mode,
+    /// <summary>Step 2 — which source lists / libraries to include.</summary>
     Selection,
-    SiteStructure,
-    Content,
-    Permissions,
-    Launch,
+    /// <summary>Step 3 (ItemsOnly only) — pick target list + items per source row.
+    /// Skipped automatically when global Mode == StructureAndContent.</summary>
+    ItemsMapping,
+    /// <summary>Step 4 — every other toggle (site structure, content prefs, permissions).</summary>
+    Options,
 }
 
 /// <summary>

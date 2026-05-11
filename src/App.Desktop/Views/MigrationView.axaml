@@ -19,6 +19,16 @@
     </UserControl.KeyBindings>
 
     <UserControl.Styles>
+        <!-- Mode card "selected" state: brand-coloured border + tinted fill
+             so the active radio reads as a card, not just a checkbox in a
+             border. Class is applied conditionally via Classes.card-selected
+             on the radio card Border. -->
+        <Style Selector="Border.card-selected">
+            <Setter Property="BorderBrush" Value="{StaticResource BrandPrimary}"/>
+            <Setter Property="BorderThickness" Value="2"/>
+            <Setter Property="Background" Value="{StaticResource BrandSubtle}"/>
+        </Style>
+
         <!-- Section number badge (Stripe Checkout-style left-rail numerals).
              Displayed at the top-left of each form section to give the long
              scroll a clear sense of progression without a click-driven wizard. -->
@@ -104,11 +114,16 @@
             <ColumnDefinition Width="400" MinWidth="320" MaxWidth="720"/>
         </Grid.ColumnDefinitions>
 
-        <!-- ========== LEFT COLUMN (form sections) ========== -->
-        <ScrollViewer Grid.Column="0">
-            <StackPanel Margin="48,40,40,40" Spacing="32" HorizontalAlignment="Stretch">
+        <!-- ========== LEFT COLUMN (3-step wizard) ==========
+             Restructured from a long scrolling form to a real wizard so users
+             can tell where they are. Steps: 1) Type de migration  2) Sélection
+             des listes  3) Options. Précédent / Suivant footer drives the
+             transitions; the rail's Lancer button is still available from
+             every step. -->
+        <DockPanel Grid.Column="0">
 
-                <!-- Page header -->
+            <!-- ===== Top band: page header + step indicator ===== -->
+            <StackPanel DockPanel.Dock="Top" Margin="48,40,40,20" Spacing="16">
                 <StackPanel Spacing="6">
                     <TextBlock Text="Migration" Classes="h1"/>
                     <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto">
@@ -121,15 +136,165 @@
                     </Grid>
                 </StackPanel>
 
-                <!-- ===== Section 1: Sélection ===== -->
-                <Grid ColumnDefinitions="44,*">
-                    <Border Grid.Column="0" Classes="section-number" Margin="0,2,0,0">
-                        <TextBlock Text="1"/>
+                <!-- Step indicator: 3 pills "1 Type — 2 Listes — 3 Options". The current
+                     step's pill is filled in brand colour, the others are muted. Subtle
+                     enough not to compete with the body, loud enough to ground the user. -->
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                    <!-- Pill 1 — active when IsOnModeStep -->
+                    <Border CornerRadius="999" Padding="10,4" BorderThickness="1"
+                            Background="{StaticResource BrandSubtle}"
+                            BorderBrush="{StaticResource BrandSubtleBorder}"
+                            IsVisible="{Binding IsOnModeStep}">
+                        <TextBlock Text="1  Type de migration" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{StaticResource TopbarActiveText}"/>
                     </Border>
-                    <StackPanel Grid.Column="1" Spacing="12">
+                    <Border CornerRadius="999" Padding="10,4" BorderThickness="1"
+                            Background="{StaticResource SubtleSurface}"
+                            BorderBrush="{StaticResource BorderSoft}"
+                            IsVisible="{Binding !IsOnModeStep}">
+                        <TextBlock Text="1  Type" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextMuted}"/>
+                    </Border>
+                    <Border Width="24" Height="1" VerticalAlignment="Center"
+                            Background="{StaticResource BorderSoft}"/>
+                    <!-- Pill 2 -->
+                    <Border CornerRadius="999" Padding="10,4" BorderThickness="1"
+                            Background="{StaticResource BrandSubtle}"
+                            BorderBrush="{StaticResource BrandSubtleBorder}"
+                            IsVisible="{Binding IsOnSelectionStep}">
+                        <TextBlock Text="2  Sélection des listes" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{StaticResource TopbarActiveText}"/>
+                    </Border>
+                    <Border CornerRadius="999" Padding="10,4" BorderThickness="1"
+                            Background="{StaticResource SubtleSurface}"
+                            BorderBrush="{StaticResource BorderSoft}"
+                            IsVisible="{Binding !IsOnSelectionStep}">
+                        <TextBlock Text="2  Listes" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextMuted}"/>
+                    </Border>
+                    <Border Width="24" Height="1" VerticalAlignment="Center"
+                            Background="{StaticResource BorderSoft}"/>
+                    <!-- Pill 3 (ItemsOnly mode only) — Cartographie des items.
+                         Hidden entirely in Structure+Content flow so the wizard
+                         feels like 3 steps there, 4 in ItemsOnly. -->
+                    <Border CornerRadius="999" Padding="10,4" BorderThickness="1"
+                            Background="{StaticResource BrandSubtle}"
+                            BorderBrush="{StaticResource BrandSubtleBorder}"
+                            IsVisible="{Binding IsOnItemsMappingStep}">
+                        <TextBlock Text="3  Cartographie des items" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{StaticResource TopbarActiveText}"/>
+                    </Border>
+                    <Border CornerRadius="999" Padding="10,4" BorderThickness="1"
+                            Background="{StaticResource SubtleSurface}"
+                            BorderBrush="{StaticResource BorderSoft}">
+                        <Border.IsVisible>
+                            <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                <Binding Path="IsItemsOnlyMode"/>
+                                <Binding Path="!IsOnItemsMappingStep"/>
+                            </MultiBinding>
+                        </Border.IsVisible>
+                        <TextBlock Text="3  Items" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextMuted}"/>
+                    </Border>
+                    <Border Width="24" Height="1" VerticalAlignment="Center"
+                            Background="{StaticResource BorderSoft}"
+                            IsVisible="{Binding IsItemsOnlyMode}"/>
+                    <!-- Pill 4 — Options. Labelled "3" or "4" based on mode (no
+                         dynamic numbering — we just hide the ItemsOnly-only
+                         version of the pill via IsVisible). -->
+                    <Border CornerRadius="999" Padding="10,4" BorderThickness="1"
+                            Background="{StaticResource BrandSubtle}"
+                            BorderBrush="{StaticResource BrandSubtleBorder}"
+                            IsVisible="{Binding IsOnOptionsStep}">
+                        <TextBlock FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{StaticResource TopbarActiveText}">
+                            <Run Text="{Binding IsItemsOnlyMode, Converter={x:Static v:OptionsStepLabelConverter.Instance}}"/>
+                            <Run Text="  Options"/>
+                        </TextBlock>
+                    </Border>
+                    <Border CornerRadius="999" Padding="10,4" BorderThickness="1"
+                            Background="{StaticResource SubtleSurface}"
+                            BorderBrush="{StaticResource BorderSoft}"
+                            IsVisible="{Binding !IsOnOptionsStep}">
+                        <TextBlock FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextMuted}">
+                            <Run Text="{Binding IsItemsOnlyMode, Converter={x:Static v:OptionsStepLabelConverter.Instance}}"/>
+                            <Run Text="  Options"/>
+                        </TextBlock>
+                    </Border>
+                </StackPanel>
+            </StackPanel>
+
+            <!-- ===== Bottom band: wizard nav ===== -->
+            <Border DockPanel.Dock="Bottom" Padding="48,16,40,28"
+                    BorderBrush="{StaticResource BorderSoft}" BorderThickness="0,1,0,0"
+                    Background="{StaticResource AppBg}">
+                <Grid ColumnDefinitions="Auto,*,Auto">
+                    <Button Grid.Column="0" Content="◀  Précédent" Classes="ghost"
+                            Command="{Binding GoPreviousStepCommand}"
+                            IsVisible="{Binding !IsFirstStep}"/>
+                    <Button Grid.Column="2" Content="Suivant  ▶" Classes="primary-solid"
+                            Command="{Binding GoNextStepCommand}"
+                            IsVisible="{Binding !IsLastStep}"/>
+                    <TextBlock Grid.Column="2" Classes="faint"
+                               Text="Cliquez « Lancer la migration » dans le panneau de droite."
+                               VerticalAlignment="Center"
+                               IsVisible="{Binding IsLastStep}"/>
+                </Grid>
+            </Border>
+
+            <!-- ===== Body: only one step visible at a time ===== -->
+            <ScrollViewer>
+                <Panel Margin="48,8,40,24">
+
+                    <!-- ========== STEP 1 — Type de migration ========== -->
+                    <StackPanel Spacing="16" IsVisible="{Binding IsOnModeStep}">
                         <StackPanel Spacing="4">
-                            <TextBlock Text="Éléments à inclure" Classes="h2"/>
-                            <TextBlock Classes="muted" Text="Sélectionnez les listes et bibliothèques à copier. Les dépendances Lookup sont incluses automatiquement au lancement, ainsi que leurs items (afin que les valeurs Lookup soient résolues côté cible)."/>
+                            <TextBlock Text="Quel type de migration ?" Classes="h2"/>
+                            <TextBlock Classes="muted"
+                                       Text="Choisissez le scénario. Tous les listes sélectionnées à l'étape suivante hériteront de ce choix."/>
+                        </StackPanel>
+
+                        <!-- Two big radio cards. Each card is clickable; the
+                             RadioButton inside drives the binding. Border
+                             classes flip when the card is the current Mode. -->
+                        <Grid ColumnDefinitions="*,16,*">
+                            <Border Grid.Column="0" Classes="card" Padding="20"
+                                    BorderBrush="{StaticResource BorderSoft}"
+                                    Classes.card-selected="{Binding IsStructureAndContentMode}">
+                                <StackPanel Spacing="10">
+                                    <RadioButton GroupName="MigrationMode"
+                                                 IsChecked="{Binding IsStructureAndContentMode, Mode=TwoWay}"
+                                                 Content="Structure + contenu"
+                                                 FontWeight="SemiBold" FontSize="14"/>
+                                    <TextBlock Classes="muted"
+                                               Text="Crée les listes cibles à partir de zéro (schéma, vues, formatters, content types) et copie tous les items."/>
+                                    <TextBlock Classes="faint"
+                                               Text="Scénario type : première migration vers un site vierge."/>
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="2" Classes="card" Padding="20"
+                                    BorderBrush="{StaticResource BorderSoft}"
+                                    Classes.card-selected="{Binding IsItemsOnlyMode}">
+                                <StackPanel Spacing="10">
+                                    <RadioButton GroupName="MigrationMode"
+                                                 IsChecked="{Binding IsItemsOnlyMode, Mode=TwoWay}"
+                                                 Content="Items uniquement"
+                                                 FontWeight="SemiBold" FontSize="14"/>
+                                    <TextBlock Classes="muted"
+                                               Text="Ajoute des items dans des listes cibles déjà existantes. Aucun schéma / vue / content type n'est touché."/>
+                                    <TextBlock Classes="faint"
+                                               Text="Scénario type : injection de données dans un site cible déjà configuré."/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </StackPanel>
+
+                    <!-- ========== STEP 2 — Sélection des listes ========== -->
+                    <StackPanel Spacing="16" IsVisible="{Binding IsOnSelectionStep}">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Quelles listes inclure ?" Classes="h2"/>
+                            <TextBlock Classes="muted" Text="Sélectionnez les listes et bibliothèques à copier. Les dépendances Lookup sont incluses automatiquement au lancement."/>
                         </StackPanel>
 
                         <Border Classes="card" Padding="0">
@@ -143,10 +308,6 @@
                                             Classes="ghost"/>
                                 </DockPanel>
 
-                                <!-- Filter row.
-                                     "Tout le site"      → toujours visible : réinitialise le filtre et coche TOUTES les listes du site.
-                                     "Cocher les filtrés" → seulement si un filtre est actif : coche uniquement les lignes visibles.
-                                     "Décocher"          → toujours visible : décoche selon le contexte (filtré ou tout). -->
                                 <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto,Auto" Margin="20,4,20,12">
                                     <TextBox Grid.Column="0" Text="{Binding FilterText}"
                                              Watermark="Filtrer par nom"
@@ -154,24 +315,27 @@
                                     <Button Grid.Column="1" Content="Tout le site"
                                             Command="{Binding SelectEntireSiteCommand}"
                                             Classes="primary-solid" Margin="0,0,4,0"
-                                            ToolTip.Tip="Efface le filtre et coche toutes les listes du site (équivaut à « je veux tout migrer »)."/>
+                                            ToolTip.Tip="Efface le filtre et coche toutes les listes du site."/>
                                     <Button Grid.Column="2" Content="Cocher les filtrés"
                                             Command="{Binding SelectAllFilteredCommand}"
                                             Classes="ghost" Margin="0,0,4,0"
                                             IsVisible="{Binding HasFilter}"
-                                            ToolTip.Tip="Coche uniquement les lignes correspondant au filtre saisi ci-dessus."/>
+                                            ToolTip.Tip="Coche uniquement les lignes correspondant au filtre."/>
                                     <Button Grid.Column="3" Content="Décocher"
                                             Command="{Binding DeselectAllFilteredCommand}"
                                             Classes="ghost"
-                                            ToolTip.Tip="Décoche les lignes actuellement visibles dans la table."/>
+                                            ToolTip.Tip="Décoche les lignes actuellement visibles."/>
                                 </Grid>
 
-                                <Grid DockPanel.Dock="Top" ColumnDefinitions="40,72,*,180,90,80" Margin="20,4,20,8">
+                                <!-- Grid header. Items-only column removed: now driven by global mode. -->
+                                <Grid DockPanel.Dock="Top" ColumnDefinitions="40,72,*,180,80" Margin="20,4,20,8">
                                     <TextBlock Grid.Column="1" Text="Type" Classes="label"/>
                                     <TextBlock Grid.Column="2" Text="Source" Classes="label" Margin="6,0,0,0"/>
-                                    <TextBlock Grid.Column="3" Text="Nom cible" Classes="label" Margin="6,0,0,0"/>
-                                    <TextBlock Grid.Column="4" Text="Items" Classes="label" HorizontalAlignment="Center"/>
-                                    <TextBlock Grid.Column="5" Text="Source items" Classes="label" HorizontalAlignment="Right"/>
+                                    <TextBlock Grid.Column="3" Text="Nom cible" Classes="label" Margin="6,0,0,0"
+                                               IsVisible="{Binding !IsItemsOnlyMode}"/>
+                                    <TextBlock Grid.Column="3" Text="Liste cible" Classes="label" Margin="6,0,0,0"
+                                               IsVisible="{Binding IsItemsOnlyMode}"/>
+                                    <TextBlock Grid.Column="4" Text="Source items" Classes="label" HorizontalAlignment="Right"/>
                                 </Grid>
                                 <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource BorderSoft}"/>
                                 <Grid Height="380">
@@ -188,7 +352,7 @@
                                                             </ContextMenu>
                                                         </Border.ContextMenu>
                                                         <StackPanel Spacing="6">
-                                                            <Grid ColumnDefinitions="40,72,*,180,90,90,80">
+                                                            <Grid ColumnDefinitions="40,72,*,180,80">
                                                                 <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}" VerticalAlignment="Center"/>
                                                                 <Border Grid.Column="1" Classes="pill neutral" HorizontalAlignment="Left" VerticalAlignment="Center">
                                                                     <TextBlock Text="{Binding Kind}" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource NeutralFg}"/>
@@ -202,43 +366,43 @@
                                                                                    Foreground="{StaticResource TopbarActiveText}"/>
                                                                     </Border>
                                                                 </StackPanel>
-                                                                <StackPanel Grid.Column="3" Orientation="Vertical" Spacing="2" Margin="6,0,0,0" VerticalAlignment="Center">
-                                                                    <TextBox Text="{Binding TargetTitle}" Watermark="(identique à la source)"
-                                                                             IsEnabled="{Binding !IsItemsOnly}"/>
+                                                                <!-- Col 3: rename TextBox in S+C mode, target dropdown in ItemsOnly mode -->
+                                                                <StackPanel Grid.Column="3" Orientation="Vertical" Spacing="2" Margin="6,0,0,0" VerticalAlignment="Center"
+                                                                            IsVisible="{Binding $parent[ItemsControl].DataContext.IsItemsOnlyMode, Converter={x:Static BoolConverters.Not}}">
+                                                                    <TextBox Text="{Binding TargetTitle}" Watermark="(identique à la source)"/>
                                                                     <Border Classes="pill warn" HorizontalAlignment="Left" IsVisible="{Binding TargetExists}">
                                                                         <TextBlock Text="présent sur la cible" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource WarnFg}"/>
                                                                     </Border>
                                                                 </StackPanel>
-                                                                <CheckBox Grid.Column="4" IsChecked="{Binding CopyItems}" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                                          IsEnabled="{Binding !IsItemsOnly}"
-                                                                          ToolTip.Tip="Décocher pour ne migrer que la structure de cette liste, sans son contenu."/>
-                                                                <CheckBox Grid.Column="5" IsChecked="{Binding IsItemsOnly}" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                                          Content="Items only" FontSize="11"
-                                                                          ToolTip.Tip="Cocher pour copier uniquement les items vers une liste cible existante (pas de schéma, vues, etc.)."/>
-                                                                <TextBlock Grid.Column="6" Text="{Binding ItemCount}" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}"/>
+                                                                <ComboBox Grid.Column="3" ItemsSource="{Binding AvailableTargetLists}"
+                                                                          SelectedItem="{Binding SelectedTargetList}"
+                                                                          Margin="6,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Stretch"
+                                                                          IsVisible="{Binding $parent[ItemsControl].DataContext.IsItemsOnlyMode}"/>
+                                                                <TextBlock Grid.Column="4" Text="{Binding ItemCount}" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}"/>
                                                             </Grid>
-                                                            <!-- ItemsOnly sub-row: only visible when the row is in ItemsOnly mode -->
-                                                            <Border IsVisible="{Binding IsItemsOnly}" Background="{StaticResource SurfaceMuted}"
+                                                            <!-- Items-only secondary controls (filter + picker). Visible only in ItemsOnly mode AND when the row is selected. -->
+                                                            <Border Background="{StaticResource SubtleSurface}"
                                                                     BorderBrush="{StaticResource BorderSoft}" BorderThickness="1" CornerRadius="6"
                                                                     Padding="12,8" Margin="40,0,0,0">
-                                                                <Grid ColumnDefinitions="Auto,*,Auto,*,Auto" RowDefinitions="Auto,Auto" >
-                                                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Liste cible :" VerticalAlignment="Center"
+                                                                <Border.IsVisible>
+                                                                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                                                        <Binding Path="$parent[ItemsControl].DataContext.IsItemsOnlyMode"/>
+                                                                        <Binding Path="IsSelected"/>
+                                                                    </MultiBinding>
+                                                                </Border.IsVisible>
+                                                                <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto">
+                                                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Filtre OData :" VerticalAlignment="Center"
                                                                                Foreground="{StaticResource TextMuted}" FontSize="12" Margin="0,0,8,0"/>
-                                                                    <ComboBox Grid.Row="0" Grid.Column="1" ItemsSource="{Binding AvailableTargetLists}"
-                                                                              SelectedItem="{Binding SelectedTargetList}"
-                                                                              HorizontalAlignment="Stretch" Margin="0,0,16,0"/>
-                                                                    <TextBlock Grid.Row="0" Grid.Column="2" Text="Filtre OData :" VerticalAlignment="Center"
-                                                                               Foreground="{StaticResource TextMuted}" FontSize="12" Margin="0,0,8,0"/>
-                                                                    <TextBox Grid.Row="0" Grid.Column="3" Text="{Binding ItemFilter}"
+                                                                    <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding ItemFilter}"
                                                                              Watermark="ex. Status eq 'Active'"
                                                                              HorizontalAlignment="Stretch" Margin="0,0,16,0"/>
-                                                                    <Button Grid.Row="0" Grid.Column="4" Content="Choisir items…" Classes="link"
+                                                                    <Button Grid.Row="0" Grid.Column="2" Content="Choisir items…" Classes="link"
                                                                             Command="{Binding $parent[ItemsControl].DataContext.OpenItemPickerCommand}"
                                                                             CommandParameter="{Binding}"/>
-                                                                    <TextBlock Grid.Row="1" Grid.ColumnSpan="5" Margin="0,4,0,0"
+                                                                    <TextBlock Grid.Row="1" Grid.ColumnSpan="3" Margin="0,4,0,0"
                                                                                IsVisible="{Binding SelectedItemIds, Converter={x:Static ObjectConverters.IsNotNull}}"
                                                                                Text="{Binding SelectedItemIds.Count, StringFormat='{}{0} items spécifiquement sélectionnés (ignore le filtre)'}"
-                                                                               Foreground="{StaticResource BrandFg}" FontSize="11"/>
+                                                                               Foreground="{StaticResource TopbarActiveText}" FontSize="11"/>
                                                                 </Grid>
                                                             </Border>
                                                         </StackPanel>
@@ -253,10 +417,6 @@
                                             <TextBlock Text="Chargement des listes…" Classes="muted" HorizontalAlignment="Center"/>
                                         </StackPanel>
                                     </Border>
-                                    <!-- Empty state: pédagogique, met en avant l'action utile.
-                                         Affiché uniquement quand le tableau est vide ET pas en cours
-                                         de chargement (sinon le placeholder "Chargement des listes…"
-                                         juste au-dessus prend le relais). -->
                                     <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14" MaxWidth="400"
                                                 IsVisible="{Binding SourceLists.Count, Converter={x:Static v:CountToBoolConverter.IsZero}}">
                                         <Border Width="56" Height="56" CornerRadius="14"
@@ -278,7 +438,7 @@
                                                    Foreground="{StaticResource TextStrong}"
                                                    HorizontalAlignment="Center"
                                                    IsVisible="{Binding !IsLoadingLists}"/>
-                                        <TextBlock Text="Connectez la source dans l'onglet Connexions, puis revenez ici. Les listes apparaîtront automatiquement. Vous pouvez aussi cliquer sur Recharger pour réessayer."
+                                        <TextBlock Text="Connectez la source dans l'onglet Connexions, puis revenez ici."
                                                    FontSize="13" TextWrapping="Wrap"
                                                    Foreground="{StaticResource TextMuted}"
                                                    HorizontalAlignment="Center" TextAlignment="Center"
@@ -288,12 +448,11 @@
                             </DockPanel>
                         </Border>
 
-                        <!-- Inline assessment + mappings panels — collapsed by default. -->
                         <Expander>
                             <Expander.Header>
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="Analyse du périmètre" Classes="h3"/>
-                                    <TextBlock Text="Détection des items au-delà du seuil de la liste, des types non pris en charge et des dépendances Lookup hors périmètre." Classes="faint"/>
+                                    <TextBlock Text="Items au-delà du seuil, types non pris en charge, dépendances Lookup hors périmètre." Classes="faint"/>
                                 </StackPanel>
                             </Expander.Header>
                             <Border Padding="12,4">
@@ -312,104 +471,180 @@
                             </Border>
                         </Expander>
                     </StackPanel>
-                </Grid>
 
-                <Border Classes="section-divider"/>
-
-                <!-- ===== Section 2: Structure du site ===== -->
-                <Grid ColumnDefinitions="44,*">
-                    <Border Grid.Column="0" Classes="section-number" Margin="0,2,0,0">
-                        <TextBlock Text="2"/>
-                    </Border>
-                    <StackPanel Grid.Column="1" Spacing="12">
+                    <!-- ========== STEP 3 (ItemsOnly only) — Cartographie des items ==========
+                         One card per selected source row. Each card pairs a target-list
+                         dropdown with the OData filter + the modal item picker, surfaced
+                         as a dedicated view so the user sees the full source→target
+                         mapping at a glance instead of hunting through sub-rows on
+                         step 2. Skipped automatically when global Mode == StructureAndContent. -->
+                    <StackPanel Spacing="16" IsVisible="{Binding IsOnItemsMappingStep}">
                         <StackPanel Spacing="4">
-                            <TextBlock Text="Structure du site" Classes="h2"/>
-                            <TextBlock Classes="muted" Text="L'architecture d'information SharePoint partagée par toutes les listes — colonnes réutilisables au niveau du site, content types, navigation. Ces éléments sont définis sur le site (pas sur les listes individuelles) et référencés par plusieurs listes."/>
+                            <TextBlock Text="Cartographie des items" Classes="h2"/>
+                            <TextBlock Classes="muted"
+                                       Text="Pour chaque liste source, choisissez la liste cible d'arrivée et, optionnellement, restreignez les items à copier (filtre OData ou sélection individuelle)."/>
                         </StackPanel>
-                        <Border Classes="card">
-                            <StackPanel Spacing="14">
-                                <CheckBox Content="Copier toutes les colonnes du site" IsChecked="{Binding CopySiteColumns}"
-                                          ToolTip.Tip="COCHÉ : copie l'intégralité des colonnes personnalisées du site source vers la galerie du site cible (utile pour une migration de site complète). DÉCOCHÉ : seules les colonnes du site dont une liste sélectionnée a besoin sont copiées automatiquement (auto-include). Les colonnes spécifiques aux listes sont migrées avec leur liste dans tous les cas."/>
-                                <CheckBox Content="Copier tous les content types du site" IsChecked="{Binding CopySiteContentTypes}"
-                                          ToolTip.Tip="COCHÉ : copie l'intégralité des content types personnalisés du site source. DÉCOCHÉ : seuls les content types dont une liste sélectionnée hérite sont copiés automatiquement. Les FieldLinks sont rejoués dans tous les cas après la copie des colonnes."/>
-                                <CheckBox Content="Copier la navigation (top + quick launch)" IsChecked="{Binding CopySiteNavigation}"
-                                          ToolTip.Tip="Désactivé dans cette version — limitation PnP.Core 1.13. À réactiver dans une version future."/>
-                                <CheckBox Content="Copier le branding (logo, header, megamenu)" IsChecked="{Binding CopySiteBranding}"
-                                          ToolTip.Tip="Réplique l'apparence du site : URL du logo, layout du header, emphase de couleur, megamenu activé. Les thèmes custom du tenant (palettes uploadées via PowerShell) ne sont pas couverts — ils nécessitent l'API admin SharePoint."/>
-                                <CheckBox Content="Copier les pages modernes (expérimental)" IsChecked="{Binding CopyModernPages}"
-                                          ToolTip.Tip="Recopie les pages client-side du site avec leur structure (sections, colonnes) et les blocs texte. Les web parts non-textuels (Hero, News, Image, QuickLinks, SPFx custom) ne sont PAS migrés — un placeholder est posé à leur emplacement."/>
-                                <CheckBox Content="Créer les sous-sites (shells)" IsChecked="{Binding CopySubSites}"
-                                          ToolTip.Tip="Détecte les sous-sites de la source et crée des shells vides côté cible (titre, URL, template, langue). Le CONTENU de chaque sous-site (listes, pages) doit être migré séparément en lançant une nouvelle migration avec le sous-site comme source."/>
-                            </StackPanel>
+
+                        <!-- Empty state — no rows selected on Step 2 (shouldn't normally
+                             happen because GoNextStep requires at least one). -->
+                        <Border Classes="card" Padding="20"
+                                IsVisible="{Binding ItemsMappingRows.Count, Converter={x:Static v:CountToBoolConverter.IsZero}}">
+                            <TextBlock Classes="muted"
+                                       Text="Aucune liste sélectionnée. Revenez à l'étape précédente pour cocher au moins une liste source."/>
                         </Border>
+
+                        <ItemsControl ItemsSource="{Binding ItemsMappingRows}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Spacing="12"/>
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:SelectableListItemViewModel">
+                                    <Border Classes="card" Padding="16">
+                                        <StackPanel Spacing="12">
+                                            <!-- Header row: source name + count -->
+                                            <Grid ColumnDefinitions="Auto,*,Auto">
+                                                <Border Grid.Column="0" Classes="pill neutral" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Kind}" FontSize="10" FontWeight="SemiBold"
+                                                               Foreground="{StaticResource NeutralFg}"/>
+                                                </Border>
+                                                <TextBlock Grid.Column="1" Text="{Binding Title}"
+                                                           FontWeight="SemiBold" FontSize="15"
+                                                           Foreground="{StaticResource TextStrong}"
+                                                           VerticalAlignment="Center" Margin="10,0,10,0"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           ToolTip.Tip="{Binding Title}"/>
+                                                <TextBlock Grid.Column="2"
+                                                           VerticalAlignment="Center"
+                                                           FontSize="12" Foreground="{StaticResource TextMuted}">
+                                                    <Run Text="{Binding ItemCount}"/>
+                                                    <Run Text=" items source"/>
+                                                </TextBlock>
+                                            </Grid>
+
+                                            <!-- Target list mapping -->
+                                            <Grid ColumnDefinitions="Auto,*">
+                                                <TextBlock Grid.Column="0" Text="Liste cible :" Classes="label"
+                                                           VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                                <ComboBox Grid.Column="1" ItemsSource="{Binding AvailableTargetLists}"
+                                                          SelectedItem="{Binding SelectedTargetList}"
+                                                          HorizontalAlignment="Stretch"/>
+                                            </Grid>
+
+                                            <!-- Filter + picker actions -->
+                                            <Grid ColumnDefinitions="Auto,*,Auto">
+                                                <TextBlock Grid.Column="0" Text="Filtre OData :" Classes="label"
+                                                           VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                                <TextBox Grid.Column="1" Text="{Binding ItemFilter}"
+                                                         Watermark="ex. Status eq 'Active'  (laissé vide = tous les items)"/>
+                                                <Button Grid.Column="2" Content="Choisir items précis…" Classes="ghost" Margin="10,0,0,0"
+                                                        Command="{Binding $parent[ItemsControl].DataContext.OpenItemPickerCommand}"
+                                                        CommandParameter="{Binding}"
+                                                        ToolTip.Tip="Ouvre une fenêtre pour cocher individuellement les items à migrer. Prioritaire sur le filtre OData."/>
+                                            </Grid>
+
+                                            <!-- Live counter when explicit IDs are set -->
+                                            <Border Classes="pill brand" HorizontalAlignment="Left"
+                                                    IsVisible="{Binding SelectedItemIds, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                                <TextBlock FontSize="11" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource TopbarActiveText}">
+                                                    <Run Text="{Binding SelectedItemIds.Count}"/>
+                                                    <Run Text=" items spécifiquement sélectionnés (le filtre OData est ignoré)"/>
+                                                </TextBlock>
+                                            </Border>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
                     </StackPanel>
-                </Grid>
 
-                <Border Classes="section-divider"/>
-
-                <!-- ===== Section 3: Contenu ===== -->
-                <Grid ColumnDefinitions="44,*">
-                    <Border Grid.Column="0" Classes="section-number" Margin="0,2,0,0">
-                        <TextBlock Text="3"/>
-                    </Border>
-                    <StackPanel Grid.Column="1" Spacing="12">
+                    <!-- ========== STEP 4 — Options ========== -->
+                    <StackPanel Spacing="20" IsVisible="{Binding IsOnOptionsStep}">
                         <StackPanel Spacing="4">
-                            <TextBlock Text="Contenu des listes" Classes="h2"/>
-                            <TextBlock Classes="muted" Text="Items, versions, métadonnées d'authorship. Désactiver « Copier le contenu » produit une migration schéma uniquement (sans données)."/>
+                            <TextBlock Text="Options de migration" Classes="h2"/>
+                            <TextBlock Classes="muted" Text="Tous les autres réglages : structure du site, fidélité du contenu, permissions."/>
                         </StackPanel>
-                        <Border Classes="card">
-                            <StackPanel Spacing="14">
-                                <CheckBox Content="Copier le contenu (items)" IsChecked="{Binding CopyItems}"
-                                          ToolTip.Tip="Désactiver pour ne migrer que la structure (colonnes, vues, formats) sans le contenu."/>
-                                <CheckBox Content="Préserver les versions (libraries)" IsChecked="{Binding PreserveVersions}"/>
-                                <CheckBox Content="Préserver Auteur / Éditeur / dates" IsChecked="{Binding PreserveAuthorEditor}"
-                                          ToolTip.Tip="Replace les valeurs Author/Editor/Created/Modified par celles de la source (mappings utilisateurs requis)."/>
 
-                                <Border Height="1" Background="{StaticResource BorderSoft}"/>
-
-                                <Grid ColumnDefinitions="*,16,*">
-                                    <StackPanel Grid.Column="0" Spacing="6">
-                                        <TextBlock Text="Politique de conflit" Classes="label"/>
-                                        <ComboBox ItemsSource="{Binding ConflictPolicies}" SelectedItem="{Binding ConflictPolicy}" HorizontalAlignment="Stretch"/>
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="2" Spacing="6">
-                                        <TextBlock Text="Items max par liste (test)" Classes="label"/>
-                                        <NumericUpDown Value="{Binding MaxItems}" Minimum="1" Maximum="100000" FormatString="0"/>
-                                    </StackPanel>
-                                </Grid>
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
-                </Grid>
-
-                <Border Classes="section-divider"/>
-
-                <!-- ===== Section 4: Permissions ===== -->
-                <Grid ColumnDefinitions="44,*">
-                    <Border Grid.Column="0" Classes="section-number" Margin="0,2,0,0">
-                        <TextBlock Text="4"/>
-                    </Border>
-                    <StackPanel Grid.Column="1" Spacing="12">
-                        <StackPanel Spacing="4">
-                            <TextBlock Text="Permissions" Classes="h2"/>
-                            <TextBlock Classes="muted" Text="Rôles SharePoint à recopier. Les principals sont résolus via les mappings utilisateurs."/>
+                        <!-- Site structure — hidden in ItemsOnly mode (nothing structural is migrated). -->
+                        <StackPanel Spacing="10" IsVisible="{Binding !IsItemsOnlyMode}">
+                            <TextBlock Text="Structure du site" Classes="h3"/>
+                            <TextBlock Classes="faint"
+                                       Text="Architecture d'information partagée par toutes les listes — colonnes / content types / navigation au niveau du site."/>
+                            <Border Classes="card">
+                                <StackPanel Spacing="14">
+                                    <CheckBox Content="Copier toutes les colonnes du site" IsChecked="{Binding CopySiteColumns}"
+                                              ToolTip.Tip="COCHÉ : copie l'intégralité des colonnes personnalisées du site source. DÉCOCHÉ : seules les colonnes du site dont une liste sélectionnée a besoin sont copiées automatiquement."/>
+                                    <CheckBox Content="Copier tous les content types du site" IsChecked="{Binding CopySiteContentTypes}"
+                                              ToolTip.Tip="COCHÉ : copie l'intégralité des content types. DÉCOCHÉ : seuls ceux dont une liste sélectionnée hérite sont copiés."/>
+                                    <CheckBox Content="Copier la navigation (top + quick launch)" IsChecked="{Binding CopySiteNavigation}"
+                                              ToolTip.Tip="Désactivé dans cette version — limitation PnP.Core 1.13."/>
+                                    <CheckBox Content="Copier le branding (logo, header, megamenu)" IsChecked="{Binding CopySiteBranding}"
+                                              ToolTip.Tip="Réplique l'apparence du site : URL du logo, layout du header, couleur, megamenu."/>
+                                    <CheckBox Content="Copier les pages modernes (expérimental)" IsChecked="{Binding CopyModernPages}"
+                                              ToolTip.Tip="Recopie les pages client-side avec leur structure et blocs texte. Webparts non-textuels remplacés par un placeholder."/>
+                                    <CheckBox Content="Créer les sous-sites (shells)" IsChecked="{Binding CopySubSites}"
+                                              ToolTip.Tip="Détecte les sous-sites et crée des shells vides côté cible. Le contenu doit être migré séparément."/>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
-                        <Border Classes="card">
-                            <StackPanel Spacing="14">
-                                <CheckBox Content="Groupes SharePoint de site" IsChecked="{Binding CopySiteGroups}"
-                                          ToolTip.Tip="Recrée les groupes custom du site source sur la cible."/>
-                                <CheckBox Content="Permissions de liste" IsChecked="{Binding CopyListPermissions}"
-                                          ToolTip.Tip="Pour chaque liste sélectionnée, recopie ses role assignments si elle a une permission unique."/>
-                                <CheckBox Content="Permissions par item" IsChecked="{Binding CopyItemPermissions}"
-                                          ToolTip.Tip="Très lent — un appel par item avec rôle unique."/>
-                                <CheckBox Content="Permissions de site" IsChecked="{Binding CopySitePermissions}"
-                                          ToolTip.Tip="Recopie les role assignments au niveau du site."/>
-                            </StackPanel>
-                        </Border>
+
+                        <!-- Contenu -->
+                        <StackPanel Spacing="10">
+                            <TextBlock Text="Contenu des listes" Classes="h3"/>
+                            <TextBlock Classes="faint" Text="Items, versions, métadonnées d'authorship."/>
+                            <Border Classes="card">
+                                <StackPanel Spacing="14">
+                                    <CheckBox Content="Copier le contenu (items)" IsChecked="{Binding CopyItems}"
+                                              IsVisible="{Binding !IsItemsOnlyMode}"
+                                              ToolTip.Tip="Désactiver pour ne migrer que la structure sans le contenu (schéma seul)."/>
+                                    <CheckBox Content="Préserver les versions (libraries)" IsChecked="{Binding PreserveVersions}"/>
+                                    <CheckBox Content="Préserver Auteur / Éditeur / dates" IsChecked="{Binding PreserveAuthorEditor}"
+                                              ToolTip.Tip="Replace les valeurs Author/Editor/Created/Modified par celles de la source (mappings utilisateurs requis)."/>
+                                    <Border Height="1" Background="{StaticResource BorderSoft}"/>
+                                    <Grid ColumnDefinitions="*,16,*">
+                                        <StackPanel Grid.Column="0" Spacing="6">
+                                            <TextBlock Text="Politique de conflit" Classes="label"/>
+                                            <ComboBox ItemsSource="{Binding ConflictPolicies}" SelectedItem="{Binding ConflictPolicy}" HorizontalAlignment="Stretch"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2" Spacing="6">
+                                            <TextBlock Text="Items max par liste (test)" Classes="label"/>
+                                            <NumericUpDown Value="{Binding MaxItems}" Minimum="1" Maximum="100000" FormatString="0"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- Permissions -->
+                        <StackPanel Spacing="10">
+                            <TextBlock Text="Permissions" Classes="h3"/>
+                            <TextBlock Classes="faint" Text="Rôles SharePoint à recopier (principals résolus via les mappings utilisateurs)."/>
+                            <Border Classes="card">
+                                <StackPanel Spacing="14">
+                                    <CheckBox Content="Groupes SharePoint de site" IsChecked="{Binding CopySiteGroups}"
+                                              IsVisible="{Binding !IsItemsOnlyMode}"
+                                              ToolTip.Tip="Recrée les groupes custom du site source sur la cible."/>
+                                    <CheckBox Content="Permissions de liste" IsChecked="{Binding CopyListPermissions}"
+                                              IsVisible="{Binding !IsItemsOnlyMode}"
+                                              ToolTip.Tip="Pour chaque liste sélectionnée, recopie ses role assignments."/>
+                                    <CheckBox Content="Permissions par item" IsChecked="{Binding CopyItemPermissions}"
+                                              ToolTip.Tip="Très lent — un appel par item avec rôle unique."/>
+                                    <CheckBox Content="Permissions de site" IsChecked="{Binding CopySitePermissions}"
+                                              IsVisible="{Binding !IsItemsOnlyMode}"
+                                              ToolTip.Tip="Recopie les role assignments au niveau du site."/>
+                                    <TextBlock Classes="faint"
+                                               Text="En mode « Items uniquement », seules les permissions par item peuvent être recopiées — le reste (groupes, listes, site) suppose que la cible existe déjà."
+                                               IsVisible="{Binding IsItemsOnlyMode}"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
                     </StackPanel>
-                </Grid>
-            </StackPanel>
-        </ScrollViewer>
+                </Panel>
+            </ScrollViewer>
+        </DockPanel>
+
 
         <!-- Drag handle between the form column and the preview rail. -->
         <GridSplitter Grid.Column="1"
