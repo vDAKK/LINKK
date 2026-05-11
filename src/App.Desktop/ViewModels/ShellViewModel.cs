@@ -20,6 +20,14 @@ public partial class ShellViewModel : ViewModelBase
     private readonly JobHistoryViewModel _history;
     private readonly PowerPlatformViewModel _powerPlatform;
 
+    /// <summary>
+    /// When a navigation flow started outside the Migration tab (e.g. the
+    /// Power Platform "Cloner le site SP" button) wants the user dropped
+    /// back to its origin after the migration completes, it sets this
+    /// field. The MigrationCompleted handler consumes + clears it.
+    /// </summary>
+    private NavTab? _returnAfterMigration;
+
     [ObservableProperty]
     private ViewModelBase? _currentPage;
 
@@ -129,9 +137,52 @@ public partial class ShellViewModel : ViewModelBase
         _history.ReplayRequested += OnReplayRequested;
         // Auto-refresh history after a run finishes so a user who switches
         // to the History tab right after Lancer sees the new entry without
-        // having to click Rafraîchir.
-        _migration.MigrationCompleted += async (_, _) => await _history.RefreshAsync().ConfigureAwait(false);
+        // having to click Rafraîchir. Also handle the "return to origin"
+        // case: if a flow set _returnAfterMigration (e.g. Power Platform
+        // clone-site), drop the user back there once the run is done.
+        _migration.MigrationCompleted += async (_, _) =>
+        {
+            await _history.RefreshAsync().ConfigureAwait(false);
+            if (_returnAfterMigration is { } target)
+            {
+                _returnAfterMigration = null;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    switch (target)
+                    {
+                        case NavTab.PowerPlatform: GoPowerPlatformCommand.Execute(null); break;
+                        case NavTab.Connection: GoConnectionCommand.Execute(null); break;
+                        case NavTab.History: GoHistoryCommand.Execute(null); break;
+                        case NavTab.Migration: /* already there */ break;
+                    }
+                });
+            }
+        };
+        // Power Platform → Connection cross-tab handoff for the SP-clone
+        // flow. We pre-fill the source URL the user already authenticated
+        // against on the PP side (read from the Site env var's source
+        // value), remember to return to PP after migration, and switch
+        // tabs immediately so the user doesn't have to find Connexions
+        // themselves.
+        _powerPlatform.SpCloneRequested += (_, sourceUrl) => StartSpCloneFromPowerPlatform(sourceUrl);
         SubscribeToToastBus();
+    }
+
+    /// <summary>
+    /// Drive the cross-tab navigation from Power Platform → SP migration.
+    /// Pre-populates the Connection tab's source URL with the URL detected
+    /// on the PP side and remembers to navigate back to Power Platform
+    /// once the migration completes.
+    /// </summary>
+    private void StartSpCloneFromPowerPlatform(string sourceUrl)
+    {
+        if (string.IsNullOrWhiteSpace(sourceUrl)) return;
+        _returnAfterMigration = NavTab.PowerPlatform;
+        _connection.SourceSiteUrl = sourceUrl.Trim();
+        ToastBus.Show(
+            "URL source SP pré-remplie. Connecte source + cible (ou crée le site cible), puis lance la migration — tu reviens automatiquement sur Power Platform ensuite.",
+            ToastType.Info);
+        GoConnectionCommand.Execute(null);
     }
 
     private void OnReplayRequested(object? sender, JobReplayRequestedEventArgs e)

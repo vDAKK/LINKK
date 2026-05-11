@@ -604,18 +604,38 @@ public partial class PowerPlatformViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// "Cloner le site SharePoint (LINKK)" — placeholder for the cross-tab
-    /// integration. For the POC, this just nudges the user to LINKK's
-    /// Migration tab: that's where the SP-to-SP copy lives, and wiring it
-    /// inline here would require duplicating the source/target tenant
-    /// auth + the migration UI. Phase E will inline it.
+    /// Raised when the user clicks "Cloner le site SharePoint (LINKK)".
+    /// ShellViewModel subscribes and drives the cross-tab navigation:
+    /// pre-fills the source SP URL on the Connection tab, navigates to it,
+    /// and remembers to return here once the migration completes. The arg
+    /// is the source SP site URL extracted from the Site env var.
+    /// </summary>
+    public event EventHandler<string>? SpCloneRequested;
+
+    /// <summary>
+    /// "Cloner le site SharePoint (LINKK)". Pulls the source SP URL out of
+    /// the detected Site env var (Dataverse source value), then fires
+    /// <see cref="SpCloneRequested"/> so the Shell can navigate the user
+    /// to Connexions with the source pre-filled. ShellViewModel will route
+    /// them back here once <see cref="MigrationViewModel.MigrationCompleted"/>
+    /// fires.
     /// </summary>
     [RelayCommand]
     private void OpenSiteMigration()
     {
-        ToastBus.Show(
-            "Configure la migration SP dans l'onglet Migration, puis reviens ici pour l'import solution.",
-            ToastType.Info);
+        var siteVar = EnvironmentVariables.FirstOrDefault(v => v.IsSharePointSite);
+        if (siteVar is null)
+        {
+            ToastBus.Show("Aucune variable Site SP détectée dans la solution exportée.", ToastType.Warning);
+            return;
+        }
+        var url = ExtractSiteUrl(siteVar.SourceValue) ?? ExtractSiteUrl(siteVar.TargetValue);
+        if (string.IsNullOrEmpty(url))
+        {
+            ToastBus.Show("URL source absente — vérifier que la solution contient bien une variable Site.", ToastType.Warning);
+            return;
+        }
+        SpCloneRequested?.Invoke(this, url);
     }
 
     private async Task LoadConnectionsForTargetAsync(PowerPlatformEnvironment target)
