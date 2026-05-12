@@ -8,6 +8,11 @@
   <ItemGroup>
     <ProjectReference Include="..\App.Domain\App.Domain.csproj" />
     <ProjectReference Include="..\App.Shared\App.Shared.csproj" />
+    <!-- Custom-form Strip + re-link paths talk to SharePoint via PnP.Core
+         (cached PnPContext from the singleton provider). Same pattern as
+         the rest of the workers — keeps auth + throttling + retry behavior
+         identical to ListCopyService. -->
+    <ProjectReference Include="..\App.Infrastructure\App.Infrastructure.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -15,6 +20,8 @@
     <PackageReference Include="Microsoft.Extensions.Http" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
     <PackageReference Include="Microsoft.Identity.Client" />
+    <PackageReference Include="PnP.Core" />
+    <PackageReference Include="Microsoft.PowerPlatform.Formulas.Tools" />
   </ItemGroup>
 
 </Project>

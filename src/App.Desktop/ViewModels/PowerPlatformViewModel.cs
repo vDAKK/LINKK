@@ -443,7 +443,20 @@ public partial class PowerPlatformViewModel : ViewModelBase
         foreach (var c in children) c.IsLoadingLists = true;
         try
         {
-            var lists = await _discovery.ListSiteListsAsync(url, CancellationToken.None).ConfigureAwait(true);
+            // ListSiteListsAsync now takes a TenantConnection (SP REST auth
+            // path needs the user's app-registration credentials in tenants
+            // without first-party SP delegated pre-consent). For the env-var
+            // picker we synthesize a minimal connection from the URL — same
+            // fallback behavior as before, just routed through the new API.
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var siteUri)) return;
+            var conn = new LINKK.Domain.TenantConnection
+            {
+                TenantId = Guid.Empty,
+                TenantDomain = siteUri.Host,
+                SiteUrl = siteUri,
+                AppClientId = Guid.Empty,
+            };
+            var lists = await _discovery.ListSiteListsAsync(conn, CancellationToken.None).ConfigureAwait(true);
             foreach (var c in children)
             {
                 // Filter pickers by row sub-type: pure Lists pick from generic

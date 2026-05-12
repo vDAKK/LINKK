@@ -1,7 +1,7 @@
 # LINKK — Handoff / état actuel
 
 > Snapshot pour reprendre le projet sur une autre machine (ou après un break).
-> Dernière mise à jour : `2026-05-10 19:55`.
+> Dernière mise à jour : `2026-05-12 15:45` (custom-form-migration POC).
 
 ---
 
@@ -159,6 +159,136 @@ de construire la grille qui populate `SelectedItemIds`.
 
 ---
 
+## Migration de formulaires Power Apps custom (en cours — bloqué côté API MS)
+
+Feature ajoutée pour migrer un formulaire Power Apps custom d'une liste SP
+vers une autre, soit pendant la migration SP soit en standalone via un
+nouvel onglet **"Formulaires Power Apps"**.
+
+### Ce qui marche end-to-end
+
+| Phase | État | Notes |
+|---|---|---|
+| Détection form custom sur une liste | ✓ testé OK | SP REST `_api/web/lists(guid)/RootFolder/Properties` lit le marker `vti_x005f_listformwebpartappid` (ou variantes). Beaucoup plus fiable que scanner Power Apps API par `appType=FormApp`. |
+| Strip form custom (target list) | ✓ code complet | CSOM ProcessQuery clear les property bag entries `vti_x005f_listformwebpartjslink` + variantes. |
+| Export `.msapp` brut (source app) | ✓ testé OK | `GET /apps/{id}` → `properties.appUris.documentUri.value` → GET avec bearer (PowerApps service token). |
+| Rewrite `.msapp` (TenantId/SiteId/WebId/ListId/SiteCollectionUrl/EntitySetName) | ✓ via `Microsoft.PowerPlatform.Formulas.Tools` (NuGet 0.8.2735.117-preview). Unpack → walker JSON sur `DataSources.json` → repack avec checksum recompé. |
+| Save msapp rewriten sur disque | ✓ marche | `~/Downloads/LINKK-FormMigration/{listname}_{appid8}_{ts}.msapp` |
+| **Auto-import** sur env cible | ❌ **bloqué** | Voir section "Wall" plus bas. |
+
+### Architecture custom-form
+
+```
+src/App.Domain/
+  ISharePointTokenProvider.cs            ← interface neutre dans Domain pour
+                                            que PnP.Core et PowerPlatformAuth
+                                            partagent le même MSAL client
+                                            (= un seul popup auth)
+
+src/App.Infrastructure/SharePoint/
+  SharedMsalAuthProvider.cs              ← impl IAuthenticationProvider PnP.Core
+                                            qui délègue à ISharePointTokenProvider
+
+src/App.Workers.PowerPlatform/
+  ICustomFormDetector.cs / CustomFormDetector.cs
+                                         ← détecte par SP property bag d'abord,
+                                            fallback Power Apps API
+  IMsappRewriter.cs / MsappRewriter.cs   ← unpack/edit DataSources/repack
+                                            via Microsoft.PowerPlatform.Formulas.Tools
+  SolutionPackager.cs                    ← TENTATIVE wrap msapp dans solution
+                                            Power Platform (échoué — voir Wall)
+  ICustomFormMigrator.cs / CustomFormMigrator.cs
+                                         ← orchestrateur :
+                                            1) export source
+                                            2) resolve target SP IDs via PnP
+                                            3) rewrite msapp
+                                            4) import (BLOQUÉ — fallback disk)
+
+src/App.Desktop/
+  ViewModels/CustomFormMigrationViewModel.cs
+  Views/CustomFormMigrationView.axaml    ← vue standalone (onglet "Formulaires
+                                            Power Apps" dans MainWindow)
+  ViewModels/MigrationViewModel.cs       ← extension : per-list action
+                                            (None / Migrate / Strip) +
+                                            wizard step FormsMapping
+```
+
+### Le "Wall" — pourquoi l'auto-import est bloqué
+
+Microsoft a **fermé/déplacé** toutes les APIs publiques pour importer un Canvas
+App via REST. Tous les endpoints suivants retournent **404** sur notre tenant
+(et sont vraisemblablement morts globalement) :
+
+```
+POST  https://api.powerapps.com/providers/Microsoft.PowerApps/environments/{env}/exportPackage
+POST  https://api.powerapps.com/providers/Microsoft.PowerApps/environments/{env}/importPackage
+POST  https://api.powerapps.com/providers/Microsoft.PowerApps/environments/{env}/generateResourceStorage
+POST  https://api.powerapps.com/providers/Microsoft.PowerApps/environments/{env}/listPackageResources
+POST  https://api.powerapps.com/providers/Microsoft.PowerApps/apps/getDocumentUploadUrl
+POST  /providers/Microsoft.BusinessAppPlatform/scopes/admin/environments/{env}/exportPackage  ← idem
+PUT   /providers/Microsoft.PowerApps/apps/{newGuid}                                          ← idem
+```
+
+Endpoints REGIONAUX testés (toujours 404) :
+- `europe.api.powerapps.com`
+- `switzerland.api.powerapps.com` (tenant CH du user)
+- `api.bap.microsoft.com` (BAP)
+
+**Le HAR de make.powerapps.com** (capturé par l'user) révèle que MS a migré
+vers un nouvel endpoint **per-tenant** :
+```
+https://{tenant-guid-no-dashes-first28}.{2chars}.tenant.api.powerplatform.com/...
+```
+Avec une **nouvelle audience JWT** : `aud: https://api.powerplatform.com`
+(pas `service.powerapps.com` qu'on utilise). On ne sait pas le path exact
+pour exportPackage parce que l'utilisateur a capturé le HAR de la page mais
+pas du bouton Export.
+
+### État actuel du Migrate
+
+`CustomFormMigrator.MigrateAsync` :
+1. Essaie `ExportCanvasAppPackageAsync` → 404 sur 6 endpoints
+2. Fallback : `ExportCanvasAppMsappAsync` (GET raw msapp) → marche
+3. Rewriter → marche, produit msapp rewriten correctement
+4. Essaie `ImportCanvasAppPackageAsync` → skipped car pas de zip package
+5. Sauvegarde sur disque + message au user pour import manuel via
+   Power Apps Studio (Customize forms sur target list → File → Open)
+
+### Pour débloquer (prochain palier)
+
+Il faut soit :
+- **A.** Récupérer du user un **HAR complet de l'export** (avec le clic
+  Export — la capture actuelle ne montre que la page) → l'URL exacte +
+  body + audience nous permet de copier le format MS attend.
+- **B.** Utiliser l'**internal endpoint** `tenant.api.powerplatform.com`
+  avec la nouvelle audience `api.powerplatform.com` (à coder dans
+  `PowerPlatformAuth` → nouveau `GetPowerPlatformApiTokenAsync` avec
+  scope `api.powerplatform.com/.default`).
+- **C.** Accepter le workflow rewrite + import manuel (30s par formulaire)
+  comme deliverable final.
+
+### Côté auth (custom-form a forcé une refonte)
+
+Le custom-form-migration nous a forcé à unifier le MSAL :
+- `PowerPlatformAuth` (singleton) tient un MSAL `IPublicClientApplication`
+- Une méthode `Configure(clientId, tenantId)` permet de re-router vers
+  l'app reg de l'utilisateur (poussée par `ConnectionViewModel` au démarrage)
+- `PnPContextProvider` accepte un `ISharePointTokenProvider` optionnel.
+  Quand fourni (= PowerPlatformAuth via DI), il utilise `SharedMsalAuthProvider`
+  pour router toutes les calls SP REST par le MÊME MSAL que les calls BAP/PP →
+  **un seul popup pour tout** au lieu d'un par scope-family.
+
+⚠ Contrainte : l'app reg de l'utilisateur DOIT avoir les permissions
+Power Platform en plus de SP (sinon AADSTS650057 sur la première call BAP).
+Permissions requises sur l'app reg :
+- Office 365 SharePoint Online → `AllSites.FullControl` (delegated)
+- Microsoft Graph → `Sites.Read.All` (delegated)
+- Power Apps Resource Provider (`0e0bf3cc-...`) → `user_impersonation`
+- PowerApps Service (`475226c6-...`) → `User`
+- (optionnel) Dataverse (`00000007-...`) → `user_impersonation`
+
+---
+
 ## Issues connues / pré-existantes
 
 - **Site columns `PA_PublicationDate` / `PA_Thematic`** échouent à la création
@@ -166,6 +296,7 @@ de construire la grille qui populate `SelectedItemIds`.
 - **Pages modernes** : code écrit dans `App.Workers.Pages` mais jamais validé
   end-to-end. Probablement des bugs.
 - **Sub-sites** : option dans l'UI mais path d'exécution pas testé sérieusement.
+- **Custom-form auto-import** : bloqué côté MS API publique (voir section dédiée).
 
 ---
 
@@ -199,23 +330,14 @@ les sessions debug. Filtre type qui marche :
 ## Commits récents (contexte)
 
 ```
+864fa5b Toast: switch to DockPanel so long messages wrap instead of clipping
+61f3066 Cross-tab nav: Power Platform → SP migration → return to Power Platform
+d6b78e5 Provision modern SP sites from Connections tab + unify auth clientId
+d57b218 GitHub Actions: on-demand cross-platform build
+449ce0e POC: Power Platform tenant browsing + cross-env solution migration
+10a3222 Migration wizard: 4 steps with global Mode + ItemsMapping step
+a791dc8 Item-level Skip policy + idempotent mapping persistence
+6f93cb4 modif per item
+f090120 ShareGate-style ItemsOnly mode + per-list mapping fix + HANDOFF.md
 c50a38c Skip incompatible special field types + always reset source context
-f50fbc1 CSOM-based item copy with audit preservation + cross-tenant CT handling
-c5aeee1 Harden against PnP.Core 1.15 FORMS bug + UX polish + dock icon sizing
-76ef4a6 UI overhaul (Stripe Atlas direction) + PnP.Core 1.15 + Mac dock icon
-e9b72eb Phase 7 (cont.): wizard, paging > 5000, pages, sub-sites, branding, groups, views
 ```
-
-## Changements non commités (au moment du handoff)
-
-```
-M src/App.Desktop/ViewModels/MigrationViewModel.cs
-M src/App.Desktop/ViewModels/SelectableListItemViewModel.cs
-M src/App.Desktop/Views/MigrationView.axaml
-M src/App.Workers.MigrationApi/ListCopy/IMultiListCopyService.cs
-M src/App.Workers.MigrationApi/ListCopy/ListCopyOptions.cs
-M src/App.Workers.MigrationApi/ListCopy/ListCopyService.cs
-M src/App.Workers.MigrationApi/ListCopy/MultiListCopyService.cs
-```
-
-→ feature "Items Only mode" — à commit avant de switcher de PC.

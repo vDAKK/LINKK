@@ -20,6 +20,18 @@
     <PackageVersion Include="Microsoft.Extensions.Http.Resilience" Version="9.0.0" />
   </ItemGroup>
 
+  <ItemGroup Label="Power Apps tooling">
+    <!-- Microsoft.PowerPlatform.Formulas.Tools is the open-source NuGet
+         used by `pac canvas pack/unpack`. It handles the .msapp zip format
+         AND the Header.json checksum Power Apps Studio validates on open.
+         Microsoft only publishes preview builds (no 1.x stable as of
+         2026-05); 0.8.2735.117-preview is the latest. The public surface
+         (CanvasDocument + LoadFromMsapp / SaveAsMsApp / SaveToSources /
+         LoadFromSources) is what we depend on — these have been stable
+         across the preview iterations. -->
+    <PackageVersion Include="Microsoft.PowerPlatform.Formulas.Tools" Version="0.8.2735.117-preview" />
+  </ItemGroup>
+
   <ItemGroup Label="SharePoint / PnP / Graph">
     <PackageVersion Include="PnP.Framework" Version="1.16.0" />
     <!-- PnP.Core 1.15.0 (Apr 2025) — bump from 1.13.0 to pull in the upstream fixes

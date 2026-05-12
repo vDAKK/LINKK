@@ -6,6 +6,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LINKK.Workers.Discovery;
 using LINKK.Workers.MigrationApi.ListCopy;
+using LINKK.Workers.PowerPlatform;
 
 namespace LINKK.Desktop.ViewModels;
 
@@ -90,6 +91,77 @@ public partial class SelectableListItemViewModel : ObservableObject
     /// copy to exactly these rows.
     /// </summary>
     [ObservableProperty] private IReadOnlyList<int>? _selectedItemIds;
+
+    /// <summary>
+    /// Set by the parent VM after the Power Apps custom-form scan runs.
+    /// Non-null means "this list has a customized Power Apps form on the
+    /// source"; the binding carries everything needed to export + republish
+    /// (the app GUID, the owning env id, the display name shown in the
+    /// badge). Null means either no scan was run or no form was found.
+    /// </summary>
+    [ObservableProperty] private CustomFormBinding? _customForm;
+
+    /// <summary>
+    /// Per-list action for the detected custom form. Defaults to
+    /// <see cref="CustomFormAction.None"/> — meaning the form is left
+    /// alone (the target list will use SharePoint's default form unless
+    /// the user explicitly chooses Migrate or Strip). When
+    /// <see cref="CustomForm"/> is null this property has no effect.
+    /// </summary>
+    [ObservableProperty] private CustomFormAction _formAction = CustomFormAction.None;
+
+    /// <summary>True when a customized Power Apps form was detected on
+    /// this list. Bound to the visibility of the form-action dropdown
+    /// and the "formulaire Power Apps" badge in the migration grid.</summary>
+    public bool HasCustomForm => CustomForm is not null;
+
+    /// <summary>Display name of the detected form-app, e.g. "MyList — Form".
+    /// Used by the badge tooltip and the form-action dropdown header.</summary>
+    public string? FormDisplayName => CustomForm?.DisplayName;
+
+    partial void OnCustomFormChanged(CustomFormBinding? value)
+    {
+        OnPropertyChanged(nameof(HasCustomForm));
+        OnPropertyChanged(nameof(FormDisplayName));
+        // Snap action to "None" when the binding clears (e.g. a re-scan
+        // came back empty). Otherwise the leftover action would be stale.
+        if (value is null && FormAction != CustomFormAction.None)
+        {
+            FormAction = CustomFormAction.None;
+        }
+    }
+
+    /// <summary>
+    /// Two-way booleans exposed for the three FormAction radio buttons in
+    /// the FormsMapping wizard step. We can't bind a radio to a single
+    /// enum field via <c>EnumToBoolConverter</c> because its
+    /// <c>ConvertBack</c> returns <c>DoNothing</c> — same pattern as the
+    /// <see cref="IsItemsOnly"/> two-state toggle higher up.
+    /// </summary>
+    public bool IsFormActionNone
+    {
+        get => FormAction == CustomFormAction.None;
+        set { if (value) FormAction = CustomFormAction.None; }
+    }
+
+    public bool IsFormActionMigrate
+    {
+        get => FormAction == CustomFormAction.Migrate;
+        set { if (value) FormAction = CustomFormAction.Migrate; }
+    }
+
+    public bool IsFormActionStrip
+    {
+        get => FormAction == CustomFormAction.Strip;
+        set { if (value) FormAction = CustomFormAction.Strip; }
+    }
+
+    partial void OnFormActionChanged(CustomFormAction value)
+    {
+        OnPropertyChanged(nameof(IsFormActionNone));
+        OnPropertyChanged(nameof(IsFormActionMigrate));
+        OnPropertyChanged(nameof(IsFormActionStrip));
+    }
 
     /// <summary>
     /// Shared collection of target lists, set by the parent view-model

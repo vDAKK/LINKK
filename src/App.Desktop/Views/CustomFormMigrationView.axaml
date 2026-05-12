@@ -1,0 +1,212 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:LINKK.Desktop.ViewModels"
+             xmlns:v="using:LINKK.Desktop.Views"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="1280" d:DesignHeight="800"
+             x:Class="LINKK.Desktop.Views.CustomFormMigrationView"
+             x:DataType="vm:CustomFormMigrationViewModel">
+
+    <ScrollViewer>
+        <Border Padding="48,32,48,32">
+            <StackPanel Spacing="20" MaxWidth="1100">
+
+                <!-- Header -->
+                <StackPanel Spacing="6">
+                    <TextBlock Text="Migration de formulaire Power Apps" Classes="h1"/>
+                    <TextBlock Classes="muted" TextWrapping="Wrap"
+                               Text="Outil autonome pour migrer un formulaire Power Apps custom d'une liste SharePoint vers une autre (même tenant ou cross-tenant), ou pour retirer le formulaire custom d'une liste cible. N'a pas besoin des connexions de l'onglet Migration."/>
+                </StackPanel>
+
+                <!-- ===== Source ===== -->
+                <Border Classes="card">
+                    <StackPanel Spacing="14">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="1. Source — où se trouve le formulaire" Classes="h2"/>
+                            <TextBlock Classes="faint"
+                                       Text="Indique l'URL du site SharePoint et choisis la liste. L'environnement Power Platform qui héberge le formulaire est détecté automatiquement."/>
+                        </StackPanel>
+
+                        <!-- Reprise des credentials depuis l'onglet Connexions :
+                             sans ça l'auth SharePoint échoue dans les tenants où
+                             l'app first-party par défaut n'a pas de permission
+                             déléguée SharePoint. -->
+                        <Border Classes="surface" Padding="12,8" IsVisible="{Binding HasConnectedSource}">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Grid.Column="0" VerticalAlignment="Center"
+                                           Foreground="{StaticResource TextMuted}"
+                                           Text="{Binding ConnectedSourceUrl, StringFormat='Source déjà connectée : {0}'}"/>
+                                <Button Grid.Column="1" Content="Reprendre cette source" Classes="ghost"
+                                        Command="{Binding UseConnectedSourceCommand}"/>
+                            </Grid>
+                        </Border>
+
+                        <Grid ColumnDefinitions="160,*" RowDefinitions="Auto,8,Auto,8,Auto">
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="URL du site source" Classes="label" VerticalAlignment="Center"/>
+                            <Grid Grid.Row="0" Grid.Column="1" ColumnDefinitions="*,Auto">
+                                <!-- UpdateSourceTrigger=PropertyChanged so the "Charger" button
+                                     enables as soon as the user types, not only on LostFocus
+                                     (which was making the button feel broken). -->
+                                <TextBox Grid.Column="0" Text="{Binding SourceSiteUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         Watermark="https://contoso.sharepoint.com/sites/Foo"/>
+                                <Button Grid.Column="1" Content="Charger les listes" Classes="primary-solid" Margin="8,0,0,0"
+                                        Command="{Binding LoadSourceListsCommand}"/>
+                            </Grid>
+
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="Liste source" Classes="label" VerticalAlignment="Center"/>
+                            <ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{Binding SourceLists}"
+                                      SelectedItem="{Binding SelectedSourceList}"
+                                      HorizontalAlignment="Stretch">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding DisplayName}"/>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+
+                            <!-- Auto-detect result: shown ONLY once the scan has run.
+                                 Either a green pill with the form + env, or a faint
+                                 "no form found" line. -->
+                            <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                <ProgressBar IsIndeterminate="True" Width="80" Height="6" VerticalAlignment="Center"
+                                             IsVisible="{Binding IsDetectingSourceForm}"/>
+                                <Border Classes="pill brand" Padding="10,3"
+                                        IsVisible="{Binding DetectedSourceForm, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <TextBlock FontSize="11" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TopbarActiveText}"
+                                                   Text="{Binding DetectedSourceForm.DisplayName, FallbackValue=''}"/>
+                                        <TextBlock FontSize="11"
+                                                   Foreground="{StaticResource TextMuted}"
+                                                   Text="{Binding DetectedSourceEnvironmentName, StringFormat='env: {0}'}"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- ===== Target ===== -->
+                <Border Classes="card">
+                    <StackPanel Spacing="14">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="2. Cible — où le formulaire migré sera attaché" Classes="h2"/>
+                            <TextBlock Classes="faint"
+                                       Text="Site SharePoint et liste cible. L'environnement Power Platform cible est nécessaire seulement pour l'action Migrer."/>
+                        </StackPanel>
+
+                        <!-- Reprise des credentials de la cible depuis Connexions. -->
+                        <Border Classes="surface" Padding="12,8" IsVisible="{Binding HasConnectedTarget}">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Grid.Column="0" VerticalAlignment="Center"
+                                           Foreground="{StaticResource TextMuted}"
+                                           Text="{Binding ConnectedTargetUrl, StringFormat='Cible déjà connectée : {0}'}"/>
+                                <Button Grid.Column="1" Content="Reprendre cette cible" Classes="ghost"
+                                        Command="{Binding UseConnectedTargetCommand}"/>
+                            </Grid>
+                        </Border>
+
+                        <Grid ColumnDefinitions="160,*" RowDefinitions="Auto,8,Auto,8,Auto">
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Environnement" Classes="label" VerticalAlignment="Center"/>
+                            <ComboBox Grid.Row="0" Grid.Column="1" ItemsSource="{Binding Environments}"
+                                      SelectedItem="{Binding TargetEnvironment}"
+                                      HorizontalAlignment="Stretch">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"/>
+                                            <Border Classes="pill brand" Padding="6,1" VerticalAlignment="Center"
+                                                    IsVisible="{Binding IsDefault}">
+                                                <TextBlock Text="default" FontSize="9" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource TopbarActiveText}"/>
+                                            </Border>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="URL du site cible" Classes="label" VerticalAlignment="Center"/>
+                            <Grid Grid.Row="2" Grid.Column="1" ColumnDefinitions="*,Auto">
+                                <TextBox Grid.Column="0" Text="{Binding TargetSiteUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         Watermark="https://other.sharepoint.com/sites/Bar"/>
+                                <Button Grid.Column="1" Content="Charger les listes" Classes="primary-solid" Margin="8,0,0,0"
+                                        Command="{Binding LoadTargetListsCommand}"/>
+                            </Grid>
+                            <TextBlock Grid.Row="4" Grid.Column="0" Text="Liste cible" Classes="label" VerticalAlignment="Center"/>
+                            <ComboBox Grid.Row="4" Grid.Column="1" ItemsSource="{Binding TargetLists}"
+                                      SelectedItem="{Binding SelectedTargetList}"
+                                      HorizontalAlignment="Stretch">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding DisplayName}"/>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- ===== Action ===== -->
+                <Border Classes="card">
+                    <StackPanel Spacing="14">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="3. Action" Classes="h2"/>
+                            <TextBlock Classes="faint"
+                                       Text="Choisis quoi faire avec le formulaire."/>
+                        </StackPanel>
+                        <StackPanel Spacing="6">
+                            <RadioButton GroupName="Action"
+                                         Content="Migrer le formulaire (re-publication sur le tenant cible + ré-écriture du DataSource SP)"
+                                         IsChecked="{Binding IsActionMigrate, Mode=TwoWay}"/>
+                            <RadioButton GroupName="Action"
+                                         Content="Supprimer le formulaire (réinitialiser la liste cible sur le formulaire SharePoint par défaut)"
+                                         IsChecked="{Binding IsActionStrip, Mode=TwoWay}"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- ===== Run + status ===== -->
+                <Border Classes="card">
+                    <StackPanel Spacing="14">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Grid.Column="0" Spacing="2">
+                                <TextBlock Text="4. Lancer" Classes="h2"/>
+                                <TextBlock Text="{Binding StatusText}" Classes="faint" TextWrapping="Wrap"/>
+                            </StackPanel>
+                            <Button Grid.Column="1" Content="Lancer" Classes="primary-solid" Padding="24,10"
+                                    Command="{Binding RunCommand}"
+                                    IsEnabled="{Binding !IsRunning}"/>
+                        </Grid>
+
+                        <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsRunning}"/>
+
+                        <!-- Result banner -->
+                        <Border IsVisible="{Binding HasResult}" Padding="14,12"
+                                CornerRadius="6"
+                                Classes.outcome-success="{Binding LastRunSucceeded}"
+                                Classes.outcome-failure="{Binding !LastRunSucceeded}">
+                            <TextBlock Text="{Binding ResultText}" FontSize="13" TextWrapping="Wrap"
+                                       Foreground="{StaticResource TextStrong}"/>
+                        </Border>
+
+                        <!-- Log -->
+                        <Expander Header="Journal">
+                            <Border Background="{StaticResource SubtleSurface}" Padding="12">
+                                <ItemsControl ItemsSource="{Binding LogLines}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding}" FontFamily="Cascadia Mono, Consolas, monospace"
+                                                       FontSize="11" Foreground="{StaticResource TextDefault}"/>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Border>
+                        </Expander>
+                    </StackPanel>
+                </Border>
+
+            </StackPanel>
+        </Border>
+    </ScrollViewer>
+</UserControl>

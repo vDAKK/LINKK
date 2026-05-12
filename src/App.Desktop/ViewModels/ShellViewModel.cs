@@ -19,6 +19,7 @@ public partial class ShellViewModel : ViewModelBase
     private readonly MigrationViewModel _migration;
     private readonly JobHistoryViewModel _history;
     private readonly PowerPlatformViewModel _powerPlatform;
+    private readonly CustomFormMigrationViewModel _customForms;
 
     /// <summary>
     /// When a navigation flow started outside the Migration tab (e.g. the
@@ -125,12 +126,14 @@ public partial class ShellViewModel : ViewModelBase
         ConnectionViewModel connection,
         MigrationViewModel migration,
         JobHistoryViewModel history,
-        PowerPlatformViewModel powerPlatform)
+        PowerPlatformViewModel powerPlatform,
+        CustomFormMigrationViewModel customForms)
     {
         _connection = connection;
         _migration = migration;
         _history = history;
         _powerPlatform = powerPlatform;
+        _customForms = customForms;
 
         _connection.ConnectionsChanged += OnConnectionsChanged;
         _connection.ContinueToMigrationRequested += (_, _) => GoMigrationCommand.Execute(null);
@@ -298,6 +301,20 @@ public partial class ShellViewModel : ViewModelBase
         CurrentPage = _powerPlatform;
     }
 
+    /// <summary>Switch to the standalone Power Apps custom-form migration
+    /// tab. Doesn't require source/target connections — the view exposes
+    /// its own env/site/list pickers backed by the Power Platform API +
+    /// Microsoft Graph.</summary>
+    [RelayCommand]
+    private void GoCustomForms()
+    {
+        ActiveTab = NavTab.CustomForms;
+        CurrentPage = _customForms;
+        // Lazy-load env list on first entry so the user lands on populated
+        // dropdowns rather than waiting for them post-click.
+        _ = _customForms.InitializeAsync();
+    }
+
     private bool CanGoMigration() =>
         _connection.Source is not null && _connection.Target is not null;
 }
@@ -308,4 +325,9 @@ public enum NavTab
     Migration,
     History,
     PowerPlatform,
+    /// <summary>Standalone Power Apps custom-form migration view. Separate
+    /// from the full SP migration so the user can move a form between two
+    /// lists without setting up source/target connections + going through
+    /// the wizard for the whole site.</summary>
+    CustomForms,
 }

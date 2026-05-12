@@ -19,6 +19,43 @@ public enum ListCopyMode
     ItemsOnly = 1,
 }
 
+/// <summary>
+/// What the migration pipeline should do with a list's customized Power
+/// Apps form (when one is detected on the source list). The detector
+/// surfaces these forms at scan time; the user chooses an action per
+/// list, and the orchestrator does the right thing during list copy.
+///
+/// Migration of a form-app cross-tenant requires rewriting the
+/// SharePoint DataSource bindings (TenantId / SiteId / ListId) inside
+/// the .msapp and re-publishing on the target env — this is the
+/// "Migrate" path. "Strip" just leaves the target list with the
+/// default SharePoint form (no Power Apps customization). "None" is
+/// the no-op default for lists without a custom form, AND the explicit
+/// "skip — handle manually later" choice for lists that have one.
+/// </summary>
+public enum CustomFormAction
+{
+    /// <summary>No form action — the default. Used both for lists with
+    /// no custom form AND lists with a custom form where the user opted
+    /// out of automatic handling. The target list will use whatever
+    /// form SharePoint defaults to after provisioning.</summary>
+    None = 0,
+
+    /// <summary>Re-package the source form-app for the target env, rewrite
+    /// its (TenantId, SiteId, ListId) DataSource binding to point at the
+    /// new target list, publish, and link as the target list's main form.
+    /// Requires the orchestrator to have a target Power Platform env on
+    /// hand — surfaced via <see cref="ListCopyOptions.TargetFormEnvironmentId"/>.</summary>
+    Migrate = 1,
+
+    /// <summary>Explicitly remove the form customization on the target —
+    /// useful when the source form is broken, abandoned, or no longer
+    /// needed. Implementation: ensure no <c>CustomFormUrl</c>/<c>FormDisplay</c>
+    /// metadata is carried over and that the target list resets to the
+    /// stock SharePoint form.</summary>
+    Strip = 2,
+}
+
 public sealed record ListCopyOptions
 {
     /// <summary>When false the target list (and its schema) is created/updated but
@@ -47,6 +84,30 @@ public sealed record ListCopyOptions
     /// these items are migrated (overrides <see cref="ItemFilterCaml"/>).
     /// Used by the advanced item picker.</summary>
     public IReadOnlyList<int>? ItemIds { get; init; }
+
+    /// <summary>What to do with the source list's Power Apps customized
+    /// form (when detected). Defaults to <see cref="CustomFormAction.None"/>,
+    /// which both covers "no custom form on this list" and "user opted to
+    /// leave it alone". See <see cref="CustomFormAction"/> for the migrate
+    /// vs strip semantics.</summary>
+    public CustomFormAction FormAction { get; init; } = CustomFormAction.None;
+
+    /// <summary>Power Apps app GUID of the source form-app, captured at
+    /// scan time. Required when <see cref="FormAction"/> is
+    /// <see cref="CustomFormAction.Migrate"/> — that's what the form
+    /// migration worker exports + rewrites.</summary>
+    public string? SourceFormAppId { get; init; }
+
+    /// <summary>Power Platform environment id that owns the source form-app.
+    /// Captured by the detector; required for the export step.</summary>
+    public string? SourceFormEnvironmentId { get; init; }
+
+    /// <summary>Power Platform environment id that should host the migrated
+    /// form-app on the target tenant. The user picks this in the form
+    /// migration step UI — usually the target tenant's default env.
+    /// Required when <see cref="FormAction"/> is
+    /// <see cref="CustomFormAction.Migrate"/>.</summary>
+    public string? TargetFormEnvironmentId { get; init; }
 }
 
 public sealed record ListCopyProgress

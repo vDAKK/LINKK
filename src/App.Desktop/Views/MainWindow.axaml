@@ -93,6 +93,15 @@
                             </Border>
                         </StackPanel>
                     </Button>
+                    <!-- Standalone Power Apps custom form migration. Sits next to
+                         Power Platform because it's the same domain — but separate
+                         because the workflow is single-form / single-list, not
+                         site-wide. -->
+                    <Button Command="{Binding GoCustomFormsCommand}"
+                            Classes="topnav"
+                            Classes.active="{Binding ActiveTab, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=CustomForms}">
+                        <TextBlock Text="Formulaires Power Apps" VerticalAlignment="Center"/>
+                    </Button>
                 </StackPanel>
 
                 <!-- Right-side: tenant chip with clickable Source → Target site

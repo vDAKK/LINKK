@@ -72,6 +72,15 @@ public sealed class MultiListCopyService : IMultiListCopyService
                     TargetListId = ov.TargetListId ?? options.TargetListId,
                     ItemFilterCaml = ov.ItemFilterCaml ?? options.ItemFilterCaml,
                     ItemIds = ov.ItemIds ?? options.ItemIds,
+                    // Form-related overrides: passing None as override leaves
+                    // the bulk default in place, anything else (Migrate/Strip)
+                    // wins for this specific list. The form-app id + env id
+                    // are only meaningful for Migrate; we still propagate them
+                    // unconditionally to keep the diff small.
+                    FormAction = ov.FormAction ?? options.FormAction,
+                    SourceFormAppId = ov.SourceFormAppId ?? options.SourceFormAppId,
+                    SourceFormEnvironmentId = ov.SourceFormEnvironmentId ?? options.SourceFormEnvironmentId,
+                    TargetFormEnvironmentId = ov.TargetFormEnvironmentId ?? options.TargetFormEnvironmentId,
                 };
             }
 

@@ -71,14 +71,96 @@ public interface IPowerPlatformDiscoveryService
     Task<IReadOnlyDictionary<string, string>> GetEnvironmentVariableValuesAsync(PowerPlatformEnvironment environment, CancellationToken cancellationToken);
 
     /// <summary>
-    /// List every SharePoint list / library on the given site, via Microsoft
-    /// Graph. Used by the env-var picker UI: when the user posts a target
-    /// site URL on a Site variable, we look up the corresponding lists so
-    /// dependent List variables can offer a dropdown instead of asking for
-    /// a raw GUID. Returns an empty list on any error (no auth, no access,
-    /// invalid URL) — the UI falls back to manual typing.
+    /// List every SharePoint list / library on the given site, via SP REST.
+    /// Auth goes through the PnPContextProvider — same path the migration
+    /// tool uses — so the user's app registration credentials apply. The
+    /// site is identified by a <see cref="LINKK.Domain.TenantConnection"/>
+    /// because the SP REST path needs the TenantId + AppClientId to issue
+    /// a usable bearer token; we can't derive those from the URL alone in
+    /// tenants where the default first-party app lacks SP delegated
+    /// permissions (which is most enterprise tenants).
     /// </summary>
-    Task<IReadOnlyList<SharePointListSummary>> ListSiteListsAsync(string siteUrl, CancellationToken cancellationToken);
+    Task<IReadOnlyList<SharePointListSummary>> ListSiteListsAsync(LINKK.Domain.TenantConnection connection, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Download the raw .msapp bytes of a canvas app (including Power Apps
+    /// customized SharePoint list forms, which are <c>appType=FormApp</c>
+    /// canvas apps). Walks the Power Apps app metadata to find the
+    /// <c>documentUri</c> on a private blob storage endpoint, then issues
+    /// a bearer-auth GET to pull the bytes.
+    ///
+    /// Used by the form-migration pipeline: source export → msapp rewrite
+    /// → target publish. The returned bytes are an opaque zip whose
+    /// internals are handled by <see cref="IMsappRewriter"/>.
+    /// </summary>
+    /// <param name="environment">Owning Power Platform environment.</param>
+    /// <param name="appId">Canvas app GUID (the value in
+    /// <see cref="CustomFormBinding.AppId"/> for form-apps).</param>
+    Task<byte[]> ExportCanvasAppMsappAsync(
+        PowerPlatformEnvironment environment,
+        string appId,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Publish a rewritten .msapp blob as a new canvas app on the target
+    /// environment. Three steps under the hood:
+    ///   1. POST generateResourceStorage → get a SAS-style upload URL
+    ///   2. PUT msappBytes to the upload URL
+    ///   3. PUT /providers/Microsoft.PowerApps/apps/{newGuid} with a
+    ///      body referencing the uploaded blob → creates the app
+    /// Returns the new app's GUID so the caller can re-link it to the
+    /// target SharePoint list via <see cref="ICustomFormMigrator"/>.
+    /// </summary>
+    /// <param name="environment">Target Power Platform environment.</param>
+    /// <param name="displayName">Display name for the new app (typically
+    /// "{target list name} — Form").</param>
+    /// <param name="msappBytes">Rewritten .msapp content produced by
+    /// <see cref="IMsappRewriter"/>.</param>
+    Task<string> PublishCanvasAppAsync(
+        PowerPlatformEnvironment environment,
+        string displayName,
+        byte[] msappBytes,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Export a Canvas App as a Power Apps "package" zip (the format used
+    /// by make.powerapps.com's Export button). This is the SAME zip
+    /// shape that <see cref="ImportCanvasAppPackageAsync"/> consumes —
+    /// round-tripping a form-app via export + rewrite + import is the
+    /// path Microsoft's UI uses internally.
+    ///
+    /// Endpoint:
+    /// <code>
+    /// POST /providers/Microsoft.PowerApps/environments/{envId}/exportPackage
+    /// </code>
+    /// Body lists resourceIds + creator/displayName. Response returns
+    /// a status link to poll; the result has a sharedAccessSignature
+    /// pointing at the produced zip in Azure Blob storage.
+    /// </summary>
+    Task<byte[]> ExportCanvasAppPackageAsync(
+        PowerPlatformEnvironment environment,
+        string appId,
+        string packageDisplayName,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Import a Canvas App package zip (same shape as
+    /// <see cref="ExportCanvasAppPackageAsync"/> output) into the target
+    /// environment. Returns the new app's GUID once the import succeeds.
+    ///
+    /// Flow:
+    ///   1. POST generateResourceStorage → SAS URL for upload
+    ///   2. PUT zip bytes to the SAS URL
+    ///   3. POST importPackage with the uploaded URL — async, returns
+    ///      a status link
+    ///   4. Poll the status until "Succeeded" or "Failed"
+    ///   5. Extract the new app id from the resources block
+    /// </summary>
+    Task<string> ImportCanvasAppPackageAsync(
+        PowerPlatformEnvironment environment,
+        byte[] packageZip,
+        string targetDisplayName,
+        CancellationToken cancellationToken);
 }
 
 /// <summary>

@@ -17,8 +17,13 @@ namespace LINKK.Workers.PowerPlatform;
 /// </summary>
 public sealed class PowerPlatformAuth : IPowerPlatformAuth
 {
-    /// <summary>Microsoft Azure PowerShell first-party client id.</summary>
-    private const string ClientId = "1950a258-227b-4e31-a9cf-717495945fc2";
+    /// <summary>Microsoft Azure PowerShell first-party client id — used as
+    /// the fallback when no app registration has been configured by the
+    /// Connexions tab yet. Works for control-plane reads in most tenants
+    /// because the first-party app is broadly pre-consented, but FAILS
+    /// for SharePoint REST in tenants that require explicit delegated
+    /// consent — which is why we let the user override via Configure().</summary>
+    private const string DefaultClientId = "1950a258-227b-4e31-a9cf-717495945fc2";
 
     /// <summary>BAP API resource — environments list, governance, …</summary>
     private const string BapResource = "https://api.bap.microsoft.com/";
@@ -29,18 +34,45 @@ public sealed class PowerPlatformAuth : IPowerPlatformAuth
     /// <summary>Microsoft Graph — SP sites/lists browsing.</summary>
     private const string GraphResource = "https://graph.microsoft.com/";
 
-    private readonly IPublicClientApplication _app;
+    private IPublicClientApplication _app;
+    private string _activeClientId = DefaultClientId;
+    private string _activeTenantId = "organizations";
     private readonly ILogger<PowerPlatformAuth> _logger;
+    private readonly object _appLock = new();
 
     public PowerPlatformAuth(ILogger<PowerPlatformAuth> logger)
     {
         _logger = logger;
-        _app = PublicClientApplicationBuilder
-            .Create(ClientId)
-            .WithAuthority("https://login.microsoftonline.com/organizations")
+        _app = BuildApp(_activeClientId, _activeTenantId);
+    }
+
+    public void Configure(Guid appClientId, Guid tenantId)
+    {
+        var newCid = appClientId == Guid.Empty ? _activeClientId : appClientId.ToString("D");
+        var newTid = tenantId == Guid.Empty ? _activeTenantId : tenantId.ToString("D");
+        lock (_appLock)
+        {
+            if (string.Equals(newCid, _activeClientId, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(newTid, _activeTenantId, StringComparison.OrdinalIgnoreCase))
+            {
+                return; // no-op: same config
+            }
+            _activeClientId = newCid;
+            _activeTenantId = newTid;
+            _app = BuildApp(newCid, newTid);
+            _logger.LogInformation(
+                "PowerPlatformAuth reconfigured: clientId={ClientId} tenantId={TenantId}. " +
+                "Subsequent Power Platform tokens use this app registration.",
+                newCid, newTid);
+        }
+    }
+
+    private static IPublicClientApplication BuildApp(string clientId, string tenantId) =>
+        PublicClientApplicationBuilder
+            .Create(clientId)
+            .WithAuthority($"https://login.microsoftonline.com/{tenantId}")
             .WithRedirectUri("http://localhost")
             .Build();
-    }
 
     public Task<string> GetBapTokenAsync(CancellationToken cancellationToken) =>
         AcquireTokenAsync(new[] { BapResource + ".default" }, cancellationToken);
@@ -50,6 +82,20 @@ public sealed class PowerPlatformAuth : IPowerPlatformAuth
 
     public Task<string> GetGraphTokenAsync(CancellationToken cancellationToken) =>
         AcquireTokenAsync(new[] { GraphResource + ".default" }, cancellationToken);
+
+    public Task<string> GetSharePointTokenAsync(string spHost, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(spHost))
+            throw new ArgumentException("spHost required", nameof(spHost));
+        // SP REST tokens are scoped per-host (the SharePoint domain itself
+        // is the resource). MSAL accepts the bare scheme://host as the
+        // resource prefix; the .default suffix maps to "whatever the user
+        // is allowed to do on that host" — for delegated calls that's
+        // their normal SP permissions, which covers list enumeration.
+        var trimmed = spHost.TrimEnd('/');
+        var resource = trimmed + "/.default";
+        return AcquireTokenAsync(new[] { resource }, cancellationToken);
+    }
 
     public Task<string> GetDataverseTokenAsync(string environmentUrl, CancellationToken cancellationToken)
     {

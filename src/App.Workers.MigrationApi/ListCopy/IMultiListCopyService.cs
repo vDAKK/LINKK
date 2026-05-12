@@ -49,6 +49,23 @@ public sealed record PerListOverride
 
     /// <summary>Explicit source item IDs to copy (advanced picker).</summary>
     public IReadOnlyList<int>? ItemIds { get; init; }
+
+    /// <summary>Power Apps form action for this list (None / Migrate / Strip).
+    /// Default <see cref="CustomFormAction.None"/> applies to lists without
+    /// a detected form and to lists whose user picked "leave it alone".</summary>
+    public CustomFormAction? FormAction { get; init; }
+
+    /// <summary>Power Apps app GUID of the source form-app — captured at
+    /// scan time and required when <see cref="FormAction"/> is
+    /// <see cref="CustomFormAction.Migrate"/>.</summary>
+    public string? SourceFormAppId { get; init; }
+
+    /// <summary>Power Platform env id that owns the source form-app.</summary>
+    public string? SourceFormEnvironmentId { get; init; }
+
+    /// <summary>Power Platform env id chosen as the destination for the
+    /// migrated form-app. Surfaced via the form-migration step in the UI.</summary>
+    public string? TargetFormEnvironmentId { get; init; }
 }
 
 public interface IMultiListCopyService

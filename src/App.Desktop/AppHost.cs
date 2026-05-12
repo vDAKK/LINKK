@@ -67,8 +67,28 @@ internal static class AppHost
 
         // Power Platform POC services (auth + discovery — solution export +
         // SP-ref scan). MSAL token cache lives on the singleton.
-        builder.Services.AddSingleton<IPowerPlatformAuth, PowerPlatformAuth>();
+        // PowerPlatformAuth is registered as BOTH IPowerPlatformAuth AND
+        // ISharePointTokenProvider — the same instance — so the PnPContextProvider
+        // can route SharePoint REST tokens through the same MSAL client.
+        // Net result: one popup for SP + BAP + PowerApps + Graph instead
+        // of one per resource family. (User app reg must have all those
+        // delegated permissions; see ConnectionViewModel's auto-push.)
+        builder.Services.AddSingleton<PowerPlatformAuth>();
+        builder.Services.AddSingleton<IPowerPlatformAuth>(sp => sp.GetRequiredService<PowerPlatformAuth>());
+        builder.Services.AddSingleton<LINKK.Domain.ISharePointTokenProvider>(sp => sp.GetRequiredService<PowerPlatformAuth>());
         builder.Services.AddSingleton<IPowerPlatformDiscoveryService, PowerPlatformDiscoveryService>();
+        // Power Apps customized SharePoint form detector — scans the source
+        // tenant's envs for FormApps bound to lists on the active source
+        // site so the migration grid can surface a per-list badge + a
+        // "migrate / strip" picker. Stateless beyond the singleton auth
+        // cache, so it lives as a singleton too.
+        builder.Services.AddSingleton<ICustomFormDetector, CustomFormDetector>();
+        // Custom-form migrator — wired into the post-list-copy step.
+        // Full pipeline (export source msapp → rewrite SP DataSources →
+        // publish on target env → re-link target list). Depends on the
+        // MsappRewriter for the heavy lifting of the .msapp internals.
+        builder.Services.AddSingleton<IMsappRewriter, MsappRewriter>();
+        builder.Services.AddSingleton<ICustomFormMigrator, CustomFormMigrator>();
 
         // ViewModels
         builder.Services.AddSingleton<ShellViewModel>();
@@ -79,6 +99,11 @@ internal static class AppHost
         builder.Services.AddSingleton<MigrationViewModel>();
         builder.Services.AddSingleton<JobHistoryViewModel>();
         builder.Services.AddSingleton<PowerPlatformViewModel>();
+        // Standalone custom-form migration view — reuses the same Power
+        // Platform discovery + form detector/migrator as the integrated
+        // wizard, but has its own pickers so users don't have to set up
+        // tenant connections to migrate a single form.
+        builder.Services.AddSingleton<CustomFormMigrationViewModel>();
 
         // Window factory
         builder.Services.AddSingleton<MainWindow>();

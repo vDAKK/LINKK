@@ -222,6 +222,34 @@
                             <Run Text="  Options"/>
                         </TextBlock>
                     </Border>
+
+                    <!-- Dynamic FormsMapping pill — only present in the wizard
+                         when at least one selected source list has a detected
+                         Power Apps custom form. Bordered + brand colour when
+                         active so it reads as "we found something extra to
+                         handle on this run". -->
+                    <Border Width="24" Height="1" VerticalAlignment="Center"
+                            Background="{StaticResource BorderSoft}"
+                            IsVisible="{Binding HasSelectedListsWithForms}"/>
+                    <Border CornerRadius="999" Padding="10,4" BorderThickness="1"
+                            Background="{StaticResource BrandSubtle}"
+                            BorderBrush="{StaticResource BrandSubtleBorder}"
+                            IsVisible="{Binding IsOnFormsMappingStep}">
+                        <TextBlock Text="Formulaires Power Apps" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{StaticResource TopbarActiveText}"/>
+                    </Border>
+                    <Border CornerRadius="999" Padding="10,4" BorderThickness="1"
+                            Background="{StaticResource SubtleSurface}"
+                            BorderBrush="{StaticResource BorderSoft}">
+                        <Border.IsVisible>
+                            <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                <Binding Path="HasSelectedListsWithForms"/>
+                                <Binding Path="!IsOnFormsMappingStep"/>
+                            </MultiBinding>
+                        </Border.IsVisible>
+                        <TextBlock Text="Formulaires Power Apps" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextMuted}"/>
+                    </Border>
                 </StackPanel>
             </StackPanel>
 
@@ -305,7 +333,27 @@
                                             HorizontalAlignment="Right"
                                             Command="{Binding LoadSourceListsCommand}"
                                             IsEnabled="{Binding !IsLoadingLists}"
-                                            Classes="ghost"/>
+                                            Classes="ghost"
+                                            Margin="6,0,0,0"/>
+                                    <!-- Scan Power Apps customized forms across every env the user
+                                         can see. Stays in the topbar of the Selection step so
+                                         the user discovers the badge column without hunting. The
+                                         caption flips post-scan to surface the count + invite a
+                                         re-scan (apps can be created / deleted between runs). -->
+                                    <Button DockPanel.Dock="Right"
+                                            HorizontalAlignment="Right"
+                                            Command="{Binding ScanCustomFormsCommand}"
+                                            Classes="ghost"
+                                            ToolTip.Tip="Détecte les formulaires Power Apps personnalisés sur les listes du site source (Power Platform API).">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <TextBlock VerticalAlignment="Center"
+                                                       Text="Détecter les formulaires Power Apps"
+                                                       IsVisible="{Binding !HasScannedForms}"/>
+                                            <TextBlock VerticalAlignment="Center"
+                                                       IsVisible="{Binding HasScannedForms}"
+                                                       Text="{Binding DetectedFormCount, StringFormat='{}Re-détecter ({0} trouvé(s))'}"/>
+                                        </StackPanel>
+                                    </Button>
                                 </DockPanel>
 
                                 <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto,Auto" Margin="20,4,20,12">
@@ -363,6 +411,15 @@
                                                                     <Border Classes="pill brand" IsVisible="{Binding IsAutoIncluded}"
                                                                             ToolTip.Tip="Cette liste a été incluse automatiquement parce qu'une autre liste sélectionnée a un Lookup vers celle-ci.">
                                                                         <TextBlock Text="dépendance" FontSize="10" FontWeight="SemiBold"
+                                                                                   Foreground="{StaticResource TopbarActiveText}"/>
+                                                                    </Border>
+                                                                    <!-- Power Apps custom form badge — set when the form
+                                                                         scan finds a FormApp bound to this list's GUID. The
+                                                                         badge tooltip carries the form-app display name so
+                                                                         the user can identify it before picking an action. -->
+                                                                    <Border Classes="pill brand" IsVisible="{Binding HasCustomForm}"
+                                                                            ToolTip.Tip="{Binding FormDisplayName, StringFormat='Formulaire Power Apps détecté : {0}'}">
+                                                                        <TextBlock Text="formulaire Power Apps" FontSize="10" FontWeight="SemiBold"
                                                                                    Foreground="{StaticResource TopbarActiveText}"/>
                                                                     </Border>
                                                                 </StackPanel>
@@ -558,6 +615,102 @@
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
+                    </StackPanel>
+
+                    <!-- ========== STEP 3.5 — Formulaires Power Apps ==========
+                         Auto-inserted between ItemsMapping/Selection and Options
+                         only when at least one selected list has a detected
+                         FormApp binding. Lets the user pick per-list action
+                         (Conserver / Migrer / Supprimer) + the destination
+                         Power Platform environment for the migrated form-app. -->
+                    <StackPanel Spacing="16" IsVisible="{Binding IsOnFormsMappingStep}">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Formulaires Power Apps détectés" Classes="h2"/>
+                            <TextBlock Classes="muted"
+                                       Text="Une ou plusieurs listes sélectionnées ont un formulaire Power Apps custom. Choisissez ce qu'il faut en faire à la migration : le re-publier sur le tenant cible (avec ré-écriture des liens TenantId / SiteId / ListId), ou le retirer pour repartir sur le formulaire SharePoint par défaut."/>
+                        </StackPanel>
+
+                        <!-- Destination env picker — same env for every migrated form
+                             on this run. Most teams group form-apps in a single env
+                             per tenant, so per-list env picking would be overkill. -->
+                        <Border Classes="card">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="Environnement Power Platform cible" Classes="h3"/>
+                                <TextBlock Classes="faint"
+                                           Text="Où les formulaires migrés seront re-publiés sur le tenant cible. Par défaut, l'environnement « Default »."/>
+                                <ComboBox ItemsSource="{Binding AvailableTargetFormEnvironments}"
+                                          SelectedItem="{Binding SelectedTargetFormEnvironment}"
+                                          HorizontalAlignment="Stretch">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"/>
+                                                <Border Classes="pill brand" Padding="6,1" VerticalAlignment="Center"
+                                                        IsVisible="{Binding IsDefault}">
+                                                    <TextBlock Text="default" FontSize="9" FontWeight="SemiBold"
+                                                               Foreground="{StaticResource TopbarActiveText}"/>
+                                                </Border>
+                                                <TextBlock Text="{Binding Region}" Foreground="{StaticResource TextMuted}" FontSize="11"/>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Per-list editor cards — one per selected list with a detected form. -->
+                        <ItemsControl ItemsSource="{Binding FormsMappingRows}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Spacing="12"/>
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:SelectableListItemViewModel">
+                                    <Border Classes="card" Padding="16">
+                                        <StackPanel Spacing="12">
+                                            <!-- Header: list title + form display name -->
+                                            <Grid ColumnDefinitions="Auto,*,Auto">
+                                                <Border Grid.Column="0" Classes="pill brand" VerticalAlignment="Center">
+                                                    <TextBlock Text="formulaire Power Apps" FontSize="10" FontWeight="SemiBold"
+                                                               Foreground="{StaticResource TopbarActiveText}"/>
+                                                </Border>
+                                                <StackPanel Grid.Column="1" Margin="10,0,10,0" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="15"
+                                                               Foreground="{StaticResource TextStrong}"/>
+                                                    <TextBlock Text="{Binding FormDisplayName}" Classes="faint" FontSize="12"/>
+                                                </StackPanel>
+                                            </Grid>
+
+                                            <!-- Three exclusive radios: Conserver (None), Migrer, Supprimer (Strip).
+                                                 Radios in the same logical group reuse the per-row VM's FormAction
+                                                 enum via the EnumToBoolConverter so the underlying state stays a
+                                                 single integer rather than three bool flags. -->
+                                            <StackPanel Spacing="6">
+                                                <RadioButton GroupName="FormAction"
+                                                             Content="Conserver tel quel (manuel post-migration)"
+                                                             IsChecked="{Binding IsFormActionNone, Mode=TwoWay}"/>
+                                                <RadioButton GroupName="FormAction"
+                                                             Content="Migrer le formulaire (re-publication + ré-écriture du DataSource)"
+                                                             IsChecked="{Binding IsFormActionMigrate, Mode=TwoWay}"/>
+                                                <RadioButton GroupName="FormAction"
+                                                             Content="Supprimer le formulaire (utiliser le formulaire SharePoint par défaut sur la cible)"
+                                                             IsChecked="{Binding IsFormActionStrip, Mode=TwoWay}"/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!-- Empty-state fallback if the user reached this step somehow
+                             without any selected form (should be filtered out by the
+                             wizard nav, but defensive). -->
+                        <Border Classes="card" Padding="20"
+                                IsVisible="{Binding FormsMappingRows.Count, Converter={x:Static v:CountToBoolConverter.IsZero}}">
+                            <TextBlock Classes="muted"
+                                       Text="Aucun formulaire Power Apps détecté sur les listes sélectionnées."/>
+                        </Border>
                     </StackPanel>
 
                     <!-- ========== STEP 4 — Options ========== -->

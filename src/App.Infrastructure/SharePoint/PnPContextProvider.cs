@@ -27,6 +27,7 @@ public sealed class PnPContextProvider : IPnPContextProvider, IAsyncDisposable
     public static readonly Guid DefaultClientId = Guid.Parse("1950a258-227b-4e31-a9cf-717495945fc2");
 
     private readonly IPnPContextFactory _factory;
+    private readonly ISharePointTokenProvider? _sharedTokens;
     private readonly ILogger<PnPContextProvider> _logger;
     private readonly ConcurrentDictionary<Uri, PnPContext> _contexts = new();
 
@@ -39,9 +40,17 @@ public sealed class PnPContextProvider : IPnPContextProvider, IAsyncDisposable
     /// </summary>
     private readonly ConcurrentDictionary<Uri, IAuthenticationProvider> _authProviders = new();
 
-    public PnPContextProvider(IPnPContextFactory factory, ILogger<PnPContextProvider> logger)
+    public PnPContextProvider(
+        IPnPContextFactory factory,
+        ISharePointTokenProvider? sharedTokens,
+        ILogger<PnPContextProvider> logger)
     {
         _factory = factory;
+        // When sharedTokens is non-null, we route PnP.Core auth through it
+        // (= same MSAL client as PowerPlatformAuth = one popup for SP +
+        // Power Platform combined). When null, we fall back to PnP.Core's
+        // stock InteractiveAuthenticationProvider (two popups, two caches).
+        _sharedTokens = sharedTokens;
         _logger = logger;
     }
 
@@ -59,7 +68,15 @@ public sealed class PnPContextProvider : IPnPContextProvider, IAsyncDisposable
         // cache (in-process) survives across context resets.
         var authProvider = _authProviders.GetOrAdd(connection.SiteUrl, _ =>
         {
-            _logger.LogInformation("Creating MSAL auth provider for {SiteUrl} (clientId={ClientId} tenantId={TenantId})",
+            if (_sharedTokens is not null)
+            {
+                _logger.LogInformation(
+                    "Using shared-MSAL auth provider for {SiteUrl} (delegating to ISharePointTokenProvider — same MSAL client as Power Platform).",
+                    connection.SiteUrl);
+                return new SharedMsalAuthProvider(_sharedTokens);
+            }
+            _logger.LogInformation(
+                "Creating stock interactive MSAL auth provider for {SiteUrl} (clientId={ClientId} tenantId={TenantId})",
                 connection.SiteUrl, clientId, tenantId);
             return new InteractiveAuthenticationProvider(
                 clientId.ToString("D"),

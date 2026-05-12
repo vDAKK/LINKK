@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using LINKK.Domain;
 using LINKK.Infrastructure.Persistence;
 using LINKK.Workers.Discovery;
+using LINKK.Workers.PowerPlatform;
 using LINKK.Workers.Provisioning;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,6 +21,7 @@ public partial class ConnectionViewModel : ViewModelBase
 
     private readonly IDiscoveryService _discovery;
     private readonly IConnectionStore _store;
+    private readonly IPowerPlatformAuth _ppAuth;
     private readonly ILogger<ConnectionViewModel> _logger;
 
     [ObservableProperty] private string _sourceSiteUrl = "";
@@ -105,13 +107,56 @@ public partial class ConnectionViewModel : ViewModelBase
         }
     }
 
-    public ConnectionViewModel(IDiscoveryService discovery, IConnectionStore store, ILogger<ConnectionViewModel> logger)
+    public ConnectionViewModel(
+        IDiscoveryService discovery,
+        IConnectionStore store,
+        IPowerPlatformAuth ppAuth,
+        ILogger<ConnectionViewModel> logger)
     {
         _discovery = discovery;
         _store = store;
+        _ppAuth = ppAuth;
         _logger = logger;
 
         _ = LoadStoredAsync();
+    }
+
+    /// <summary>
+    /// Push the active app-registration credentials to PowerPlatformAuth so
+    /// every Power Platform / Graph / BAP call uses the SAME app reg the
+    /// SharePoint connection is using. Resolves the "popup spam + 401 because
+    /// the default first-party app lacks SP delegated permissions on this
+    /// tenant" problem: with one app reg consented to all required scopes,
+    /// users see one popup and every API works.
+    /// </summary>
+    private void PushCredentialsToPowerPlatformAuth()
+    {
+        // Prefer Source over Target; both should be on the same tenant in
+        // practice and the credentials are interchangeable. We use the
+        // first one with a non-empty AppClientId.
+        Guid clientId = Guid.Empty, tenantId = Guid.Empty;
+        if (Source is { } s && s.AppClientId != Guid.Empty)
+        {
+            clientId = s.AppClientId;
+            tenantId = s.TenantId;
+        }
+        else if (Target is { } t && t.AppClientId != Guid.Empty)
+        {
+            clientId = t.AppClientId;
+            tenantId = t.TenantId;
+        }
+        else
+        {
+            // No connected TenantConnection yet — try the persisted form
+            // values (the user may have configured them but not clicked
+            // Connect yet).
+            if (Guid.TryParse(SourceClientId, out var cid)) clientId = cid;
+            if (Guid.TryParse(SourceTenantId, out var tid)) tenantId = tid;
+        }
+        if (clientId != Guid.Empty || tenantId != Guid.Empty)
+        {
+            _ppAuth.Configure(clientId, tenantId);
+        }
     }
 
     /// <summary>Legacy clientId we used before unifying on Azure PowerShell —
@@ -140,6 +185,11 @@ public partial class ConnectionViewModel : ViewModelBase
                     ? TargetClientId
                     : t.AppClientId.ToString("D");
             }
+            // Unified-auth mode: the user app reg has BAP + PowerApps +
+            // SP + Graph delegated permissions. Push to PowerPlatformAuth
+            // so every API call flows through the SAME app reg → one
+            // popup, one admin consent, one cache.
+            PushCredentialsToPowerPlatformAuth();
         }
         catch (Exception ex)
         {
@@ -161,6 +211,7 @@ public partial class ConnectionViewModel : ViewModelBase
             SourceConnected = true;
             SourceStatus = $"Connected to '{title}'";
             await PersistAsync().ConfigureAwait(true);
+            PushCredentialsToPowerPlatformAuth();
             ConnectionsChanged?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception ex)
@@ -187,6 +238,7 @@ public partial class ConnectionViewModel : ViewModelBase
             var title = await _discovery.ProbeConnectionAsync(conn, CancellationToken.None).ConfigureAwait(true);
             Target = conn;
             TargetConnected = true;
+            PushCredentialsToPowerPlatformAuth();
             TargetStatus = $"Connected to '{title}'";
             await PersistAsync().ConfigureAwait(true);
             ConnectionsChanged?.Invoke(this, EventArgs.Empty);

@@ -8,6 +8,7 @@ using LINKK.Workers.Discovery;
 using LINKK.Workers.MigrationApi.ListCopy;
 using LINKK.Workers.MigrationApi.SiteSchema;
 using LINKK.Workers.Permissions;
+using LINKK.Workers.PowerPlatform;
 using Microsoft.Extensions.Logging;
 
 namespace LINKK.Desktop.ViewModels;
@@ -23,6 +24,9 @@ public partial class MigrationViewModel : ViewModelBase
     private readonly ISitePagesCopyService _sitePages;
     private readonly ISourceItemBrowser _itemBrowser;
     private readonly IJobStore _jobStore;
+    private readonly ICustomFormDetector _formDetector;
+    private readonly ICustomFormMigrator _formMigrator;
+    private readonly IPowerPlatformDiscoveryService _ppDiscovery;
     private readonly AssessmentViewModel _assessment;
     private readonly MappingsViewModel _mappingsVm;
     private readonly ILogger<MigrationViewModel> _logger;
@@ -248,6 +252,9 @@ public partial class MigrationViewModel : ViewModelBase
         ISitePagesCopyService sitePages,
         ISourceItemBrowser itemBrowser,
         IJobStore jobStore,
+        ICustomFormDetector formDetector,
+        ICustomFormMigrator formMigrator,
+        IPowerPlatformDiscoveryService ppDiscovery,
         AssessmentViewModel assessment,
         MappingsViewModel mappings,
         ILogger<MigrationViewModel> logger)
@@ -261,12 +268,148 @@ public partial class MigrationViewModel : ViewModelBase
         _sitePages = sitePages;
         _itemBrowser = itemBrowser;
         _jobStore = jobStore;
+        _formDetector = formDetector;
+        _formMigrator = formMigrator;
+        _ppDiscovery = ppDiscovery;
         _assessment = assessment;
         _mappingsVm = mappings;
         _logger = logger;
 
         LoadPersistedToggles();
         RecomputeActiveOptionTags();
+    }
+
+    // ===== Power Apps custom-form scan (Phase 1bis) ============================
+    //
+    // The scan command is exposed on the Selection step. It walks every Power
+    // Platform env the signed-in user can see and matches FormApps to the
+    // currently-loaded source lists by site URL + list GUID. Results land on
+    // each row's <see cref="SelectableListItemViewModel.CustomForm"/>; the
+    // UI badge + form-action dropdown bind to that.
+
+    /// <summary>True while the scan command is running. Drives the spinner +
+    /// disables the Scan button so we don't enqueue overlapping scans.</summary>
+    [ObservableProperty] private bool _isScanningForms;
+
+    /// <summary>True after at least one scan run, regardless of how many
+    /// bindings were found. Used by the UI to switch the "Scanner les
+    /// formulaires" button into a re-scan affordance after the first run.</summary>
+    [ObservableProperty] private bool _hasScannedForms;
+
+    /// <summary>Number of selected source lists with a detected custom form.
+    /// Drives the "X formulaire(s) détecté(s)" pill on the preview rail.</summary>
+    [ObservableProperty] private int _detectedFormCount;
+
+    /// <summary>Target Power Platform environments available for re-publishing
+    /// migrated form-apps. Populated on first entry to the FormsMapping step.
+    /// One entry per env the user can see; "(Default)" is preselected.</summary>
+    public ObservableCollection<PowerPlatformEnvironment> AvailableTargetFormEnvironments { get; } = new();
+
+    /// <summary>User-picked destination env for the migrated form-apps. All
+    /// selected forms in Migrate mode are republished to the same env — most
+    /// teams keep all SP form-apps on the same env so per-list env picking
+    /// would be overkill. Auto-set to the default env on first load.</summary>
+    [ObservableProperty] private PowerPlatformEnvironment? _selectedTargetFormEnvironment;
+
+    /// <summary>True when at least one selected list has a detected form. The
+    /// FormsMapping wizard step is auto-skipped when false; the badge column
+    /// on the selection grid also hides itself to keep the layout clean.</summary>
+    public bool HasAnyDetectedForm => SourceLists.Any(s => s.HasCustomForm);
+
+    /// <summary>True when at least one *selected* (= chosen for migration)
+    /// list has a detected form. Drives the FormsMapping step's auto-insert
+    /// decision in the wizard navigation logic.</summary>
+    public bool HasSelectedListsWithForms =>
+        SourceLists.Any(s => s.IsSelected && s.HasCustomForm);
+
+    /// <summary>
+    /// Scan every Power Platform env reachable by the user, then assign a
+    /// <see cref="CustomFormBinding"/> to each source row whose list GUID
+    /// shows up in the result. Idempotent — re-running clears prior bindings
+    /// before reassigning, so an app that was deleted between scans disappears
+    /// from the grid.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanScanForms))]
+    public async Task ScanCustomFormsAsync()
+    {
+        if (_source is null || SourceLists.Count == 0) return;
+        IsScanningForms = true;
+        try
+        {
+            // ScanAllEnvironmentsAsync may trigger MSAL interactive auth on
+            // first call (BAP / PowerApps scopes). We do this on-demand —
+            // never silently in the background — so the popup is tied to
+            // a user click rather than a window appearing on app start.
+            var siteUrl = _source.SiteUrl.ToString();
+            AppendLog($"Scan des formulaires Power Apps custom sur {siteUrl} …");
+            var bindings = await _formDetector
+                .ScanAllEnvironmentsAsync(siteUrl, CancellationToken.None)
+                .ConfigureAwait(true);
+
+            int hits = 0;
+            foreach (var row in SourceLists)
+            {
+                if (row.Item.ListId is Guid id && bindings.TryGetValue(id, out var binding))
+                {
+                    row.CustomForm = binding;
+                    // Default action: leave it alone. The user explicitly
+                    // picks Migrate / Strip in the FormsMapping wizard step.
+                    row.FormAction = CustomFormAction.None;
+                    hits++;
+                }
+                else
+                {
+                    row.CustomForm = null;
+                }
+            }
+            DetectedFormCount = hits;
+            HasScannedForms = true;
+            OnPropertyChanged(nameof(HasAnyDetectedForm));
+            OnPropertyChanged(nameof(HasSelectedListsWithForms));
+            AppendLog(hits == 0
+                ? "Aucun formulaire Power Apps custom détecté sur les listes source."
+                : $"{hits} formulaire(s) Power Apps custom détecté(s).");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Custom form scan failed");
+            AppendLog($"⚠ Scan des formulaires échoué : {ex.Message}");
+        }
+        finally
+        {
+            IsScanningForms = false;
+        }
+    }
+
+    private bool CanScanForms() =>
+        _source is not null && SourceLists.Count > 0 && !IsScanningForms;
+
+    /// <summary>
+    /// Populate <see cref="AvailableTargetFormEnvironments"/> from the BAP
+    /// API. Called when the user navigates into the FormsMapping wizard
+    /// step — the env list is small (typically <10 per tenant) so we do
+    /// it lazily rather than on app start.
+    /// </summary>
+    public async Task LoadTargetFormEnvironmentsAsync()
+    {
+        if (AvailableTargetFormEnvironments.Count > 0) return; // cached
+        try
+        {
+            var envs = await _ppDiscovery.ListEnvironmentsAsync(CancellationToken.None).ConfigureAwait(true);
+            AvailableTargetFormEnvironments.Clear();
+            foreach (var e in envs.OrderByDescending(e => e.IsDefault).ThenBy(e => e.DisplayName))
+            {
+                AvailableTargetFormEnvironments.Add(e);
+            }
+            // Preselect the tenant's default env — that's where most form-apps
+            // end up unless the user has a strict naming convention.
+            SelectedTargetFormEnvironment = AvailableTargetFormEnvironments.FirstOrDefault(e => e.IsDefault)
+                ?? AvailableTargetFormEnvironments.FirstOrDefault();
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"⚠ Liste des environnements Power Platform échouée : {ex.Message}");
+        }
     }
 
     /// <summary>
@@ -912,6 +1055,10 @@ public partial class MigrationViewModel : ViewModelBase
             UpdateSelectionSummary();
             // Step 1 → Step 2 enable/disable depends on whether anything is checked.
             GoNextStepCommand.NotifyCanExecuteChanged();
+            // The dynamic FormsMapping step inserts only when a selected list
+            // has a detected form — the boolean that drives that decision
+            // depends on which rows are checked, so refresh on every flip.
+            OnPropertyChanged(nameof(HasSelectedListsWithForms));
             _ = OnSelectionChangedAsync();
         }
         else if (e.PropertyName == nameof(SelectableListItemViewModel.CopyItems))
@@ -1388,9 +1535,23 @@ public partial class MigrationViewModel : ViewModelBase
             string? perListFilter = s.IsItemsOnly ? (string.IsNullOrWhiteSpace(s.ItemFilter) ? null : s.ItemFilter) : null;
             IReadOnlyList<int>? perListItemIds = s.IsItemsOnly ? s.SelectedItemIds : null;
 
+            // Form-action override: only emitted when a binding was detected
+            // AND the user picked a non-default action in the FormsMapping
+            // step. The form-app GUID + env id are propagated so the
+            // downstream worker has everything it needs to export/republish.
+            CustomFormAction? perListFormAction = s.HasCustomForm && s.FormAction != CustomFormAction.None
+                ? s.FormAction
+                : null;
+            string? perListSrcFormAppId = perListFormAction is not null ? s.CustomForm?.AppId : null;
+            string? perListSrcFormEnvId = perListFormAction is not null ? s.CustomForm?.EnvironmentId : null;
+            string? perListTgtFormEnvId = perListFormAction == CustomFormAction.Migrate
+                ? SelectedTargetFormEnvironment?.Id
+                : null;
+
             if (renamed is not null || perListCopyItems is not null || perListMaxItems is not null
                 || perListMode is not null || perListTargetId is not null
-                || perListFilter is not null || perListItemIds is not null)
+                || perListFilter is not null || perListItemIds is not null
+                || perListFormAction is not null)
             {
                 overrides[id] = new PerListOverride
                 {
@@ -1401,6 +1562,10 @@ public partial class MigrationViewModel : ViewModelBase
                     TargetListId = perListTargetId,
                     ItemFilterCaml = perListFilter,
                     ItemIds = perListItemIds,
+                    FormAction = perListFormAction,
+                    SourceFormAppId = perListSrcFormAppId,
+                    SourceFormEnvironmentId = perListSrcFormEnvId,
+                    TargetFormEnvironmentId = perListTgtFormEnvId,
                 };
             }
         }
@@ -1435,6 +1600,12 @@ public partial class MigrationViewModel : ViewModelBase
 
         await ApplyOptionalPermissionsAsync(job, selected, options, _cts.Token).ConfigureAwait(true);
 
+        // Post-copy: per-list custom Power Apps form handling. Runs after
+        // every list has been provisioned + copied so we know the target
+        // list exists; the per-row FormAction comes from the FormsMapping
+        // wizard step. Walks only the subset that chose Migrate/Strip.
+        await ApplyCustomFormActionsAsync(job, selected, result, _cts.Token).ConfigureAwait(true);
+
         // Multi-list outcome:
         //   - All N lists copied AND no list-level errors AND every per-list
         //     result has 0 failed items / 0 inner errors → Success
@@ -1461,6 +1632,96 @@ public partial class MigrationViewModel : ViewModelBase
             ResultText = $"{fullySuccessful}/{totalRequested} liste(s) migrée(s) intégralement, {listsWithInnerErrors} liste(s) avec erreurs partielles, {listLevelFailures} échec(s) liste — durée {result.TotalDuration:g}.";
         }
         Phase = "Done";
+    }
+
+    /// <summary>
+    /// Runs the per-list custom-form action (Migrate / Strip) after the
+    /// list-copy + permissions passes. Skipped silently for rows that
+    /// chose <see cref="CustomFormAction.None"/> or have no detected form.
+    /// Failures here are aggregated in the log but never abort the
+    /// migration — a broken form-migration shouldn't undo a successful
+    /// list copy.
+    /// </summary>
+    private async Task ApplyCustomFormActionsAsync(
+        Job job,
+        IReadOnlyList<SelectableListItemViewModel> selected,
+        MultiListCopyResult listResult,
+        CancellationToken cancellationToken)
+    {
+        // Filter: rows with a detected form AND a chosen action.
+        var toHandle = selected
+            .Where(s => s.HasCustomForm && s.FormAction != CustomFormAction.None)
+            .ToList();
+        if (toHandle.Count == 0) return;
+
+        AppendLog($"Traitement de {toHandle.Count} formulaire(s) Power Apps custom …");
+
+        // Build a quick lookup of target list URLs by source list id so we
+        // can resolve the target list GUID per row. The multi-list result
+        // doesn't carry the target list GUID directly — we'd need the
+        // target site enumeration. Cheaper here: re-enumerate the target
+        // once at the start of the form pass.
+        var targetLists = await _discovery.EnumerateListsAsync(job.Target, cancellationToken).ConfigureAwait(true);
+        var targetByTitle = targetLists
+            .Where(t => t.ListId is not null)
+            .GroupBy(t => t.Title, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().ListId!.Value, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var row in toHandle)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            // Effective target title = user override OR source title (same
+            // resolution path the list copy uses internally).
+            var targetTitle = string.IsNullOrWhiteSpace(row.TargetTitle) ? row.Title : row.TargetTitle;
+            if (!targetByTitle.TryGetValue(targetTitle, out var targetListId))
+            {
+                AppendLog($"  ⚠ {row.Title} — formulaire ignoré : liste cible '{targetTitle}' introuvable sur la cible.");
+                continue;
+            }
+
+            try
+            {
+                CustomFormMigrationResult res;
+                if (row.FormAction == CustomFormAction.Migrate)
+                {
+                    if (row.CustomForm is null || SelectedTargetFormEnvironment is null)
+                    {
+                        AppendLog($"  ⚠ {row.Title} — migration de formulaire impossible : binding source ou env cible manquant.");
+                        continue;
+                    }
+                    res = await _formMigrator.MigrateAsync(
+                        row.CustomForm,
+                        SelectedTargetFormEnvironment.Id,
+                        job.Target,
+                        job.Target.SiteUrl.ToString(),
+                        targetListId,
+                        cancellationToken).ConfigureAwait(true);
+                }
+                else // Strip
+                {
+                    res = await _formMigrator.StripAsync(
+                        job.Target,
+                        targetListId,
+                        cancellationToken).ConfigureAwait(true);
+                }
+
+                var verb = row.FormAction == CustomFormAction.Migrate ? "migré" : "retiré";
+                if (res.Succeeded)
+                {
+                    AppendLog($"  ✓ {row.Title} — formulaire {verb}{(res.NewAppId is null ? "" : $" (app {res.NewAppId})")}.");
+                }
+                else
+                {
+                    AppendLog($"  ! {row.Title} — formulaire {verb} échoué/différé (phase {res.Phase}) : {res.Message}");
+                }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Form action failed for list {Title}", row.Title);
+                AppendLog($"  X {row.Title} — exception : [{ex.GetType().Name}] {ex.Message}");
+            }
+        }
     }
 
     private async Task ApplyOptionalPermissionsAsync(
@@ -1562,17 +1823,31 @@ public partial class MigrationViewModel : ViewModelBase
 
     /// <summary>Move to the next wizard step. Bound to "Suivant" buttons.
     /// ItemsMapping is skipped automatically when Mode != ItemsOnly so users
-    /// in Structure+Content flow only see 3 steps; ItemsOnly users see 4.</summary>
+    /// in Structure+Content flow only see 3 steps; ItemsOnly users see 4.
+    /// FormsMapping is inserted automatically when at least one selected
+    /// list has a detected Power Apps form-binding.</summary>
     [RelayCommand(CanExecute = nameof(CanGoNextStep))]
     private void GoNextStep()
     {
         CurrentStep = CurrentStep switch
         {
             MigrationStep.Mode => MigrationStep.Selection,
-            MigrationStep.Selection => IsItemsOnlyMode ? MigrationStep.ItemsMapping : MigrationStep.Options,
-            MigrationStep.ItemsMapping => MigrationStep.Options,
+            MigrationStep.Selection => NextAfterSelection(),
+            MigrationStep.ItemsMapping => HasSelectedListsWithForms ? MigrationStep.FormsMapping : MigrationStep.Options,
+            MigrationStep.FormsMapping => MigrationStep.Options,
             _ => CurrentStep,
         };
+    }
+
+    private MigrationStep NextAfterSelection()
+    {
+        // Order of insertion after Selection:
+        //   ItemsOnly mode → ItemsMapping comes first (target list pickers)
+        //   any selected list has a Power Apps form binding → FormsMapping
+        //   otherwise straight to Options.
+        if (IsItemsOnlyMode) return MigrationStep.ItemsMapping;
+        if (HasSelectedListsWithForms) return MigrationStep.FormsMapping;
+        return MigrationStep.Options;
     }
 
     /// <summary>Move to the previous wizard step. Bound to "Précédent" buttons.
@@ -1585,9 +1860,17 @@ public partial class MigrationViewModel : ViewModelBase
         {
             MigrationStep.Selection => MigrationStep.Mode,
             MigrationStep.ItemsMapping => MigrationStep.Selection,
-            MigrationStep.Options => IsItemsOnlyMode ? MigrationStep.ItemsMapping : MigrationStep.Selection,
+            MigrationStep.FormsMapping => IsItemsOnlyMode ? MigrationStep.ItemsMapping : MigrationStep.Selection,
+            MigrationStep.Options => PreviousFromOptions(),
             _ => CurrentStep,
         };
+    }
+
+    private MigrationStep PreviousFromOptions()
+    {
+        if (HasSelectedListsWithForms) return MigrationStep.FormsMapping;
+        if (IsItemsOnlyMode) return MigrationStep.ItemsMapping;
+        return MigrationStep.Selection;
     }
 
     private bool CanGoNextStep() =>
@@ -1600,11 +1883,19 @@ public partial class MigrationViewModel : ViewModelBase
             // Step 3 (ItemsMapping) — always allowed forward; per-row mapping
             // can be left empty (= copy ALL items per OData filter / or all).
             MigrationStep.ItemsMapping => true,
+            // Step 3.5 (FormsMapping) — allowed forward even if user leaves
+            // every form as "None" (the default); they're consciously opting
+            // to not touch the forms.
+            MigrationStep.FormsMapping => true,
             // Options is the last step — the rail's Lancer button takes over.
             _ => false,
         };
 
     private bool CanGoPreviousStep() => CurrentStep != MigrationStep.Mode;
+
+    /// <summary>True when the FormsMapping wizard step is current. Drives the
+    /// IsVisible binding on the per-list form-action editor panel.</summary>
+    public bool IsOnFormsMappingStep => CurrentStep == MigrationStep.FormsMapping;
 
     partial void OnCurrentStepChanged(MigrationStep value)
     {
@@ -1613,13 +1904,25 @@ public partial class MigrationViewModel : ViewModelBase
         OnPropertyChanged(nameof(IsOnModeStep));
         OnPropertyChanged(nameof(IsOnSelectionStep));
         OnPropertyChanged(nameof(IsOnItemsMappingStep));
+        OnPropertyChanged(nameof(IsOnFormsMappingStep));
         OnPropertyChanged(nameof(IsOnOptionsStep));
+        if (value == MigrationStep.FormsMapping)
+        {
+            // Lazy-load Power Platform envs when the user lands on the
+            // form mapping step. Fire-and-forget — the combobox just stays
+            // empty for a beat if the BAP API is slow.
+            _ = LoadTargetFormEnvironmentsAsync();
+        }
         // Refresh the selected-rows snapshot used by the mapping step's
         // ItemsControl every time we land on it — additions/removals of
         // checkmarks on Step 2 must show up here without a manual refresh.
         if (value == MigrationStep.ItemsMapping)
         {
             RebuildItemsMappingRows();
+        }
+        if (value == MigrationStep.FormsMapping)
+        {
+            RebuildFormsMappingRows();
         }
         GoNextStepCommand.NotifyCanExecuteChanged();
         GoPreviousStepCommand.NotifyCanExecuteChanged();
@@ -1639,6 +1942,23 @@ public partial class MigrationViewModel : ViewModelBase
         foreach (var s in SourceLists)
         {
             if (s.IsSelected) ItemsMappingRows.Add(s);
+        }
+    }
+
+    /// <summary>
+    /// Subset of the selected source rows that ALSO have a detected
+    /// Power Apps custom form binding. Rebuilt each time the user enters
+    /// the FormsMapping wizard step so deletes / re-selections take
+    /// effect. Bound to the per-list editor list on that step.
+    /// </summary>
+    public ObservableCollection<SelectableListItemViewModel> FormsMappingRows { get; } = [];
+
+    private void RebuildFormsMappingRows()
+    {
+        FormsMappingRows.Clear();
+        foreach (var s in SourceLists)
+        {
+            if (s.IsSelected && s.HasCustomForm) FormsMappingRows.Add(s);
         }
     }
 
@@ -1810,6 +2130,11 @@ public enum MigrationStep
     /// <summary>Step 3 (ItemsOnly only) — pick target list + items per source row.
     /// Skipped automatically when global Mode == StructureAndContent.</summary>
     ItemsMapping,
+    /// <summary>Step 3.5 (auto-skipped when no selected list has a custom Power
+    /// Apps form) — per-list choice between Migrate/Strip + target env picker.
+    /// Inserted dynamically only when the form scan finds at least one
+    /// binding among the selected source lists.</summary>
+    FormsMapping,
     /// <summary>Step 4 — every other toggle (site structure, content prefs, permissions).</summary>
     Options,
 }

@@ -1,3 +1,5 @@
+using LINKK.Domain;
+
 namespace LINKK.Workers.PowerPlatform;
 
 /// <summary>
@@ -7,9 +9,26 @@ namespace LINKK.Workers.PowerPlatform;
 ///   - Dataverse Web API (<c>https://&lt;org&gt;.crm.dynamics.com</c>) for solutions/exports
 /// The implementation is expected to share a single MSAL token cache so the
 /// user signs in once and both resources resolve silently afterwards.
+///
+/// Also implements <see cref="ISharePointTokenProvider"/> so a custom PnP.Core
+/// auth provider can route SharePoint REST tokens through the SAME MSAL
+/// client — one instance, one cache, one popup for every Microsoft surface.
 /// </summary>
-public interface IPowerPlatformAuth
+public interface IPowerPlatformAuth : ISharePointTokenProvider
 {
+    /// <summary>
+    /// Switch the underlying MSAL client to a specific app registration +
+    /// tenant. Called by the Connexions tab whenever the user (re-)connects
+    /// — that pushes the user's working app reg into the Power Platform
+    /// auth path so BAP / PowerApps / Graph / Dataverse all flow through
+    /// the SAME app reg the SharePoint REST path uses (= one MSAL popup,
+    /// one app reg to consent, instead of one per scope family).
+    /// Passing <see cref="Guid.Empty"/> for either arg keeps the existing
+    /// value. Passing both as Empty resets to the Azure PowerShell
+    /// first-party default.
+    /// </summary>
+    void Configure(Guid appClientId, Guid tenantId);
+
     /// <summary>
     /// Bearer token for the BAP control-plane (envs, recommendations, …).
     /// First call triggers the interactive sign-in popup; subsequent calls
@@ -39,4 +58,6 @@ public interface IPowerPlatformAuth
     /// without forcing the user through a separate SP auth flow.
     /// </summary>
     Task<string> GetGraphTokenAsync(CancellationToken cancellationToken);
+
+    // GetSharePointTokenAsync inherited from ISharePointTokenProvider.
 }
