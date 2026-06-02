@@ -1,0 +1,219 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:LINKK.Desktop.ViewModels"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="1000" d:DesignHeight="900"
+             x:Class="LINKK.Desktop.Views.HomeView"
+             x:DataType="vm:HomeViewModel">
+
+    <UserControl.Styles>
+        <Style Selector="Button.qcard">
+            <Setter Property="Background" Value="{StaticResource CardBg}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderSoft}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="Padding" Value="20"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style Selector="Button.qcard:pointerover"><Setter Property="BorderBrush" Value="{StaticResource AccentBorder}"/></Style>
+        <Style Selector="Button.qcard /template/ ContentPresenter"><Setter Property="CornerRadius" Value="12"/><Setter Property="BoxShadow" Value="0 1 2 0 #0D181828"/></Style>
+        <Style Selector="Button.qcard:pointerover /template/ ContentPresenter"><Setter Property="BoxShadow" Value="0 6 18 0 #14181828"/></Style>
+        <Style Selector="Button.qcard:pointerover /template/ ContentPresenter"><Setter Property="Background" Value="Transparent"/></Style>
+    </UserControl.Styles>
+
+    <ScrollViewer>
+        <Border Padding="34,30,34,80">
+            <StackPanel MaxWidth="1280" HorizontalAlignment="Stretch">
+
+                <!-- Hero -->
+                <Border Classes="card" Margin="0,0,0,24">
+                    <StackPanel>
+                        <Grid Margin="26,24" ColumnDefinitions="*,Auto">
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="6" MaxWidth="520">
+                                <TextBlock Classes="eyebrow">
+                                    <Run Text="ESPACE DE TRAVAIL · "/><Run Text="{Binding Tenant}"/>
+                                </TextBlock>
+                                <TextBlock Text="Bonjour 👋 Prêt à migrer ?" FontSize="23" FontWeight="Bold" LetterSpacing="-0.4" Foreground="{StaticResource TextStrong}"/>
+                                <TextBlock Text="{Binding ReadyMessage}" Classes="muted" FontSize="13.5" LineHeight="21"/>
+                            </StackPanel>
+
+                            <!-- mini source -> target diagram -->
+                            <Border Grid.Column="1" Background="{StaticResource Surface2}" BorderBrush="{StaticResource BorderSoft}" BorderThickness="1" CornerRadius="14" Padding="20,16">
+                                <StackPanel Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
+                                    <StackPanel Spacing="8" HorizontalAlignment="Center">
+                                        <Border Width="46" Height="46" CornerRadius="12" Background="{StaticResource TealBg}">
+                                            <Path Classes="icon" Data="{StaticResource IconGlobe}" Width="22" Height="22" Stroke="{StaticResource TealFg}"/>
+                                        </Border>
+                                        <TextBlock Text="SOURCE" FontSize="11" FontWeight="Bold" HorizontalAlignment="Center"/>
+                                        <TextBlock Text="{Binding SourceShort}" Classes="muted" FontSize="11" MaxWidth="110" TextTrimming="CharacterEllipsis" HorizontalAlignment="Center"/>
+                                    </StackPanel>
+                                    <Path Classes="icon" Data="{StaticResource IconArrowLong}" Width="26" Height="26" Stroke="{StaticResource Accent}"/>
+                                    <StackPanel Spacing="8" HorizontalAlignment="Center">
+                                        <Border Width="46" Height="46" CornerRadius="12" Background="{StaticResource AccentSoft}">
+                                            <Path Classes="icon" Data="{StaticResource IconGlobe}" Width="22" Height="22" Stroke="{StaticResource Accent}"/>
+                                        </Border>
+                                        <TextBlock Text="CIBLE" FontSize="11" FontWeight="Bold" HorizontalAlignment="Center"/>
+                                        <TextBlock Text="{Binding TargetShort}" Classes="muted" FontSize="11" MaxWidth="110" TextTrimming="CharacterEllipsis" HorizontalAlignment="Center"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                        <Border Background="{StaticResource Surface2}" BorderBrush="{StaticResource BorderSofter}" BorderThickness="0,1,0,0" Padding="26,13">
+                            <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                                <Border Grid.Column="0" Classes="pill" Classes.ok="{Binding Ready}" Classes.warn="{Binding !Ready}">
+                                    <StackPanel Orientation="Horizontal" Spacing="5">
+                                        <Ellipse Classes="dot" Classes.ok="{Binding Ready}" Classes.warn="{Binding !Ready}"/>
+                                        <TextBlock Text="{Binding ReadyLabel}"/>
+                                    </StackPanel>
+                                </Border>
+                                <Button Grid.Column="2" Classes="ghost" Command="{Binding GoConnectionsCommand}" Margin="0,0,10,0">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Path Classes="icon" Data="{StaticResource IconPlug}" Width="16" Height="16"/>
+                                        <TextBlock Text="Gérer les connexions"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button Grid.Column="3" Classes="primary" Command="{Binding GoMigrationCommand}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock Text="Démarrer une migration"/>
+                                        <Path Classes="icon" Data="{StaticResource IconArrowR}" Width="16" Height="16" Stroke="White"/>
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- Stats -->
+                <Grid ColumnDefinitions="*,*,*,*" Margin="0,0,0,28">
+                    <Border Grid.Column="0" Classes="card card-pad" Margin="0,0,8,0">
+                        <StackPanel>
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Grid.Column="0" Classes="eyebrow" Text="MIGRATIONS TOTALES"/>
+                                <Path Grid.Column="1" Classes="icon" Data="{StaticResource IconRocket}" Width="18" Height="18" Stroke="{StaticResource Accent}"/>
+                            </Grid>
+                            <TextBlock Text="291" Classes="stat-value" Margin="0,10,0,0"/>
+                            <TextBlock Text="+12 ce mois-ci" Classes="muted" FontSize="12.5" Margin="0,2,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Grid.Column="1" Classes="card card-pad" Margin="8,0">
+                        <StackPanel>
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Grid.Column="0" Classes="eyebrow" Text="ITEMS MIGRÉS"/>
+                                <Path Grid.Column="1" Classes="icon" Data="{StaticResource IconDatabase}" Width="18" Height="18" Stroke="{StaticResource TealFg}"/>
+                            </Grid>
+                            <TextBlock Text="1,4 M" Classes="stat-value" Margin="0,10,0,0"/>
+                            <TextBlock Text="cumul tous sites" Classes="muted" FontSize="12.5" Margin="0,2,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Grid.Column="2" Classes="card card-pad" Margin="8,0">
+                        <StackPanel>
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Grid.Column="0" Classes="eyebrow" Text="TAUX DE RÉUSSITE"/>
+                                <Path Grid.Column="1" Classes="icon" Data="{StaticResource IconShield}" Width="18" Height="18" Stroke="{StaticResource SuccessFg}"/>
+                            </Grid>
+                            <TextBlock Text="98,2 %" Classes="stat-value" Margin="0,10,0,0"/>
+                            <TextBlock Text="30 derniers jours" Classes="muted" FontSize="12.5" Margin="0,2,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Grid.Column="3" Classes="card card-pad" Margin="8,0,0,0">
+                        <StackPanel>
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Grid.Column="0" Classes="eyebrow" Text="FORMULAIRES MIGRÉS"/>
+                                <Path Grid.Column="1" Classes="icon" Data="{StaticResource IconForm}" Width="18" Height="18" Stroke="{StaticResource Accent}"/>
+                            </Grid>
+                            <TextBlock Text="34" Classes="stat-value" Margin="0,10,0,0"/>
+                            <TextBlock Text="Power Apps custom" Classes="muted" FontSize="12.5" Margin="0,2,0,0"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- Quick start -->
+                <TextBlock Classes="eyebrow" Text="QUE VOULEZ-VOUS FAIRE ?" Margin="0,0,0,12"/>
+                <Grid ColumnDefinitions="*,*,*" Margin="0,0,0,28">
+                    <Button Grid.Column="0" Classes="qcard" Command="{Binding GoMigrationCommand}" Margin="0,0,8,0">
+                        <StackPanel>
+                            <Border Width="42" Height="42" CornerRadius="11" Background="{StaticResource AccentSoft}" HorizontalAlignment="Left">
+                                <Path Classes="icon" Data="{StaticResource IconDatabase}" Width="21" Height="21" Stroke="{StaticResource Accent}"/>
+                            </Border>
+                            <TextBlock Text="Migrer sites &amp; listes" FontSize="15" FontWeight="Bold" Foreground="{StaticResource TextStrong}" Margin="0,14,0,0"/>
+                            <TextBlock Text="Structure, content types, items, versions et permissions, en 3 étapes." Classes="muted" FontSize="12.5" Margin="0,4,0,0" LineHeight="19"/>
+                            <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,14,0,0">
+                                <TextBlock Text="Ouvrir" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource AccentText}"/>
+                                <Path Classes="icon" Data="{StaticResource IconArrowR}" Width="14" Height="14" Stroke="{StaticResource AccentText}"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Button>
+                    <Button Grid.Column="1" Classes="qcard" Command="{Binding GoFormsCommand}" Margin="8,0">
+                        <StackPanel>
+                            <Border Width="42" Height="42" CornerRadius="11" Background="{StaticResource TealBg}" HorizontalAlignment="Left">
+                                <Path Classes="icon" Data="{StaticResource IconForm}" Width="21" Height="21" Stroke="{StaticResource TealFg}"/>
+                            </Border>
+                            <TextBlock Text="Formulaires Power Apps" FontSize="15" FontWeight="Bold" Foreground="{StaticResource TextStrong}" Margin="0,14,0,0"/>
+                            <TextBlock Text="Re-publier un formulaire custom sur le tenant cible, ou le réinitialiser." Classes="muted" FontSize="12.5" Margin="0,4,0,0" LineHeight="19"/>
+                            <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,14,0,0">
+                                <TextBlock Text="Ouvrir" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource AccentText}"/>
+                                <Path Classes="icon" Data="{StaticResource IconArrowR}" Width="14" Height="14" Stroke="{StaticResource AccentText}"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Button>
+                    <Button Grid.Column="2" Classes="qcard" Command="{Binding GoPowerPlatformCommand}" Margin="8,0,0,0">
+                        <StackPanel>
+                            <Grid ColumnDefinitions="Auto,*,Auto">
+                                <Border Grid.Column="0" Width="42" Height="42" CornerRadius="11" Background="{StaticResource AccentSoft}" HorizontalAlignment="Left">
+                                    <Path Classes="icon" Data="{StaticResource IconLayers}" Width="21" Height="21" Stroke="{StaticResource Accent}"/>
+                                </Border>
+                                <Border Grid.Column="2" Classes="pill accent" VerticalAlignment="Top"><TextBlock Text="POC"/></Border>
+                            </Grid>
+                            <TextBlock Text="Solutions Power Platform" FontSize="15" FontWeight="Bold" Foreground="{StaticResource TextStrong}" Margin="0,14,0,0"/>
+                            <TextBlock Text="Exporter, cartographier les connexions et migrer une solution." Classes="muted" FontSize="12.5" Margin="0,4,0,0" LineHeight="19"/>
+                            <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,14,0,0">
+                                <TextBlock Text="Ouvrir" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource AccentText}"/>
+                                <Path Classes="icon" Data="{StaticResource IconArrowR}" Width="14" Height="14" Stroke="{StaticResource AccentText}"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Button>
+                </Grid>
+
+                <!-- Recent activity -->
+                <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,12">
+                    <TextBlock Grid.Column="0" Classes="eyebrow" Text="ACTIVITÉ RÉCENTE" VerticalAlignment="Center"/>
+                    <Button Grid.Column="1" Classes="quiet btn-sm" Command="{Binding GoHistoryCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="Tout l'historique"/>
+                            <Path Classes="icon" Data="{StaticResource IconArrowR}" Width="14" Height="14"/>
+                        </StackPanel>
+                    </Button>
+                </Grid>
+                <Border Classes="card">
+                    <ItemsControl ItemsSource="{Binding RecentActivities}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:RecentActivity">
+                                <Border Classes="row">
+                                    <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto">
+                                        <Ellipse Grid.Column="0" Classes="dot" Classes.ok="{Binding IsOk}" Classes.warn="{Binding IsWarn}" Classes.danger="{Binding IsDanger}" Margin="0,0,14,0"/>
+                                        <Border Grid.Column="1" Classes="tag" Margin="0,0,14,0"><TextBlock Text="{Binding Id}"/></Border>
+                                        <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Kind}" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextStrong}" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding Route}" Classes="muted" FontSize="11.5"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="3" VerticalAlignment="Center" Margin="14,0" HorizontalAlignment="Right">
+                                            <TextBlock Text="{Binding Volume}" Classes="muted" FontSize="12" TextAlignment="Right"/>
+                                            <TextBlock Text="{Binding Date}" Foreground="{StaticResource Text3}" FontSize="11" TextAlignment="Right"/>
+                                        </StackPanel>
+                                        <Border Grid.Column="4" Classes="pill" Classes.ok="{Binding IsOk}" Classes.warn="{Binding IsWarn}" Classes.danger="{Binding IsDanger}">
+                                            <TextBlock Text="{Binding StatusLabel}"/>
+                                        </Border>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+
+            </StackPanel>
+        </Border>
+    </ScrollViewer>
+</UserControl>

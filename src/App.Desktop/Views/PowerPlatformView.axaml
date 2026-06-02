@@ -8,361 +8,321 @@
              mc:Ignorable="d" d:DesignWidth="1280" d:DesignHeight="800"
              x:Class="LINKK.Desktop.Views.PowerPlatformView"
              x:DataType="vm:PowerPlatformViewModel">
+    <UserControl.Styles>
+        <!-- numbered section badge -->
+        <Style Selector="Border.numbadge">
+            <Setter Property="Width" Value="26"/><Setter Property="Height" Value="26"/>
+            <Setter Property="CornerRadius" Value="7"/><Setter Property="Background" Value="{StaticResource AccentSoft}"/>
+            <Setter Property="Margin" Value="0,0,12,0"/>
+        </Style>
+        <Style Selector="Border.numbadge > TextBlock">
+            <Setter Property="FontSize" Value="12.5"/><Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Foreground" Value="{StaticResource AccentText}"/>
+            <Setter Property="HorizontalAlignment" Value="Center"/><Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+    </UserControl.Styles>
 
     <ScrollViewer>
-        <StackPanel Margin="48,40,48,40" Spacing="24" MaxWidth="1100" HorizontalAlignment="Stretch">
+        <Border Padding="34,30,34,80">
+            <StackPanel MaxWidth="1100">
 
-            <StackPanel Spacing="6">
-                <TextBlock Text="Power Platform" Classes="h1"/>
-                <TextBlock Classes="muted"
-                           Text="POC — connectez-vous au tenant, listez vos environnements et solutions, et détectez les sites SharePoint référencés."/>
-            </StackPanel>
+                <!-- page head -->
+                <StackPanel Margin="0,0,0,20" Spacing="8">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <TextBlock Classes="page-title" Text="Power Platform"/>
+                        <Border Classes="pill accent" VerticalAlignment="Center"><TextBlock Text="POC"/></Border>
+                    </StackPanel>
+                    <TextBlock Classes="page-sub" MaxWidth="800"
+                               Text="Connectez-vous au tenant, listez vos environnements et solutions, cartographiez les références de connexion et les sites SharePoint, puis migrez la solution vers l'environnement cible."/>
+                </StackPanel>
 
-            <!-- Step 1 — Auth + envs -->
-            <Border Classes="card">
-                <StackPanel Spacing="12">
-                    <Grid ColumnDefinitions="*,Auto">
-                        <StackPanel Grid.Column="0" Spacing="2">
-                            <TextBlock Text="1. Environnements" Classes="h3"/>
-                            <TextBlock Classes="faint" Text="Premier appel = popup MSAL pour signer in. Le token est ensuite mis en cache pour la session."/>
+                <!-- progress overview -->
+                <Border Classes="card card-pad" Margin="0,0,0,20">
+                    <Grid ColumnDefinitions="Auto,*,Auto,*,Auto,*,Auto,*,Auto">
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                            <Border Width="24" Height="24" CornerRadius="999" Background="{StaticResource SuccessBg}"><Path Classes="icon" Data="{StaticResource IconCheckSmall}" Width="13" Height="13" Stroke="{StaticResource SuccessFg}"/></Border>
+                            <TextBlock Text="Environnement source" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TextStrong}" VerticalAlignment="Center"/>
                         </StackPanel>
-                        <Button Grid.Column="1" Content="Charger les environnements"
-                                Command="{Binding LoadEnvironmentsCommand}"
-                                Classes="primary-solid"
-                                IsEnabled="{Binding !IsLoadingEnvironments}"/>
+                        <Border Grid.Column="1" Height="2" Background="{StaticResource SuccessBorder}" Margin="12,0"/>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+                            <Border Width="24" Height="24" CornerRadius="999" Background="{StaticResource SuccessBg}"><Path Classes="icon" Data="{StaticResource IconCheckSmall}" Width="13" Height="13" Stroke="{StaticResource SuccessFg}"/></Border>
+                            <TextBlock Text="Solution exportée" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TextStrong}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <Border Grid.Column="3" Height="2" Background="{StaticResource SuccessBorder}" Margin="12,0"/>
+                        <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="8">
+                            <Border Width="24" Height="24" CornerRadius="999" Background="{StaticResource SuccessBg}"><Path Classes="icon" Data="{StaticResource IconCheckSmall}" Width="13" Height="13" Stroke="{StaticResource SuccessFg}"/></Border>
+                            <TextBlock Text="Environnement cible" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource TextStrong}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <Border Grid.Column="5" Height="2" Background="{StaticResource BorderSoft}" Margin="12,0"/>
+                        <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="8">
+                            <Border Width="24" Height="24" CornerRadius="999" Background="{StaticResource Surface3}"><TextBlock Text="4" FontSize="11" FontWeight="Bold" Foreground="{StaticResource Text3}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                            <TextBlock Text="Connexions mappées" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource Text3}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <Border Grid.Column="7" Height="2" Background="{StaticResource BorderSoft}" Margin="12,0"/>
+                        <StackPanel Grid.Column="8" Orientation="Horizontal" Spacing="8">
+                            <Border Width="24" Height="24" CornerRadius="999" Background="{StaticResource Surface3}"><TextBlock Text="5" FontSize="11" FontWeight="Bold" Foreground="{StaticResource Text3}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                            <TextBlock Text="Migration" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource Text3}" VerticalAlignment="Center"/>
+                        </StackPanel>
                     </Grid>
-                    <ComboBox ItemsSource="{Binding Environments}"
-                              SelectedItem="{Binding SelectedEnvironment}"
-                              HorizontalAlignment="Stretch"
-                              PlaceholderText="Sélectionnez un environnement">
-                        <ComboBox.ItemTemplate>
-                            <DataTemplate x:DataType="pp:PowerPlatformEnvironment">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"/>
-                                    <TextBlock Text="{Binding Region}" Foreground="{StaticResource TextMuted}" FontSize="12"/>
-                                    <Border Classes="pill brand" IsVisible="{Binding IsDefault}">
-                                        <TextBlock Text="défaut" FontSize="10" FontWeight="SemiBold"
-                                                   Foreground="{StaticResource TopbarActiveText}"/>
-                                    </Border>
-                                </StackPanel>
-                            </DataTemplate>
-                        </ComboBox.ItemTemplate>
-                    </ComboBox>
-                </StackPanel>
-            </Border>
+                </Border>
 
-            <!-- Step 2 — Solutions list -->
-            <Border Classes="card" IsVisible="{Binding SelectedEnvironment, Converter={x:Static ObjectConverters.IsNotNull}}">
-                <StackPanel Spacing="12">
-                    <StackPanel Spacing="2">
-                        <TextBlock Text="2. Solutions" Classes="h3"/>
-                        <TextBlock Classes="faint" Text="Sélectionnez une solution non-managée à exporter pour analyse."/>
+                <!-- 1. environnement source -->
+                <Border Classes="card" Margin="0,0,0,16">
+                    <StackPanel>
+                        <Border Classes="card-head">
+                            <Grid ColumnDefinitions="Auto,*,Auto">
+                                <Border Grid.Column="0" Classes="numbadge"><TextBlock Text="1"/></Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Classes="h3" Text="Environnement source"/>
+                                    <TextBlock Classes="muted" FontSize="12" Text="Premier appel = popup MSAL pour se connecter. Le token est mis en cache pour la session."/>
+                                </StackPanel>
+                                <Button Grid.Column="2" Classes="primary btn-sm" Command="{Binding LoadEnvironmentsCommand}" IsEnabled="{Binding !IsLoadingEnvironments}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6"><Path Classes="icon" Data="{StaticResource IconRefresh}" Width="14" Height="14" Stroke="White"/><TextBlock Text="Charger"/></StackPanel>
+                                </Button>
+                            </Grid>
+                        </Border>
+                        <Border Padding="20">
+                            <ComboBox ItemsSource="{Binding Environments}" SelectedItem="{Binding SelectedEnvironment}" HorizontalAlignment="Stretch" PlaceholderText="Sélectionnez un environnement">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="pp:PowerPlatformEnvironment">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"/>
+                                            <TextBlock Text="{Binding Region}" Foreground="{StaticResource TextMuted}" FontSize="12"/>
+                                            <Border Classes="pill accent" IsVisible="{Binding IsDefault}"><TextBlock Text="défaut" FontSize="10" FontWeight="SemiBold"/></Border>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </Border>
                     </StackPanel>
-                    <ComboBox ItemsSource="{Binding Solutions}"
-                              SelectedItem="{Binding SelectedSolution}"
-                              HorizontalAlignment="Stretch"
-                              PlaceholderText="Sélectionnez une solution"
-                              IsEnabled="{Binding !IsLoadingSolutions}">
-                        <ComboBox.ItemTemplate>
-                            <DataTemplate x:DataType="pp:PowerPlatformSolution">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <TextBlock Text="{Binding FriendlyName}" FontWeight="SemiBold"/>
-                                    <TextBlock Text="{Binding Version}" Foreground="{StaticResource TextMuted}" FontSize="12"/>
-                                    <Border Classes="pill warn" IsVisible="{Binding IsManaged}">
-                                        <TextBlock Text="managed" FontSize="10" FontWeight="SemiBold"
-                                                   Foreground="{StaticResource WarnFg}"/>
-                                    </Border>
-                                </StackPanel>
-                            </DataTemplate>
-                        </ComboBox.ItemTemplate>
-                    </ComboBox>
-                    <CheckBox Content="Exporter en managed (scellé)" IsChecked="{Binding ImportAsManaged}"
-                              ToolTip.Tip="COCHÉ : produit une solution managed (non éditable côté target, upgradable). DÉCOCHÉ : unmanaged (le target env peut continuer à éditer). Choix posé à l'export, l'import en hérite."/>
-                    <Button Content="Exporter et analyser"
-                            Command="{Binding ExportAndScanCommand}"
-                            Classes="primary"
-                            IsEnabled="{Binding !IsExporting}"
-                            HorizontalAlignment="Left"/>
-                </StackPanel>
-            </Border>
+                </Border>
 
-            <!-- Step 3 — Pick target environment (BEFORE env vars + conn refs).
-                 Moved up here from the old "Import" card because both the
-                 connection-reference picker and (Phase D) env-var auto-fill
-                 depend on knowing which env to query. Only visible once a
-                 solution has been exported. -->
-            <Border Classes="card" IsVisible="{Binding HasExportedSolution}">
-                <StackPanel Spacing="12">
-                    <StackPanel Spacing="2">
-                        <TextBlock Text="3. Environnement cible" Classes="h3"/>
-                        <TextBlock Classes="faint"
-                                   Text="L'env. cible doit être choisi avant la cartographie : les connexions du target env servent à remplir les conn refs, et (à terme) les listes/sites SP cibles."/>
+                <!-- 2. solution -->
+                <Border Classes="card" Margin="0,0,0,16" IsVisible="{Binding SelectedEnvironment, Converter={x:Static ObjectConverters.IsNotNull}}">
+                    <StackPanel>
+                        <Border Classes="card-head">
+                            <Grid ColumnDefinitions="Auto,*">
+                                <Border Grid.Column="0" Classes="numbadge"><TextBlock Text="2"/></Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Classes="h3" Text="Solution à exporter"/>
+                                    <TextBlock Classes="muted" FontSize="12" Text="Sélectionnez une solution non-managée à exporter pour analyse."/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                        <StackPanel Margin="20" Spacing="14">
+                            <ComboBox ItemsSource="{Binding Solutions}" SelectedItem="{Binding SelectedSolution}" HorizontalAlignment="Stretch" PlaceholderText="Sélectionnez une solution" IsEnabled="{Binding !IsLoadingSolutions}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="pp:PowerPlatformSolution">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <TextBlock Text="{Binding FriendlyName}" FontWeight="SemiBold"/>
+                                            <TextBlock Text="{Binding Version}" Foreground="{StaticResource TextMuted}" FontSize="12"/>
+                                            <Border Classes="pill warn" IsVisible="{Binding IsManaged}"><TextBlock Text="managed" FontSize="10" FontWeight="SemiBold"/></Border>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                            <Grid ColumnDefinitions="Auto,*,Auto">
+                                <CheckBox Grid.Column="0" Content="Exporter en managed (scellé)" IsChecked="{Binding ImportAsManaged}"
+                                          ToolTip.Tip="COCHÉ : produit une solution managed. DÉCOCHÉ : unmanaged."/>
+                                <Button Grid.Column="2" Classes="primary" Command="{Binding ExportAndScanCommand}" IsEnabled="{Binding !IsExporting}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8"><Path Classes="icon" Data="{StaticResource IconDownload}" Width="15" Height="15" Stroke="White"/><TextBlock Text="Exporter et analyser"/></StackPanel>
+                                </Button>
+                            </Grid>
+                        </StackPanel>
                     </StackPanel>
-                    <ComboBox ItemsSource="{Binding Environments}"
-                              SelectedItem="{Binding TargetEnvironment}"
-                              HorizontalAlignment="Stretch"
-                              PlaceholderText="Sélectionnez l'environnement cible">
-                        <ComboBox.ItemTemplate>
-                            <DataTemplate x:DataType="pp:PowerPlatformEnvironment">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"/>
-                                    <TextBlock Text="{Binding Region}" Foreground="{StaticResource TextMuted}" FontSize="12"/>
-                                </StackPanel>
-                            </DataTemplate>
-                        </ComboBox.ItemTemplate>
-                    </ComboBox>
-                </StackPanel>
-            </Border>
+                </Border>
 
-            <!-- Optional: clone the source SP site into the target tenant
-                 BEFORE the solution import. Without this step the user has
-                 to set up the SP migration separately; with it, LINKK
-                 orchestrates the SP copy → Power Platform import in one
-                 narrative. POC stub for now — the button just points the
-                 user to the Migration tab. Phase E will inline it. -->
-            <Border Classes="card" IsVisible="{Binding HasExportedSolution}">
-                <StackPanel Spacing="12">
-                    <StackPanel Spacing="2">
-                        <TextBlock Text="3b. Cloner le site SharePoint (LINKK)" Classes="h3"/>
-                        <TextBlock Classes="faint"
-                                   Text="Optionnel. Copie le site source SP (structure + listes + items) vers le tenant cible via la pipeline LINKK avant d'importer la solution. À utiliser quand le site cible n'existe pas encore ou doit être un clone 1:1 du source."/>
-                    </StackPanel>
-                    <Button Content="Ouvrir l'onglet Migration LINKK" Classes="ghost"
-                            Command="{Binding OpenSiteMigrationCommand}"
-                            HorizontalAlignment="Left"
-                            ToolTip.Tip="POC : redirige vers le wizard de migration SharePoint existant. L'intégration full-auto (déclencher la copie en un clic depuis ici, ré-injecter l'URL clonée dans les env vars Site) arrive ensuite."/>
-                </StackPanel>
-            </Border>
-
-            <!-- Step 3a — Environment variables, grouped by category (Sites, Lists, Text, …)
-                 Render one card per category with a header + hint. Within a
-                 card, rows share the same 4-column layout (variable name +
-                 type pill + source value + target value). Dependency hints
-                 surface "édite le site parent d'abord" so the user doesn't
-                 chase tail-of-graph fixes. -->
-            <ItemsControl ItemsSource="{Binding EnvironmentVariableGroups}"
-                          IsVisible="{Binding EnvironmentVariableGroups.Count, Converter={x:Static v:CountToBoolConverter.IsNonZero}}">
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <StackPanel Spacing="16"/>
-                    </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:EnvVarGroupViewModel">
-                        <Border Classes="card">
-                            <StackPanel Spacing="10">
-                                <StackPanel Spacing="2">
-                                    <StackPanel Orientation="Horizontal" Spacing="10">
-                                        <TextBlock Text="{Binding Label}" Classes="h3"/>
-                                        <Border Classes="pill brand" VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding Items.Count}" FontSize="10" FontWeight="SemiBold"
-                                                       Foreground="{StaticResource TopbarActiveText}"/>
-                                        </Border>
-                                    </StackPanel>
-                                    <TextBlock Text="{Binding Hint}" Classes="faint"
-                                               IsVisible="{Binding Hint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                <!-- 3. environnement cible -->
+                <Border Classes="card" Margin="0,0,0,16" IsVisible="{Binding HasExportedSolution}">
+                    <StackPanel>
+                        <Border Classes="card-head">
+                            <Grid ColumnDefinitions="Auto,*">
+                                <Border Grid.Column="0" Classes="numbadge"><TextBlock Text="3"/></Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Classes="h3" Text="Environnement cible"/>
+                                    <TextBlock Classes="muted" FontSize="12" Text="À choisir avant la cartographie : ses connexions remplissent les connection refs et les sites/listes cibles."/>
                                 </StackPanel>
-                                <Grid ColumnDefinitions="2*,140,2*,2*">
-                                    <TextBlock Grid.Column="0" Text="Variable" Classes="label"/>
-                                    <TextBlock Grid.Column="1" Text="Sous-type" Classes="label" Margin="6,0,0,0"/>
-                                    <TextBlock Grid.Column="2" Text="Valeur source" Classes="label" Margin="6,0,0,0"/>
-                                    <TextBlock Grid.Column="3" Text="Valeur cible" Classes="label" Margin="6,0,0,0"/>
+                            </Grid>
+                        </Border>
+                        <StackPanel Margin="20" Spacing="14">
+                            <ComboBox ItemsSource="{Binding Environments}" SelectedItem="{Binding TargetEnvironment}" HorizontalAlignment="Stretch" PlaceholderText="Sélectionnez l'environnement cible">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="pp:PowerPlatformEnvironment">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"/>
+                                            <TextBlock Text="{Binding Region}" Foreground="{StaticResource TextMuted}" FontSize="12"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                            <Border Background="{StaticResource Surface2}" BorderBrush="{StaticResource BorderSoft}" BorderThickness="1" CornerRadius="9" Padding="14,12">
+                                <Grid ColumnDefinitions="Auto,*,Auto">
+                                    <Path Grid.Column="0" Classes="icon" Data="{StaticResource IconInfo}" Width="16" Height="16" Stroke="{StaticResource Text3}" Margin="0,0,10,0"/>
+                                    <TextBlock Grid.Column="1" Classes="muted" FontSize="12.5" VerticalAlignment="Center" TextWrapping="Wrap" Text="Le site cible n'existe pas encore ? Clonez d'abord le site SharePoint via le pipeline LINKK."/>
+                                    <Button Grid.Column="2" Classes="ghost btn-sm" Command="{Binding OpenSiteMigrationCommand}">
+                                        <StackPanel Orientation="Horizontal" Spacing="6"><Path Classes="icon" Data="{StaticResource IconDatabase}" Width="14" Height="14"/><TextBlock Text="Cloner le site"/></StackPanel>
+                                    </Button>
                                 </Grid>
-                                <Border Height="1" Background="{StaticResource BorderSoft}"/>
-                                <ItemsControl ItemsSource="{Binding Items}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate x:DataType="vm:EnvVariableMappingViewModel">
-                                            <Grid ColumnDefinitions="2*,140,2*,2*" Margin="0,4">
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- env var groups -->
+                <ItemsControl ItemsSource="{Binding EnvironmentVariableGroups}" Margin="0,0,0,16"
+                              IsVisible="{Binding EnvironmentVariableGroups.Count, Converter={x:Static v:CountToBoolConverter.IsNonZero}}">
+                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="16"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:EnvVarGroupViewModel">
+                            <Border Classes="card">
+                                <StackPanel>
+                                    <Border Classes="card-head">
+                                        <Grid ColumnDefinitions="Auto,*,Auto">
+                                            <Border Grid.Column="0" Width="26" Height="26" CornerRadius="7" Background="{StaticResource AccentSoft}" Margin="0,0,12,0"><Path Classes="icon" Data="{StaticResource IconLayers}" Width="15" Height="15" Stroke="{StaticResource Accent}"/></Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Label}" Classes="h3"/>
+                                                <TextBlock Text="{Binding Hint}" Classes="muted" FontSize="12" IsVisible="{Binding Hint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                                            </StackPanel>
+                                            <Border Grid.Column="2" Classes="pill"><TextBlock Text="{Binding Items.Count, StringFormat='{}{0} variables'}"/></Border>
+                                        </Grid>
+                                    </Border>
+                                    <StackPanel Margin="20,14,20,16">
+                                        <Grid ColumnDefinitions="2*,140,2*,2*" Margin="0,0,0,8">
+                                            <TextBlock Grid.Column="0" Text="VARIABLE" Classes="eyebrow"/>
+                                            <TextBlock Grid.Column="1" Text="SOUS-TYPE" Classes="eyebrow" Margin="6,0,0,0"/>
+                                            <TextBlock Grid.Column="2" Text="VALEUR SOURCE" Classes="eyebrow" Margin="6,0,0,0"/>
+                                            <TextBlock Grid.Column="3" Text="VALEUR CIBLE" Classes="eyebrow" Margin="6,0,0,0"/>
+                                        </Grid>
+                                        <ItemsControl ItemsSource="{Binding Items}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:EnvVariableMappingViewModel">
+                                                    <Border BorderBrush="{StaticResource BorderSofter}" BorderThickness="0,0,0,1" Padding="0,10">
+                                                        <Grid ColumnDefinitions="2*,140,2*,2*">
+                                                            <StackPanel Grid.Column="0" Spacing="2">
+                                                                <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextStrong}" TextTrimming="CharacterEllipsis"/>
+                                                                <TextBlock Text="{Binding SchemaName}" Foreground="{StaticResource TextMuted}" FontSize="11" FontFamily="{StaticResource MonoFont}"/>
+                                                                <TextBlock Text="{Binding ParentSchemaName, StringFormat='↳ dépend de : {0}'}" Foreground="{StaticResource AccentText}" FontSize="10" IsVisible="{Binding HasParent}" TextTrimming="CharacterEllipsis" FontFamily="{StaticResource MonoFont}" ToolTip.Tip="{Binding ParentSchemaName}"/>
+                                                            </StackPanel>
+                                                            <Border Grid.Column="1" Classes="pill accent" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,0,0,0"><TextBlock Text="{Binding SubtypeLabel}" FontSize="10" FontWeight="SemiBold"/></Border>
+                                                            <SelectableTextBlock Grid.Column="2" Text="{Binding SourceValue}" Margin="6,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource TextMuted}" FontSize="11" FontFamily="{StaticResource MonoFont}" TextWrapping="Wrap" ToolTip.Tip="{Binding SourceValue}"/>
+                                                            <Grid Grid.Column="3" Margin="6,0,0,0">
+                                                                <ComboBox ItemsSource="{Binding AvailableLists}" SelectedItem="{Binding SelectedList}" IsVisible="{Binding ShowListPicker}" HorizontalAlignment="Stretch" PlaceholderText="Sélectionnez une liste" IsEnabled="{Binding !IsLoadingLists}">
+                                                                    <ComboBox.ItemTemplate>
+                                                                        <DataTemplate x:DataType="pp:SharePointListSummary">
+                                                                            <StackPanel Orientation="Horizontal" Spacing="6"><TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"/><TextBlock Text="{Binding WebTemplate}" Foreground="{StaticResource TextMuted}" FontSize="10"/></StackPanel>
+                                                                        </DataTemplate>
+                                                                    </ComboBox.ItemTemplate>
+                                                                </ComboBox>
+                                                                <TextBox Text="{Binding TargetValue}" IsVisible="{Binding !ShowListPicker}" FontSize="11" VerticalAlignment="Center" AcceptsReturn="False" Watermark="(laisser vide = garder la cible)"/>
+                                                                <ProgressBar IsIndeterminate="True" Height="2" VerticalAlignment="Bottom" IsVisible="{Binding IsLoadingLists}"/>
+                                                            </Grid>
+                                                        </Grid>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <!-- 4. connection references -->
+                <Border Classes="card" Margin="0,0,0,16" IsVisible="{Binding ConnectionReferences.Count, Converter={x:Static v:CountToBoolConverter.IsNonZero}}">
+                    <StackPanel>
+                        <Border Classes="card-head">
+                            <Grid ColumnDefinitions="Auto,*,Auto">
+                                <Border Grid.Column="0" Classes="numbadge"><TextBlock Text="4"/></Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Classes="h3" Text="Connection references"/>
+                                    <TextBlock Classes="muted" FontSize="12" Text="Pour chaque ref, choisissez la connexion correspondante dans l'env. cible. « Créer » ouvre Power Apps (consentement OAuth obligatoire)."/>
+                                </StackPanel>
+                                <Button Grid.Column="2" Classes="ghost btn-sm" Command="{Binding RefreshConnectionsCommand}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6"><Path Classes="icon" Data="{StaticResource IconRefresh}" Width="14" Height="14"/><TextBlock Text="Rafraîchir"/></StackPanel>
+                                </Button>
+                            </Grid>
+                        </Border>
+                        <StackPanel Margin="20,14,20,16">
+                            <Grid ColumnDefinitions="*,160,*,Auto" Margin="0,0,0,8">
+                                <TextBlock Grid.Column="0" Text="RÉFÉRENCE (SOLUTION)" Classes="eyebrow"/>
+                                <TextBlock Grid.Column="1" Text="CONNECTEUR" Classes="eyebrow" Margin="6,0,0,0"/>
+                                <TextBlock Grid.Column="2" Text="CONNEXION CIBLE" Classes="eyebrow" Margin="6,0,0,0"/>
+                            </Grid>
+                            <ItemsControl ItemsSource="{Binding ConnectionReferences}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:ConnectionRefViewModel">
+                                        <Border BorderBrush="{StaticResource BorderSofter}" BorderThickness="0,0,0,1" Padding="0,10">
+                                            <Grid ColumnDefinitions="*,160,*,Auto">
                                                 <StackPanel Grid.Column="0" Spacing="2">
-                                                    <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="13"
-                                                               TextTrimming="CharacterEllipsis"/>
-                                                    <TextBlock Text="{Binding SchemaName}" Foreground="{StaticResource TextMuted}" FontSize="11"
-                                                               FontFamily="Cascadia Mono, Consolas, monospace"/>
-                                                    <TextBlock Text="{Binding ParentSchemaName, StringFormat='↳ dépend de : {0}'}"
-                                                               Foreground="{StaticResource TopbarActiveText}" FontSize="10"
-                                                               IsVisible="{Binding HasParent}"
-                                                               TextTrimming="CharacterEllipsis"
-                                                               FontFamily="Cascadia Mono, Consolas, monospace"
-                                                               ToolTip.Tip="{Binding ParentSchemaName}"/>
+                                                    <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextStrong}" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock Text="{Binding LogicalName}" Foreground="{StaticResource TextMuted}" FontSize="11" FontFamily="{StaticResource MonoFont}" TextTrimming="CharacterEllipsis"/>
                                                 </StackPanel>
-                                                <Border Grid.Column="1" Classes="pill brand" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,0,0,0">
-                                                    <TextBlock Text="{Binding SubtypeLabel}" FontSize="10" FontWeight="SemiBold"
-                                                               Foreground="{StaticResource TopbarActiveText}"/>
-                                                </Border>
-                                                <SelectableTextBlock Grid.Column="2" Text="{Binding SourceValue}"
-                                                                     Margin="6,0,0,0" VerticalAlignment="Center"
-                                                                     Foreground="{StaticResource TextMuted}" FontSize="11"
-                                                                     TextWrapping="Wrap"
-                                                                     ToolTip.Tip="{Binding SourceValue}"/>
-                                                <Grid Grid.Column="3" Margin="6,0,0,0">
-                                                    <!-- List picker: visible when this row is a List
-                                                         whose parent Site has had a URL filled in
-                                                         and Graph returned available lists. Selecting
-                                                         a list overwrites TargetValue with the canonical
-                                                         {siteUrl, listId} JSON envelope. -->
-                                                    <ComboBox ItemsSource="{Binding AvailableLists}"
-                                                              SelectedItem="{Binding SelectedList}"
-                                                              IsVisible="{Binding ShowListPicker}"
-                                                              HorizontalAlignment="Stretch"
-                                                              PlaceholderText="Sélectionnez une liste"
-                                                              IsEnabled="{Binding !IsLoadingLists}">
+                                                <Border Grid.Column="1" Classes="pill teal" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,0,0,0"><TextBlock Text="{Binding ConnectorLabel}" FontSize="10" FontWeight="SemiBold"/></Border>
+                                                <Grid Grid.Column="2" Margin="6,0,0,0">
+                                                    <ComboBox ItemsSource="{Binding AvailableConnections}" SelectedItem="{Binding SelectedConnection}" HorizontalAlignment="Stretch" PlaceholderText="Sélectionnez une connexion" IsEnabled="{Binding !IsLoadingConnections}">
                                                         <ComboBox.ItemTemplate>
-                                                            <DataTemplate x:DataType="pp:SharePointListSummary">
-                                                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                                                    <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"/>
-                                                                    <TextBlock Text="{Binding WebTemplate}"
-                                                                               Foreground="{StaticResource TextMuted}" FontSize="10"/>
-                                                                </StackPanel>
+                                                            <DataTemplate x:DataType="pp:PowerPlatformConnection">
+                                                                <StackPanel Orientation="Horizontal" Spacing="8"><TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"/><TextBlock Text="{Binding Status}" Foreground="{StaticResource TextMuted}" FontSize="11"/></StackPanel>
                                                             </DataTemplate>
                                                         </ComboBox.ItemTemplate>
                                                     </ComboBox>
-                                                    <!-- Free-text fallback otherwise. Still useful for
-                                                         Site rows (where the user pastes a URL that
-                                                         triggers the cascade) and for non-SP types. -->
-                                                    <TextBox Text="{Binding TargetValue}"
-                                                             IsVisible="{Binding !ShowListPicker}"
-                                                             FontSize="11" VerticalAlignment="Center"
-                                                             AcceptsReturn="False"
-                                                             Watermark="(laisser vide pour ne pas écraser la valeur target)"/>
-                                                    <ProgressBar IsIndeterminate="True" Height="2"
-                                                                 VerticalAlignment="Bottom"
-                                                                 IsVisible="{Binding IsLoadingLists}"/>
+                                                    <ProgressBar IsIndeterminate="True" Height="2" VerticalAlignment="Bottom" IsVisible="{Binding IsLoadingConnections}"/>
                                                 </Grid>
+                                                <Button Grid.Column="3" Content="Créer…" Classes="link" Margin="8,0,0,0" Command="{Binding CreateConnectionCommand}" IsVisible="{Binding CanCreate}"/>
                                             </Grid>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- 5. launch -->
+                <Border Classes="card card-pad" Margin="0,0,0,16" IsVisible="{Binding HasExportedSolution}"
+                        Background="{StaticResource Surface2}">
+                    <StackPanel Spacing="14">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Path Classes="icon" Data="{StaticResource IconRocket}" Width="17" Height="17" Stroke="{StaticResource Accent}"/>
+                                    <TextBlock Text="Lancer la migration de la solution" FontSize="14" FontWeight="Bold" Foreground="{StaticResource TextStrong}"/>
+                                </StackPanel>
+                                <TextBlock Classes="muted" FontSize="12.5" Margin="0,4,0,0" Text="Import asynchrone dans l'environnement cible, avec bindings de connection refs + valeurs d'env vars."/>
+                            </StackPanel>
+                            <Button Grid.Column="1" Classes="primary btn-lg" Command="{Binding ImportToTargetCommand}" IsEnabled="{Binding !IsImporting}">
+                                <StackPanel Orientation="Horizontal" Spacing="8"><Path Classes="icon" Data="{StaticResource IconPlay}" Width="15" Height="15" Stroke="White" Fill="White"/><TextBlock Text="Migrer la solution"/></StackPanel>
+                            </Button>
+                        </Grid>
+                        <ProgressBar Minimum="0" Maximum="100" Value="{Binding ImportProgress}" IsVisible="{Binding IsImporting}"/>
+                        <Border Background="{StaticResource DangerBg}" BorderBrush="{StaticResource DangerBorder}" BorderThickness="1" CornerRadius="9" Padding="14,10"
+                                IsVisible="{Binding ImportErrorDetail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="Détails de l'échec d'import" FontWeight="SemiBold" Foreground="{StaticResource DangerFg}" FontSize="13"/>
+                                <SelectableTextBlock Text="{Binding ImportErrorDetail}" FontFamily="{StaticResource MonoFont}" FontSize="11" TextWrapping="Wrap" Foreground="{StaticResource TextDefault}"/>
                             </StackPanel>
                         </Border>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-
-            <!-- Step 3b — Connection references with target picker -->
-            <Border Classes="card" IsVisible="{Binding ConnectionReferences.Count, Converter={x:Static v:CountToBoolConverter.IsNonZero}}">
-                <StackPanel Spacing="12">
-                    <Grid ColumnDefinitions="*,Auto">
-                        <StackPanel Grid.Column="0" Spacing="2">
-                            <TextBlock Text="4. Connection references" Classes="h3"/>
-                            <TextBlock Classes="faint"
-                                       Text="Pour chaque ref, choisissez la connexion correspondante dans l'env. cible. « Créer… » ouvre Power Apps (OAuth user consent obligatoire — pas d'API headless). Après création, cliquez « Rafraîchir »."/>
-                        </StackPanel>
-                        <Button Grid.Column="1" Content="Rafraîchir" Classes="ghost"
-                                Command="{Binding RefreshConnectionsCommand}"
-                                ToolTip.Tip="Recharge la liste des connexions du target env (utile après en avoir créé une dans Power Apps)."/>
-                    </Grid>
-                    <Grid ColumnDefinitions="*,160,*,Auto">
-                        <TextBlock Grid.Column="0" Text="Référence (solution)" Classes="label"/>
-                        <TextBlock Grid.Column="1" Text="Connecteur" Classes="label" Margin="6,0,0,0"/>
-                        <TextBlock Grid.Column="2" Text="Connexion cible" Classes="label" Margin="6,0,0,0"/>
-                        <TextBlock Grid.Column="3" Text="" Classes="label" Margin="6,0,0,0"/>
-                    </Grid>
-                    <Border Height="1" Background="{StaticResource BorderSoft}"/>
-                    <ItemsControl ItemsSource="{Binding ConnectionReferences}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="vm:ConnectionRefViewModel">
-                                <Grid ColumnDefinitions="*,160,*,Auto" Margin="0,4">
-                                    <StackPanel Grid.Column="0" Spacing="2">
-                                        <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="13"
-                                                   TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock Text="{Binding LogicalName}"
-                                                   Foreground="{StaticResource TextMuted}" FontSize="11"
-                                                   FontFamily="Cascadia Mono, Consolas, monospace"
-                                                   TextTrimming="CharacterEllipsis"/>
-                                    </StackPanel>
-                                    <Border Grid.Column="1" Classes="pill brand" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="6,0,0,0">
-                                        <TextBlock Text="{Binding ConnectorLabel}" FontSize="10" FontWeight="SemiBold"
-                                                   Foreground="{StaticResource TopbarActiveText}"/>
-                                    </Border>
-                                    <Grid Grid.Column="2" Margin="6,0,0,0">
-                                        <ComboBox ItemsSource="{Binding AvailableConnections}"
-                                                  SelectedItem="{Binding SelectedConnection}"
-                                                  HorizontalAlignment="Stretch"
-                                                  PlaceholderText="Sélectionnez une connexion"
-                                                  IsEnabled="{Binding !IsLoadingConnections}">
-                                            <ComboBox.ItemTemplate>
-                                                <DataTemplate x:DataType="pp:PowerPlatformConnection">
-                                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                                        <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"/>
-                                                        <TextBlock Text="{Binding Status}" Foreground="{StaticResource TextMuted}" FontSize="11"/>
-                                                    </StackPanel>
-                                                </DataTemplate>
-                                            </ComboBox.ItemTemplate>
-                                        </ComboBox>
-                                        <ProgressBar IsIndeterminate="True" Height="2" VerticalAlignment="Bottom"
-                                                     IsVisible="{Binding IsLoadingConnections}"/>
-                                    </Grid>
-                                    <Button Grid.Column="3" Content="Créer…" Classes="link" Margin="8,0,0,0"
-                                            Command="{Binding CreateConnectionCommand}"
-                                            IsVisible="{Binding CanCreate}"
-                                            ToolTip.Tip="Ouvre Power Apps pour créer une nouvelle connexion de ce type. Après création, clique sur Rafraîchir."/>
-                                </Grid>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </StackPanel>
-            </Border>
-
-            <!-- Step 5 — Migration action. Target env selection + managed
-                 toggle have moved up (step 3 + step 2 respectively) so this
-                 card is purely the trigger + progress + error surface. -->
-            <Border Classes="card" IsVisible="{Binding HasExportedSolution}">
-                <StackPanel Spacing="12">
-                    <StackPanel Spacing="2">
-                        <TextBlock Text="5. Lancer la migration" Classes="h3"/>
-                        <TextBlock Classes="faint"
-                                   Text="Lance l'import asynchrone dans l'env. cible avec les bindings de connection refs + valeurs d'env vars saisis ci-dessus."/>
                     </StackPanel>
+                </Border>
+
+                <!-- status footer -->
+                <Border Classes="surface" Padding="14">
                     <Grid ColumnDefinitions="Auto,*">
-                        <Button Grid.Column="0" Content="Migrer la solution"
-                                Command="{Binding ImportToTargetCommand}"
-                                Classes="primary"
-                                IsEnabled="{Binding !IsImporting}"
-                                HorizontalAlignment="Left"/>
-                        <ProgressBar Grid.Column="1" Minimum="0" Maximum="100"
-                                     Value="{Binding ImportProgress}"
-                                     IsVisible="{Binding IsImporting}"
-                                     VerticalAlignment="Center" Margin="14,0,0,0"/>
+                        <ProgressBar Grid.Column="0" Width="120" IsIndeterminate="True" VerticalAlignment="Center" Margin="0,0,14,0">
+                            <ProgressBar.IsVisible>
+                                <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                                    <Binding Path="IsLoadingEnvironments"/>
+                                    <Binding Path="IsLoadingSolutions"/>
+                                    <Binding Path="IsExporting"/>
+                                </MultiBinding>
+                            </ProgressBar.IsVisible>
+                        </ProgressBar>
+                        <TextBlock Grid.Column="1" Text="{Binding StatusText}" VerticalAlignment="Center" Foreground="{StaticResource TextDefault}" FontSize="13" TextWrapping="Wrap"/>
                     </Grid>
+                </Border>
 
-                    <!-- Import error detail. Populated from importjob.data XML
-                         when Dataverse marks the import as completed-with-errors.
-                         Selectable so the user can copy + paste it. -->
-                    <Border Background="{StaticResource DangerBg}" BorderBrush="#FECACA"
-                            BorderThickness="1" CornerRadius="6" Padding="14,10"
-                            IsVisible="{Binding ImportErrorDetail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                        <StackPanel Spacing="6">
-                            <TextBlock Text="Détails de l'échec d'import" FontWeight="SemiBold"
-                                       Foreground="{StaticResource DangerFg}" FontSize="13"/>
-                            <SelectableTextBlock Text="{Binding ImportErrorDetail}"
-                                                 FontFamily="Cascadia Mono, Consolas, monospace"
-                                                 FontSize="11" TextWrapping="Wrap"
-                                                 Foreground="{StaticResource TextDefault}"/>
-                            <TextBlock Classes="faint"
-                                       Text="XML complet du job dans le log (WRN). Causes fréquentes : connection ref orpheline → créer la connexion manuellement dans Power Apps puis ré-importer."/>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-            </Border>
-
-            <!-- Status footer -->
-            <Border Classes="surface" Padding="14">
-                <Grid ColumnDefinitions="Auto,*">
-                    <ProgressBar Grid.Column="0" Width="120" IsIndeterminate="True"
-                                 VerticalAlignment="Center" Margin="0,0,14,0">
-                        <ProgressBar.IsVisible>
-                            <MultiBinding Converter="{x:Static BoolConverters.Or}">
-                                <Binding Path="IsLoadingEnvironments"/>
-                                <Binding Path="IsLoadingSolutions"/>
-                                <Binding Path="IsExporting"/>
-                            </MultiBinding>
-                        </ProgressBar.IsVisible>
-                    </ProgressBar>
-                    <TextBlock Grid.Column="1" Text="{Binding StatusText}" VerticalAlignment="Center"
-                               Foreground="{StaticResource TextDefault}" FontSize="13" TextWrapping="Wrap"/>
-                </Grid>
-            </Border>
-
-        </StackPanel>
+            </StackPanel>
+        </Border>
     </ScrollViewer>
 </UserControl>

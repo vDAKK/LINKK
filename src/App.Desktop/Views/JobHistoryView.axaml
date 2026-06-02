@@ -9,125 +9,68 @@
              x:DataType="vm:JobHistoryViewModel">
 
     <UserControl.Styles>
-        <!-- Per-row outcome pill: same colour vocabulary as the migration
-             outcome banner so the two screens read consistently. -->
-        <Style Selector="Border.outcome-success">
-            <Setter Property="Background" Value="{StaticResource SuccessBg}"/>
-            <Setter Property="BorderBrush" Value="#A7F3D0"/>
-        </Style>
-        <Style Selector="Border.outcome-success TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource SuccessFg}"/>
-        </Style>
-        <Style Selector="Border.outcome-partial">
-            <Setter Property="Background" Value="{StaticResource WarnBg}"/>
-            <Setter Property="BorderBrush" Value="#FCD34D"/>
-        </Style>
-        <Style Selector="Border.outcome-partial TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource WarnFg}"/>
-        </Style>
-        <Style Selector="Border.outcome-failure">
-            <Setter Property="Background" Value="{StaticResource DangerBg}"/>
-            <Setter Property="BorderBrush" Value="#FECACA"/>
-        </Style>
-        <Style Selector="Border.outcome-failure TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource DangerFg}"/>
-        </Style>
-        <Style Selector="Border.outcome-cancelled">
-            <Setter Property="Background" Value="{StaticResource NeutralBg}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource BorderStrong}"/>
-        </Style>
-        <Style Selector="Border.outcome-cancelled TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource NeutralFg}"/>
-        </Style>
-        <Style Selector="Border.outcome-running">
-            <Setter Property="Background" Value="{StaticResource BrandSubtle}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource BrandSubtleBorder}"/>
-        </Style>
-        <Style Selector="Border.outcome-running TextBlock">
-            <Setter Property="Foreground" Value="{StaticResource TopbarActiveText}"/>
-        </Style>
+        <Style Selector="Border.outcome-success TextBlock"><Setter Property="Foreground" Value="{StaticResource SuccessFg}"/></Style>
+        <Style Selector="Border.outcome-partial TextBlock"><Setter Property="Foreground" Value="{StaticResource WarnFg}"/></Style>
+        <Style Selector="Border.outcome-failure TextBlock"><Setter Property="Foreground" Value="{StaticResource DangerFg}"/></Style>
+        <Style Selector="Border.outcome-cancelled TextBlock"><Setter Property="Foreground" Value="{StaticResource NeutralFg}"/></Style>
+        <Style Selector="Border.outcome-running TextBlock"><Setter Property="Foreground" Value="{StaticResource AccentText}"/></Style>
+        <Style Selector="Border.histrow:pointerover"><Setter Property="Background" Value="{StaticResource Surface2}"/></Style>
     </UserControl.Styles>
 
-    <DockPanel Margin="48,40,48,40">
-        <StackPanel DockPanel.Dock="Top" Spacing="12" Margin="0,0,0,20">
-            <TextBlock Text="Historique des migrations" Classes="h1"/>
-            <TextBlock Text="{Binding Status}" Classes="muted"/>
+    <DockPanel Margin="34,30,34,40">
+        <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="0,0,0,18">
+            <TextBlock Text="Historique" Classes="page-title"/>
+            <TextBlock Classes="page-sub" MaxWidth="760"
+                       Text="Toutes les migrations exécutées. Filtrez, recherchez, ré-exécutez ou exportez le journal d'un run."/>
+            <TextBlock Text="{Binding Status}" Classes="muted" FontSize="12" Margin="0,2,0,0"/>
 
-            <!-- Filter bar: outcome pills + free-text search + refresh. The
-                 outcome pills are mutually exclusive — clicking one switches
-                 the active filter, clicking "Tous" shows everything. -->
-            <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto" Margin="0,8,0,0">
-                <Button Grid.Column="0" Content="Tous"
-                        Command="{Binding ShowAllCommand}"
-                        Classes="topnav"
-                        Classes.active="{Binding IsAllSelected}"/>
-                <Button Grid.Column="1" Content="Réussis"
-                        Command="{Binding ShowSuccessCommand}"
-                        Classes="topnav"
-                        Classes.active="{Binding IsSuccessSelected}"/>
-                <Button Grid.Column="2" Content="Partiels"
-                        Command="{Binding ShowPartialCommand}"
-                        Classes="topnav"
-                        Classes.active="{Binding IsPartialSelected}"/>
-                <Button Grid.Column="3" Content="Échecs"
-                        Command="{Binding ShowFailureCommand}"
-                        Classes="topnav"
-                        Classes.active="{Binding IsFailureSelected}"/>
-                <TextBox Grid.Column="4" Text="{Binding FilterText}"
-                         Watermark="Rechercher par nom, source ou cible…"
-                         Margin="20,0,12,0" MaxWidth="380" HorizontalAlignment="Stretch"/>
-                <Button Grid.Column="5" Content="Rafraîchir"
-                        Command="{Binding RefreshCommand}"
-                        IsEnabled="{Binding !IsLoading}"
-                        Classes="primary-solid"
-                        Margin="0,0,8,0"/>
-                <ProgressBar Grid.Column="6" IsIndeterminate="True" Width="120"
-                             IsVisible="{Binding IsLoading}" VerticalAlignment="Center"/>
+            <!-- filter segmented + search + refresh -->
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto" Margin="0,8,0,0">
+                <Border Grid.Column="0" Classes="segmented" HorizontalAlignment="Left">
+                    <StackPanel Orientation="Horizontal" Spacing="2">
+                        <Button Classes="seg" Classes.active="{Binding IsAllSelected}" Command="{Binding ShowAllCommand}" Content="Tout"/>
+                        <Button Classes="seg" Classes.active="{Binding IsSuccessSelected}" Command="{Binding ShowSuccessCommand}" Content="Réussis"/>
+                        <Button Classes="seg" Classes.active="{Binding IsPartialSelected}" Command="{Binding ShowPartialCommand}" Content="Avertis."/>
+                        <Button Classes="seg" Classes.active="{Binding IsFailureSelected}" Command="{Binding ShowFailureCommand}" Content="Échecs"/>
+                    </StackPanel>
+                </Border>
+                <TextBox Grid.Column="1" Text="{Binding FilterText}" Watermark="Rechercher par nom, source ou cible…"
+                         Margin="16,0,12,0" MaxWidth="360" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                <Button Grid.Column="2" Command="{Binding RefreshCommand}" IsEnabled="{Binding !IsLoading}" Classes="ghost btn-sm" Margin="0,0,8,0">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Path Classes="icon" Data="{StaticResource IconRefresh}" Width="14" Height="14"/>
+                        <TextBlock Text="Rafraîchir"/>
+                    </StackPanel>
+                </Button>
+                <ProgressBar Grid.Column="3" IsIndeterminate="True" Width="110" IsVisible="{Binding IsLoading}" VerticalAlignment="Center"/>
             </Grid>
         </StackPanel>
 
-        <Border Classes="card" Padding="0">
+        <Border Classes="card">
             <DockPanel>
-                <!-- Column headers. -->
-                <Grid DockPanel.Dock="Top" ColumnDefinitions="100,2*,2*,2*,140,90,80,80,Auto" Margin="20,16,20,12">
-                    <TextBlock Grid.Column="0" Text="État" Classes="label"/>
-                    <TextBlock Grid.Column="1" Text="Job" Classes="label"/>
-                    <TextBlock Grid.Column="2" Text="Source" Classes="label"/>
-                    <TextBlock Grid.Column="3" Text="Cible" Classes="label"/>
-                    <TextBlock Grid.Column="4" Text="Démarré" Classes="label"/>
-                    <TextBlock Grid.Column="5" Text="Durée" Classes="label"/>
-                    <TextBlock Grid.Column="6" Text="Listes" Classes="label" HorizontalAlignment="Right"/>
-                    <TextBlock Grid.Column="7" Text="Items" Classes="label" HorizontalAlignment="Right"/>
-                    <TextBlock Grid.Column="8" Text="Actions" Classes="label" Width="280"/>
+                <!-- column headers -->
+                <Grid DockPanel.Dock="Top" ColumnDefinitions="110,2*,2*,2*,130,90,70,70,Auto" Margin="20,12,20,10">
+                    <TextBlock Grid.Column="0" Text="ÉTAT" Classes="eyebrow"/>
+                    <TextBlock Grid.Column="1" Text="JOB" Classes="eyebrow"/>
+                    <TextBlock Grid.Column="2" Text="SOURCE" Classes="eyebrow"/>
+                    <TextBlock Grid.Column="3" Text="CIBLE" Classes="eyebrow"/>
+                    <TextBlock Grid.Column="4" Text="DÉMARRÉ" Classes="eyebrow"/>
+                    <TextBlock Grid.Column="5" Text="DURÉE" Classes="eyebrow"/>
+                    <TextBlock Grid.Column="6" Text="LISTES" Classes="eyebrow" HorizontalAlignment="Right"/>
+                    <TextBlock Grid.Column="7" Text="ITEMS" Classes="eyebrow" HorizontalAlignment="Right"/>
+                    <TextBlock Grid.Column="8" Text="ACTIONS" Classes="eyebrow" Width="280"/>
                 </Grid>
-                <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource BorderSoft}"/>
+                <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource BorderSofter}"/>
 
-                <!-- Empty state — no jobs match the current filter, OR the database
-                     is empty entirely. Different copy depending on which case it is
-                     (we know it's "no match" if the master list isn't empty). -->
+                <!-- empty state -->
                 <Border DockPanel.Dock="Top" Padding="48,40" IsVisible="{Binding Items.Count, Converter={x:Static v:CountToBoolConverter.IsZero}}">
                     <StackPanel Spacing="14" HorizontalAlignment="Center" MaxWidth="420">
-                        <Border Width="56" Height="56" CornerRadius="14"
-                                Background="{StaticResource BrandSubtle}"
-                                BorderBrush="{StaticResource BrandSubtleBorder}"
-                                BorderThickness="1"
-                                HorizontalAlignment="Center">
-                            <Path Data="M 12,8 L 12,12 L 15,15"
-                                  Stroke="{StaticResource TopbarActiveText}"
-                                  StrokeThickness="2"
-                                  StrokeLineCap="Round"
-                                  Width="28" Height="28"
-                                  Stretch="Uniform"
-                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <Border Width="56" Height="56" CornerRadius="14" Background="{StaticResource AccentSoft}" HorizontalAlignment="Center">
+                            <Path Classes="icon" Data="{StaticResource IconClock}" Width="28" Height="28" Stroke="{StaticResource Accent}"/>
                         </Border>
-                        <TextBlock Text="Aucun job à afficher"
-                                   FontSize="16" FontWeight="SemiBold"
-                                   Foreground="{StaticResource TextStrong}"
-                                   HorizontalAlignment="Center"/>
-                        <TextBlock Text="Lancez une migration depuis l'onglet Migration — l'historique se remplira automatiquement avec chaque exécution. Les jobs supprimés sont définitivement perdus, mais les rapports CSV restent dans LocalAppData/LINKK/reports."
-                                   FontSize="13" TextWrapping="Wrap"
-                                   Foreground="{StaticResource TextMuted}"
-                                   HorizontalAlignment="Center" TextAlignment="Center"/>
+                        <TextBlock Text="Aucun job à afficher" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource TextStrong}" HorizontalAlignment="Center"/>
+                        <TextBlock FontSize="13" TextWrapping="Wrap" Foreground="{StaticResource TextMuted}" HorizontalAlignment="Center" TextAlignment="Center"
+                                   Text="Lancez une migration depuis l'onglet Sites &amp; Listes — l'historique se remplit automatiquement. Les rapports CSV restent dans LocalAppData/LINKK/reports."/>
                     </StackPanel>
                 </Border>
 
@@ -135,10 +78,9 @@
                     <ItemsControl ItemsSource="{Binding Items}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:JobHistoryRowViewModel">
-                                <Border BorderThickness="0,0,0,1" BorderBrush="{StaticResource BorderSoft}" Padding="20,14">
+                                <Border Classes="histrow" BorderThickness="0,0,0,1" BorderBrush="{StaticResource BorderSofter}" Padding="20,13">
                                     <StackPanel Spacing="6">
-                                        <Grid ColumnDefinitions="100,2*,2*,2*,140,90,80,80,Auto">
-                                            <!-- Outcome pill, colour-coded. -->
+                                        <Grid ColumnDefinitions="110,2*,2*,2*,130,90,70,70,Auto">
                                             <Border Grid.Column="0" Classes="pill"
                                                     Classes.outcome-success="{Binding IsOutcomeSuccess}"
                                                     Classes.outcome-partial="{Binding IsOutcomePartial}"
@@ -148,61 +90,39 @@
                                                     HorizontalAlignment="Left">
                                                 <TextBlock Text="{Binding OutcomeLabel}" FontSize="11" FontWeight="SemiBold"/>
                                             </Border>
-
-                                            <TextBlock Grid.Column="1" Text="{Binding Name}" FontWeight="SemiBold" Classes="body"
-                                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                            <TextBlock Grid.Column="1" Text="{Binding Name}" FontWeight="SemiBold" FontSize="13.5"
+                                                       Foreground="{StaticResource TextStrong}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                                        ToolTip.Tip="{Binding JobId}"/>
-
-                                            <TextBlock Grid.Column="2" Text="{Binding SourceDomain}" Classes="muted"
-                                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                            <TextBlock Grid.Column="3" Text="{Binding TargetDomain}" Classes="muted"
-                                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                            <TextBlock Grid.Column="4" Text="{Binding CreatedAtRelative}" Classes="muted" VerticalAlignment="Center"
-                                                       ToolTip.Tip="{Binding CreatedAtTooltip}"/>
-                                            <TextBlock Grid.Column="5" Text="{Binding Duration}" Classes="muted" VerticalAlignment="Center"
-                                                       FontFamily="Cascadia Mono, Consolas, monospace" FontSize="12"/>
-                                            <TextBlock Grid.Column="6" Text="{Binding ListsCopied}" HorizontalAlignment="Right"
-                                                       Classes="body" VerticalAlignment="Center"/>
-                                            <TextBlock Grid.Column="7" Text="{Binding ItemsCopied}" HorizontalAlignment="Right"
-                                                       Classes="body" VerticalAlignment="Center"/>
-
-                                            <!-- Per-row actions: Rejouer (primary), Rapport (ghost, only if file exists), Supprimer. -->
+                                            <TextBlock Grid.Column="2" Text="{Binding SourceDomain}" Classes="muted" FontSize="12.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                            <TextBlock Grid.Column="3" Text="{Binding TargetDomain}" Classes="muted" FontSize="12.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                            <TextBlock Grid.Column="4" Text="{Binding CreatedAtRelative}" Classes="muted" FontSize="12" VerticalAlignment="Center" ToolTip.Tip="{Binding CreatedAtTooltip}"/>
+                                            <TextBlock Grid.Column="5" Text="{Binding Duration}" Foreground="{StaticResource Text3}" VerticalAlignment="Center" FontFamily="{StaticResource MonoFont}" FontSize="12"/>
+                                            <TextBlock Grid.Column="6" Text="{Binding ListsCopied}" HorizontalAlignment="Right" FontFamily="{StaticResource MonoFont}" FontSize="12.5" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center"/>
+                                            <TextBlock Grid.Column="7" Text="{Binding ItemsCopied}" HorizontalAlignment="Right" FontFamily="{StaticResource MonoFont}" FontSize="12.5" Foreground="{StaticResource TextMuted}" VerticalAlignment="Center"/>
                                             <StackPanel Grid.Column="8" Orientation="Horizontal" Spacing="6" Margin="12,0,0,0">
-                                                <Button Content="Rejouer"
-                                                        Command="{Binding ReplayCommand}"
-                                                        Classes="primary-solid"
-                                                        ToolTip.Tip="Pré-sélectionne les listes du job d'origine et applique les options enregistrées. Ouvre l'onglet Migration."/>
-                                                <Button Content="Rapport"
-                                                        Command="{Binding OpenReportCommand}"
-                                                        Classes="ghost"
-                                                        IsVisible="{Binding HasReport}"
-                                                        ToolTip.Tip="{Binding ReportPath}"/>
-                                                <!-- Two-step delete: first click arms (red filled "Confirmer ?"),
-                                                     second click within 4 s commits. Auto-reverts to "Supprimer"
-                                                     so a fat-fingered click can't lose data silently. -->
-                                                <Button Content="Supprimer"
-                                                        Command="{Binding DeleteCommand}"
-                                                        Classes="danger"
-                                                        IsVisible="{Binding !IsConfirmingDelete}"/>
-                                                <Button Content="Confirmer ?"
-                                                        Command="{Binding DeleteCommand}"
-                                                        Classes="primary-solid"
-                                                        Background="{StaticResource DangerFg}"
-                                                        IsVisible="{Binding IsConfirmingDelete}"
-                                                        ToolTip.Tip="Cliquez à nouveau pour supprimer définitivement"/>
+                                                <Button Command="{Binding ReplayCommand}" Classes="soft btn-sm"
+                                                        ToolTip.Tip="Pré-sélectionne les listes du job d'origine et applique les options enregistrées.">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <Path Classes="icon" Data="{StaticResource IconRefresh}" Width="13" Height="13" Stroke="{StaticResource AccentText}"/>
+                                                        <TextBlock Text="Rejouer"/>
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button Command="{Binding OpenReportCommand}" Classes="ghost btn-sm" IsVisible="{Binding HasReport}" ToolTip.Tip="{Binding ReportPath}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <Path Classes="icon" Data="{StaticResource IconDownload}" Width="13" Height="13"/>
+                                                        <TextBlock Text="Rapport"/>
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button Content="Supprimer" Command="{Binding DeleteCommand}" Classes="danger btn-sm" IsVisible="{Binding !IsConfirmingDelete}"/>
+                                                <Button Content="Confirmer ?" Command="{Binding DeleteCommand}" Classes="danger btn-sm"
+                                                        IsVisible="{Binding IsConfirmingDelete}" ToolTip.Tip="Cliquez à nouveau pour supprimer définitivement"/>
                                             </StackPanel>
                                         </Grid>
 
-                                        <!-- Failure-reason expand: when the job has a recorded failure
-                                             reason (FATAL or partial errors), render it inline below the row
-                                             so the user doesn't have to dig in the SQLite store. -->
-                                        <Border Classes="surface" Margin="100,4,0,0" Padding="12,8"
-                                                IsVisible="{Binding HasFailureReason}">
+                                        <Border Classes="surface" Margin="110,4,0,0" Padding="12,8" IsVisible="{Binding HasFailureReason}">
                                             <StackPanel Spacing="2">
-                                                <TextBlock Text="MOTIF" Classes="label"/>
-                                                <SelectableTextBlock Text="{Binding FailureReason}" TextWrapping="Wrap"
-                                                                     FontSize="12" Foreground="{StaticResource TextDefault}"
-                                                                     FontFamily="Cascadia Mono, Consolas, monospace"/>
+                                                <TextBlock Text="MOTIF" Classes="eyebrow"/>
+                                                <SelectableTextBlock Text="{Binding FailureReason}" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource TextDefault}" FontFamily="{StaticResource MonoFont}"/>
                                             </StackPanel>
                                         </Border>
                                     </StackPanel>

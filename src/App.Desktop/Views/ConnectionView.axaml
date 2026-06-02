@@ -1,202 +1,283 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:LINKK.Desktop.ViewModels"
-             xmlns:v="using:LINKK.Desktop.Views"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-             mc:Ignorable="d" d:DesignWidth="1280" d:DesignHeight="800"
+             mc:Ignorable="d" d:DesignWidth="1000" d:DesignHeight="900"
              x:Class="LINKK.Desktop.Views.ConnectionView"
              x:DataType="vm:ConnectionViewModel">
-
-    <Design.DataContext>
-        <vm:ConnectionViewModel/>
-    </Design.DataContext>
-
     <ScrollViewer>
-        <StackPanel Margin="48,40,48,40" Spacing="24" MaxWidth="1080" HorizontalAlignment="Stretch">
+        <Border Padding="34,30,34,80">
+            <StackPanel MaxWidth="1080">
 
-            <!-- Page header. Both the title and the helper text are
-                 left-aligned at the same x. Setting HorizontalAlignment="Left"
-                 on the helper is required because TextBlock with MaxWidth and
-                 the StackPanel default Stretch alignment otherwise center the
-                 text within the leftover space. -->
-            <StackPanel Spacing="6">
-                <TextBlock Text="Configuration des connexions" Classes="h1"/>
-                <TextBlock TextWrapping="Wrap" Classes="muted"
-                           MaxWidth="780" HorizontalAlignment="Left"
-                           Text="Indiquez l'URL des sites SharePoint Online source et cible. Un navigateur s'ouvre pour l'authentification Microsoft (auth déléguée via PnP Management Shell). Au premier login sur un nouveau tenant, un consentement administrateur peut être nécessaire."/>
-            </StackPanel>
-
-            <!-- Connection card. Two URL inputs side by side + a single CTA
-                 underneath when both connections are established. -->
-            <Border Classes="card">
-                <StackPanel Spacing="24">
-
-                    <Grid ColumnDefinitions="*,Auto,*">
-                        <!-- Source -->
-                        <StackPanel Grid.Column="0" Spacing="12">
-                            <Grid ColumnDefinitions="*,Auto">
-                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                    <Ellipse Classes="dot"
-                                             Classes.success="{Binding SourceConnected}"
-                                             Classes.muted="{Binding !SourceConnected}"/>
-                                    <TextBlock Text="SOURCE" Classes="label" VerticalAlignment="Center"/>
-                                </StackPanel>
-                                <TextBlock Grid.Column="1"
-                                           Text="{Binding SourceConnected, Converter={x:Static v:BoolToBrushConverter.LabelInstance}}"
-                                           FontSize="11" FontWeight="SemiBold"
-                                           Foreground="{Binding SourceConnected, Converter={x:Static v:BoolToBrushConverter.Instance}}"/>
-                            </Grid>
-                            <TextBox Watermark="https://contoso.sharepoint.com/sites/source"
-                                     Text="{Binding SourceSiteUrl}"
-                                     FontSize="14"/>
-                            <Border Classes="surface"
-                                    IsVisible="{Binding SourceStatus, Converter={x:Static v:BoolToBrushConverter.NotEmptyInstance}}">
-                                <TextBlock Text="{Binding SourceStatus}" TextWrapping="Wrap" FontSize="12"
-                                           Foreground="{Binding SourceConnected, Converter={x:Static v:BoolToBrushConverter.Instance}}"/>
-                            </Border>
-                            <Button Content="Connecter la source" Command="{Binding ConnectSourceCommand}"
-                                    IsEnabled="{Binding !SourceConnecting}"
-                                    Classes="primary-solid"
-                                    IsVisible="{Binding !SourceConnected}"
-                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
-                            <Button Content="Reconnecter" Command="{Binding ConnectSourceCommand}"
-                                    Classes="ghost"
-                                    IsVisible="{Binding SourceConnected}"
-                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
-                            <Button Content="Enregistrer l'application dans le tenant (admin)"
-                                    Command="{Binding RegisterSourceAppCommand}"
-                                    Classes="warning"
-                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                    IsVisible="{Binding SourceNeedsConsent}"/>
-                        </StackPanel>
-
-                        <!-- Vertical divider -->
-                        <Border Grid.Column="1" Width="1" Background="{StaticResource BorderSoft}" Margin="32,0"
-                                VerticalAlignment="Stretch"/>
-
-                        <!-- Target -->
-                        <StackPanel Grid.Column="2" Spacing="12">
-                            <Grid ColumnDefinitions="*,Auto">
-                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                    <Ellipse Classes="dot"
-                                             Classes.success="{Binding TargetConnected}"
-                                             Classes.muted="{Binding !TargetConnected}"/>
-                                    <TextBlock Text="CIBLE" Classes="label" VerticalAlignment="Center"/>
-                                </StackPanel>
-                                <TextBlock Grid.Column="1"
-                                           Text="{Binding TargetConnected, Converter={x:Static v:BoolToBrushConverter.LabelInstance}}"
-                                           FontSize="11" FontWeight="SemiBold"
-                                           Foreground="{Binding TargetConnected, Converter={x:Static v:BoolToBrushConverter.Instance}}"/>
-                            </Grid>
-                            <TextBox Watermark="https://contoso.sharepoint.com/sites/target"
-                                     Text="{Binding TargetSiteUrl}"
-                                     FontSize="14"/>
-                            <Border Classes="surface"
-                                    IsVisible="{Binding TargetStatus, Converter={x:Static v:BoolToBrushConverter.NotEmptyInstance}}">
-                                <TextBlock Text="{Binding TargetStatus}" TextWrapping="Wrap" FontSize="12"
-                                           Foreground="{Binding TargetConnected, Converter={x:Static v:BoolToBrushConverter.Instance}}"/>
-                            </Border>
-                            <Button Content="Connecter la cible" Command="{Binding ConnectTargetCommand}"
-                                    IsEnabled="{Binding !TargetConnecting}"
-                                    Classes="primary-solid"
-                                    IsVisible="{Binding !TargetConnected}"
-                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
-                            <Button Content="Reconnecter" Command="{Binding ConnectTargetCommand}"
-                                    Classes="ghost"
-                                    IsVisible="{Binding TargetConnected}"
-                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
-                            <Button Content="Enregistrer l'application dans le tenant (admin)"
-                                    Command="{Binding RegisterTargetAppCommand}"
-                                    Classes="warning"
-                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                    IsVisible="{Binding TargetNeedsConsent}"/>
-
-                            <!-- "Le site cible n'existe pas ? Créer-le ici."
-                                 Opens a modal that provisions a modern SP site
-                                 (Communication / Team-without-group) via the
-                                 REST SPSiteManager endpoint. After success the
-                                 target URL is auto-populated; user clicks
-                                 Connecter la cible to actually bind. -->
-                            <Border BorderBrush="{StaticResource BorderSoft}" BorderThickness="0,1,0,0"
-                                    Padding="0,12,0,0" Margin="0,4,0,0">
-                                <StackPanel Spacing="6">
-                                    <TextBlock Text="Le site cible n'existe pas encore ?" Classes="faint"/>
-                                    <Button Content="Créer un nouveau site SharePoint"
-                                            Command="{Binding CreateTargetSiteCommand}"
-                                            Classes="ghost"
-                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                            ToolTip.Tip="Provisionne un nouveau site moderne sur le tenant déjà authentifié (source ou cible). Une fois créé, son URL devient la cible — tu cliques ensuite Connecter pour la migration."/>
-                                </StackPanel>
-                            </Border>
-                        </StackPanel>
-                    </Grid>
-
-                    <!-- Continuation block: visible once both connections are
-                         established. The user finishes auth and continues to
-                         the Migration tab without touching the top navigation. -->
-                    <Border BorderBrush="{StaticResource BorderSoft}" BorderThickness="0,1,0,0" Padding="0,20,0,0"
-                            IsVisible="{Binding BothConnected}">
-                        <Grid ColumnDefinitions="*,Auto">
-                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                                <Ellipse Width="8" Height="8" Fill="{StaticResource SuccessFg}" VerticalAlignment="Center"/>
-                                <TextBlock Text="Les deux connexions sont établies."
-                                           FontSize="14" Foreground="{StaticResource TextDefault}"
-                                           VerticalAlignment="Center"/>
-                            </StackPanel>
-                            <Button Grid.Column="1"
-                                    Content="Continuer vers la migration"
-                                    Command="{Binding ContinueToMigrationCommand}"
-                                    Classes="primary-solid"/>
-                        </Grid>
-                    </Border>
+                <!-- page head -->
+                <StackPanel Margin="0,0,0,24" Spacing="6">
+                    <TextBlock Classes="page-title" Text="Connexions"/>
+                    <TextBlock Classes="page-sub" MaxWidth="760"
+                               Text="Indiquez les sites SharePoint Online source et cible. Un navigateur s'ouvre pour l'authentification Microsoft (auth déléguée via PnP). Au premier login sur un nouveau tenant, un consentement administrateur peut être nécessaire."/>
                 </StackPanel>
-            </Border>
 
-            <!-- Advanced (collapsed) — tenant ID / client ID overrides for
-                 consultants who need to switch app registrations. -->
-            <Expander Header="Options avancées (tenant ID, client ID, enregistrement de l'application)" Padding="20,8">
-                <Grid ColumnDefinitions="*,24,*" Margin="0,12,0,8">
-                    <StackPanel Grid.Column="0" Spacing="14">
-                        <TextBlock Text="SOURCE" Classes="label"/>
-                        <StackPanel Spacing="6">
-                            <TextBlock Text="Tenant ID" Classes="label"/>
-                            <TextBox Text="{Binding SourceTenantId}"/>
-                            <TextBlock Classes="faint" TextWrapping="Wrap"
-                                       Text="Conserver « common » pour que MSAL résolve le tenant depuis le compte utilisé."/>
+                <!-- source / target -->
+                <Grid ColumnDefinitions="*,*" Margin="0,0,0,16">
+
+                    <!-- SOURCE -->
+                    <Border Grid.Column="0" Classes="card" Margin="0,0,9,0" VerticalAlignment="Top" ClipToBounds="True">
+                        <StackPanel>
+                            <Border Classes="card-head" Background="{StaticResource Surface2}">
+                                <Grid ColumnDefinitions="Auto,*,Auto">
+                                    <Border Grid.Column="0" Width="30" Height="30" CornerRadius="9" Background="{StaticResource TealBg}" Margin="0,0,12,0">
+                                        <Path Classes="icon" Data="{StaticResource IconGlobe}" Width="17" Height="17" Stroke="{StaticResource TealFg}"/>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Classes="h3" Text="Source"/>
+                                        <TextBlock Classes="muted" FontSize="12" Text="{Binding SourceStatus}" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                    <Border Grid.Column="2" Classes="pill" Classes.ok="{Binding SourceConnected}" Classes.danger="{Binding !SourceConnected}">
+                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                            <Ellipse Classes="dot" Classes.ok="{Binding SourceConnected}" Classes.danger="{Binding !SourceConnected}"/>
+                                            <TextBlock Text="Connecté" IsVisible="{Binding SourceConnected}"/>
+                                            <TextBlock Text="Non connecté" IsVisible="{Binding !SourceConnected}"/>
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+                            </Border>
+                            <StackPanel Margin="22,20" Spacing="14">
+                                <StackPanel Spacing="6">
+                                    <TextBlock Classes="label" Text="URL du site SharePoint"/>
+                                    <TextBox Classes="mono" Text="{Binding SourceSiteUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Watermark="https://contoso.sharepoint.com/sites/Source"/>
+                                </StackPanel>
+                                <Border IsVisible="{Binding SourceConnected}" Background="{StaticResource SuccessBg}" BorderBrush="{StaticResource SuccessBorder}" BorderThickness="1" CornerRadius="9" Padding="13,10">
+                                    <StackPanel Orientation="Horizontal" Spacing="9">
+                                        <Path Classes="icon" Data="{StaticResource IconCheck}" Width="15" Height="15" Stroke="{StaticResource SuccessFg}"/>
+                                        <TextBlock Text="{Binding SourceStatus}" FontSize="12.5" FontWeight="Medium" Foreground="{StaticResource SuccessFg}" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </Border>
+                                <Button Classes="primary" Content="Connecter la source" Command="{Binding ConnectSourceCommand}" IsEnabled="{Binding !SourceConnecting}" HorizontalAlignment="Stretch"/>
+                                <Button Classes="ghost btn-sm" Command="{Binding RegisterSourceAppCommand}" IsVisible="{Binding SourceNeedsConsent}" HorizontalAlignment="Stretch">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Path Classes="icon" Data="{StaticResource IconShield}" Width="14" Height="14"/>
+                                        <TextBlock Text="Enregistrer l'application (admin)"/>
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
                         </StackPanel>
-                        <StackPanel Spacing="6">
-                            <TextBlock Text="Client ID (application Entra)" Classes="label"/>
-                            <TextBox Text="{Binding SourceClientId}"/>
-                            <TextBlock Classes="faint" TextWrapping="Wrap"
-                                       Text="Par défaut : PnP Management Shell. Si l'application n'est pas consentie sur le tenant, utiliser le bouton ci-dessous."/>
-                        </StackPanel>
-                        <Button Content="Enregistrer l'application dans le tenant (admin)"
-                                Command="{Binding RegisterSourceAppCommand}"
-                                Classes="ghost"
-                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
-                    </StackPanel>
-                    <StackPanel Grid.Column="2" Spacing="14">
-                        <TextBlock Text="CIBLE" Classes="label"/>
-                        <StackPanel Spacing="6">
-                            <TextBlock Text="Tenant ID" Classes="label"/>
-                            <TextBox Text="{Binding TargetTenantId}"/>
-                            <TextBlock Classes="faint" TextWrapping="Wrap"
-                                       Text="Conserver « common » pour que MSAL résolve le tenant depuis le compte utilisé."/>
-                        </StackPanel>
-                        <StackPanel Spacing="6">
-                            <TextBlock Text="Client ID (application Entra)" Classes="label"/>
-                            <TextBox Text="{Binding TargetClientId}"/>
-                            <TextBlock Classes="faint" TextWrapping="Wrap"
-                                       Text="Pour une migration cross-tenant, le même Client ID fonctionne s'il est consenti sur les deux tenants."/>
-                        </StackPanel>
-                        <Button Content="Enregistrer l'application dans le tenant (admin)"
-                                Command="{Binding RegisterTargetAppCommand}"
-                                Classes="ghost"
-                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
+                    </Border>
+
+                    <!-- TARGET + create-site -->
+                    <StackPanel Grid.Column="1" Margin="9,0,0,0" Spacing="12">
+                        <Border Classes="card" ClipToBounds="True">
+                            <StackPanel>
+                                <Border Classes="card-head" Background="{StaticResource Surface2}">
+                                    <Grid ColumnDefinitions="Auto,*,Auto">
+                                        <Border Grid.Column="0" Width="30" Height="30" CornerRadius="9" Background="{StaticResource AccentSoft}" Margin="0,0,12,0">
+                                            <Path Classes="icon" Data="{StaticResource IconGlobe}" Width="17" Height="17" Stroke="{StaticResource Accent}"/>
+                                        </Border>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                            <TextBlock Classes="h3" Text="Cible"/>
+                                            <TextBlock Classes="muted" FontSize="12" Text="{Binding TargetStatus}" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                        <Border Grid.Column="2" Classes="pill" Classes.ok="{Binding TargetConnected}" Classes.danger="{Binding !TargetConnected}">
+                                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                                <Ellipse Classes="dot" Classes.ok="{Binding TargetConnected}" Classes.danger="{Binding !TargetConnected}"/>
+                                                <TextBlock Text="Connecté" IsVisible="{Binding TargetConnected}"/>
+                                                <TextBlock Text="Non connecté" IsVisible="{Binding !TargetConnected}"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </Grid>
+                                </Border>
+                                <StackPanel Margin="22,20" Spacing="14">
+                                    <StackPanel Spacing="6">
+                                        <TextBlock Classes="label" Text="URL du site SharePoint"/>
+                                        <TextBox Classes="mono" Text="{Binding TargetSiteUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Watermark="https://contoso.sharepoint.com/sites/Cible"/>
+                                    </StackPanel>
+                                    <Border IsVisible="{Binding TargetConnected}" Background="{StaticResource SuccessBg}" BorderBrush="{StaticResource SuccessBorder}" BorderThickness="1" CornerRadius="9" Padding="13,10">
+                                        <StackPanel Orientation="Horizontal" Spacing="9">
+                                            <Path Classes="icon" Data="{StaticResource IconCheck}" Width="15" Height="15" Stroke="{StaticResource SuccessFg}"/>
+                                            <TextBlock Text="{Binding TargetStatus}" FontSize="12.5" FontWeight="Medium" Foreground="{StaticResource SuccessFg}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Button Classes="primary" Content="Connecter la cible" Command="{Binding ConnectTargetCommand}" IsEnabled="{Binding !TargetConnecting}" HorizontalAlignment="Stretch"/>
+                                    <Button Classes="ghost btn-sm" Command="{Binding RegisterTargetAppCommand}" IsVisible="{Binding TargetNeedsConsent}" HorizontalAlignment="Stretch">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Path Classes="icon" Data="{StaticResource IconShield}" Width="14" Height="14"/>
+                                            <TextBlock Text="Enregistrer l'application (admin)"/>
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Classes="card card-pad" Background="{StaticResource Surface2}">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Grid.Column="0" Classes="muted" FontSize="12.5" VerticalAlignment="Center" Text="Le site cible n'existe pas encore ?"/>
+                                <Button Grid.Column="1" Classes="ghost btn-sm" Command="{Binding CreateTargetSiteCommand}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Path Classes="icon" Data="{StaticResource IconPlus}" Width="15" Height="15"/>
+                                        <TextBlock Text="Créer un site SharePoint"/>
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                        </Border>
                     </StackPanel>
                 </Grid>
-            </Expander>
-        </StackPanel>
+
+                <!-- status + continue -->
+                <Border Classes="card card-pad" Margin="0,0,0,16">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                            <Ellipse Classes="dot" Width="9" Height="9" Classes.ok="{Binding BothConnected}" Classes.warn="{Binding !BothConnected}"/>
+                            <TextBlock FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextStrong}" VerticalAlignment="Center"
+                                       Text="Les deux connexions sont établies." IsVisible="{Binding BothConnected}"/>
+                            <TextBlock FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextStrong}" VerticalAlignment="Center"
+                                       Text="Une connexion manque." IsVisible="{Binding !BothConnected}"/>
+                        </StackPanel>
+                        <Button Grid.Column="1" Classes="primary" Command="{Binding ContinueToMigrationCommand}" IsEnabled="{Binding BothConnected}">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <TextBlock Text="Continuer vers la migration"/>
+                                <Path Classes="icon" Data="{StaticResource IconArrowR}" Width="16" Height="16" Stroke="White"/>
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                </Border>
+
+                <!-- advanced -->
+                <Expander>
+                    <Expander.Header>
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <Path Classes="icon" Data="{StaticResource IconSettings}" Width="17" Height="17" Stroke="{StaticResource Text3}"/>
+                            <StackPanel>
+                                <TextBlock Classes="h3" Text="Options avancées"/>
+                                <TextBlock Classes="muted" FontSize="12" Text="Tenant ID, Client ID, enregistrement de l'application Entra"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Expander.Header>
+                    <Grid ColumnDefinitions="*,*" Margin="6,12,6,6">
+                        <StackPanel Grid.Column="0" Spacing="12" Margin="0,0,12,0">
+                            <TextBlock Classes="eyebrow" Text="SOURCE"/>
+                            <StackPanel Spacing="6">
+                                <TextBlock Classes="label" Text="Tenant ID"/>
+                                <TextBox Classes="mono" Text="{Binding SourceTenantId, Mode=TwoWay}"/>
+                                <TextBlock Classes="hint" Text="Conserver « common » pour résoudre depuis le compte utilisé."/>
+                            </StackPanel>
+                            <StackPanel Spacing="6">
+                                <TextBlock Classes="label" Text="Client ID (application Entra)"/>
+                                <TextBox Classes="mono" Text="{Binding SourceClientId, Mode=TwoWay}"/>
+                            </StackPanel>
+                            <Button Classes="ghost btn-sm" Command="{Binding RegisterSourceAppCommand}" HorizontalAlignment="Left">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Path Classes="icon" Data="{StaticResource IconShield}" Width="14" Height="14"/>
+                                    <TextBlock Text="Enregistrer l'application (admin)"/>
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="12" Margin="12,0,0,0">
+                            <TextBlock Classes="eyebrow" Text="CIBLE"/>
+                            <StackPanel Spacing="6">
+                                <TextBlock Classes="label" Text="Tenant ID"/>
+                                <TextBox Classes="mono" Text="{Binding TargetTenantId, Mode=TwoWay}"/>
+                                <TextBlock Classes="hint" Text="Conserver « common » pour résoudre depuis le compte utilisé."/>
+                            </StackPanel>
+                            <StackPanel Spacing="6">
+                                <TextBlock Classes="label" Text="Client ID (application Entra)"/>
+                                <TextBox Classes="mono" Text="{Binding TargetClientId, Mode=TwoWay}"/>
+                            </StackPanel>
+                            <Button Classes="ghost btn-sm" Command="{Binding RegisterTargetAppCommand}" HorizontalAlignment="Left">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Path Classes="icon" Data="{StaticResource IconShield}" Width="14" Height="14"/>
+                                    <TextBlock Text="Enregistrer l'application (admin)"/>
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </Expander>
+
+                <!-- ===== Tutoriel : configurer l'App Registration (Entra ID) =====
+                     Espace d'aide pas-à-pas pour les tenants où l'application
+                     first-party par défaut n'a pas les permissions déléguées. -->
+                <Expander Margin="0,16,0,0">
+                    <Expander.Header>
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <Border Width="28" Height="28" CornerRadius="8" Background="{StaticResource AccentSoft}">
+                                <Path Classes="icon" Data="{StaticResource IconHelp}" Width="16" Height="16" Stroke="{StaticResource Accent}"/>
+                            </Border>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Classes="h3" Text="Tutoriel — Configurer l'App Registration (Entra ID)"/>
+                                <TextBlock Classes="muted" FontSize="12" Text="À faire une seule fois par tenant si l'authentification échoue avec « consentement requis »."/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Expander.Header>
+                    <StackPanel Margin="6,12,6,6" Spacing="16">
+
+                        <Border Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource AccentBorder}" BorderThickness="1" CornerRadius="9" Padding="14,12">
+                            <Grid ColumnDefinitions="Auto,*">
+                                <Path Grid.Column="0" Classes="icon" Data="{StaticResource IconInfo}" Width="16" Height="16" Stroke="{StaticResource AccentText}" Margin="0,1,10,0" VerticalAlignment="Top"/>
+                                <TextBlock Grid.Column="1" Classes="muted" FontSize="12.5" TextWrapping="Wrap" Foreground="{StaticResource AccentText}"
+                                           Text="Par défaut LINKK utilise « PnP Management Shell ». Si votre tenant bloque cette application, créez votre propre inscription d'application Entra avec les permissions déléguées ci-dessous, puis collez son Client ID dans les Options avancées (source et cible)."/>
+                            </Grid>
+                        </Border>
+
+                        <!-- numbered steps -->
+                        <StackPanel Spacing="12">
+                            <Grid ColumnDefinitions="Auto,*">
+                                <Border Width="24" Height="24" CornerRadius="999" Background="{StaticResource AccentSoft}" VerticalAlignment="Top" Margin="0,0,12,0"><TextBlock Text="1" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentText}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="Créer l'inscription d'application" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextStrong}"/>
+                                    <TextBlock Classes="muted" FontSize="12.5" TextWrapping="Wrap" Text="Portail Entra → Identité → Applications → Inscriptions d'applications → Nouvelle inscription. Nom : « LINKK Migration ». Comptes pris en charge : ce répertoire organisationnel uniquement."/>
+                                </StackPanel>
+                            </Grid>
+                            <Grid ColumnDefinitions="Auto,*">
+                                <Border Width="24" Height="24" CornerRadius="999" Background="{StaticResource AccentSoft}" VerticalAlignment="Top" Margin="0,0,12,0"><TextBlock Text="2" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentText}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="Activer le flux client public" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextStrong}"/>
+                                    <TextBlock Classes="muted" FontSize="12.5" TextWrapping="Wrap" Text="Onglet Authentification → ajouter une plateforme « Client lourd / mobile et bureau » avec l'URI de redirection http://localhost, puis passer « Autoriser les flux client publics » sur Oui."/>
+                                </StackPanel>
+                            </Grid>
+                            <Grid ColumnDefinitions="Auto,*">
+                                <Border Width="24" Height="24" CornerRadius="999" Background="{StaticResource AccentSoft}" VerticalAlignment="Top" Margin="0,0,12,0"><TextBlock Text="3" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentText}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="Ajouter les permissions API (déléguées)" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextStrong}"/>
+                                    <TextBlock Classes="muted" FontSize="12.5" TextWrapping="Wrap" Margin="0,0,0,8" Text="Onglet « Autorisations d'API » → Ajouter une autorisation → déléguées :"/>
+                                    <WrapPanel>
+                                        <Border Classes="tag" Margin="0,0,6,6"><TextBlock Text="SharePoint · AllSites.FullControl"/></Border>
+                                        <Border Classes="tag" Margin="0,0,6,6"><TextBlock Text="Graph · Sites.FullControl.All"/></Border>
+                                        <Border Classes="tag" Margin="0,0,6,6"><TextBlock Text="Graph · User.Read"/></Border>
+                                        <Border Classes="tag" Margin="0,0,6,6"><TextBlock Text="Dynamics CRM · user_impersonation"/></Border>
+                                        <Border Classes="tag" Margin="0,0,6,6"><TextBlock Text="Power Platform API · .default"/></Border>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Grid>
+                            <Grid ColumnDefinitions="Auto,*">
+                                <Border Width="24" Height="24" CornerRadius="999" Background="{StaticResource AccentSoft}" VerticalAlignment="Top" Margin="0,0,12,0"><TextBlock Text="4" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentText}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="Accorder le consentement administrateur" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextStrong}"/>
+                                    <TextBlock Classes="muted" FontSize="12.5" TextWrapping="Wrap" Text="Toujours dans « Autorisations d'API », cliquer « Accorder le consentement administrateur pour &lt;tenant&gt; ». Le bouton « Enregistrer l'application (admin) » ci-dessus ouvre directement cette page de consentement."/>
+                                </StackPanel>
+                            </Grid>
+                            <Grid ColumnDefinitions="Auto,*">
+                                <Border Width="24" Height="24" CornerRadius="999" Background="{StaticResource AccentSoft}" VerticalAlignment="Top" Margin="0,0,12,0"><TextBlock Text="5" FontSize="12" FontWeight="Bold" Foreground="{StaticResource AccentText}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="Copier le Client ID dans LINKK" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextStrong}"/>
+                                    <TextBlock Classes="muted" FontSize="12.5" TextWrapping="Wrap" Text="Page « Vue d'ensemble » → copier « ID d'application (client) » et le coller dans le champ Client ID des Options avancées (source et cible). Laisser Tenant ID sur « common » sauf besoin spécifique."/>
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+
+                        <Border Height="1" Background="{StaticResource BorderSofter}"/>
+
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Grid.Column="0" Classes="hint" VerticalAlignment="Center" MaxWidth="520"
+                                       Text="Astuce : une seule inscription d'application peut servir source et cible si les deux tenants l'approuvent (multi-tenant). Sinon, créez-en une par tenant."/>
+                            <Button Grid.Column="1" Classes="soft btn-sm" Click="OpenEntraPortal">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Path Classes="icon" Data="{StaticResource IconExternal}" Width="14" Height="14" Stroke="{StaticResource AccentText}"/>
+                                    <TextBlock Text="Ouvrir le portail Entra"/>
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </StackPanel>
+                </Expander>
+
+            </StackPanel>
+        </Border>
     </ScrollViewer>
 </UserControl>

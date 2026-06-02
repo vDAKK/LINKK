@@ -1,0 +1,134 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:LINKK.Desktop.ViewModels"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="900" d:DesignHeight="800"
+             x:Class="LINKK.Desktop.Views.SettingsView"
+             x:DataType="vm:SettingsViewModel">
+    <UserControl.Styles>
+        <Style Selector="Button.swatch">
+            <Setter Property="Width" Value="30"/>
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="BorderThickness" Value="2"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style Selector="Button.swatch.selected"><Setter Property="BorderBrush" Value="{StaticResource TextStrong}"/></Style>
+    </UserControl.Styles>
+
+    <ScrollViewer>
+        <Border Padding="34,30,34,80">
+            <StackPanel MaxWidth="1080">
+                <StackPanel Margin="0,0,0,24" Spacing="6">
+                    <TextBlock Classes="page-title" Text="Paramètres"/>
+                    <TextBlock Classes="page-sub" Text="Tous les réglages sont visibles et directement accessibles — aucun menu caché."/>
+                </StackPanel>
+
+                <!-- Apparence -->
+                <TextBlock Classes="eyebrow" Text="APPARENCE" Margin="0,0,0,10"/>
+                <Border Classes="card" Margin="0,0,0,24">
+                    <StackPanel>
+                        <Border Classes="row" Padding="20,16">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="Densité de l'interface" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextStrong}"/>
+                                    <TextBlock Classes="muted" FontSize="12" Margin="0,2,0,0" Text="Compacte pour les experts, confortable pour les profils moins techniques."/>
+                                </StackPanel>
+                                <Border Grid.Column="1" Classes="segmented">
+                                    <StackPanel Orientation="Horizontal" Spacing="2">
+                                        <Button Classes="seg" Classes.active="{Binding IsCozy}" Command="{Binding SetCozyCommand}" Content="Confortable"/>
+                                        <Button Classes="seg" Classes.active="{Binding IsCompact}" Command="{Binding SetCompactCommand}" Content="Compacte"/>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </Border>
+                        <Border Padding="20,16">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="Couleur d'accent" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextStrong}"/>
+                                    <TextBlock Classes="muted" FontSize="12" Margin="0,2,0,0" Text="L'identité LINKK reste indigo par défaut."/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                    <Button Classes="swatch" Classes.selected="{Binding IsIndigo}" Background="#5B50E6" Command="{Binding SetAccentCommand}" CommandParameter="indigo">
+                                        <Path Classes="icon" Data="{StaticResource IconCheckSmall}" Width="14" Height="14" Stroke="White" IsVisible="{Binding IsIndigo}"/>
+                                    </Button>
+                                    <Button Classes="swatch" Classes.selected="{Binding IsViolet}" Background="#7C3AED" Command="{Binding SetAccentCommand}" CommandParameter="violet">
+                                        <Path Classes="icon" Data="{StaticResource IconCheckSmall}" Width="14" Height="14" Stroke="White" IsVisible="{Binding IsViolet}"/>
+                                    </Button>
+                                    <Button Classes="swatch" Classes.selected="{Binding IsBlue}" Background="#2F6BDB" Command="{Binding SetAccentCommand}" CommandParameter="blue">
+                                        <Path Classes="icon" Data="{StaticResource IconCheckSmall}" Width="14" Height="14" Stroke="White" IsVisible="{Binding IsBlue}"/>
+                                    </Button>
+                                    <Button Classes="swatch" Classes.selected="{Binding IsTeal}" Background="#0E8A8A" Command="{Binding SetAccentCommand}" CommandParameter="teal">
+                                        <Path Classes="icon" Data="{StaticResource IconCheckSmall}" Width="14" Height="14" Stroke="White" IsVisible="{Binding IsTeal}"/>
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- Migration -->
+                <TextBlock Classes="eyebrow" Text="MIGRATION" Margin="0,0,0,10"/>
+                <Border Classes="card" Margin="0,0,0,24">
+                    <StackPanel>
+                        <Border Classes="row" Padding="20,16">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                    <TextBlock Text="Inclure les dépendances Lookup automatiquement" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextStrong}"/>
+                                    <TextBlock Classes="muted" FontSize="12" Margin="0,2,0,0" Text="Les listes liées sont ajoutées au périmètre au lancement."/>
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1" IsChecked="{Binding AutoLookup, Mode=TwoWay}" OnContent="" OffContent="" VerticalAlignment="Center"/>
+                            </Grid>
+                        </Border>
+                        <Border Classes="row" Padding="20,16">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                    <TextBlock Text="Demander confirmation avant chaque run" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextStrong}"/>
+                                    <TextBlock Classes="muted" FontSize="12" Margin="0,2,0,0" Text="Affiche un récapitulatif avant d'écrire sur la cible."/>
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1" IsChecked="{Binding ConfirmBeforeRun, Mode=TwoWay}" OnContent="" OffContent="" VerticalAlignment="Center"/>
+                            </Grid>
+                        </Border>
+                        <Border Padding="20,16">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                    <TextBlock Text="Journalisation détaillée (verbose)" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextStrong}"/>
+                                    <TextBlock Classes="muted" FontSize="12" Margin="0,2,0,0" Text="Plus de logs — utile pour le diagnostic."/>
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1" IsChecked="{Binding VerboseLogging, Mode=TwoWay}" OnContent="" OffContent="" VerticalAlignment="Center"/>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- À propos -->
+                <TextBlock Classes="eyebrow" Text="À PROPOS" Margin="0,0,0,10"/>
+                <Border Classes="card card-pad">
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                        <Border Grid.Column="0" Width="40" Height="40" CornerRadius="11" Background="{StaticResource BrandGradient}" Margin="0,0,14,0">
+                            <Canvas Width="40" Height="40">
+                                <Rectangle Width="15" Height="12.5" RadiusX="6.25" RadiusY="6.25" Stroke="White" StrokeThickness="2.2" Fill="Transparent" Canvas.Left="6.8" Canvas.Top="13.75"/>
+                                <Rectangle Width="15" Height="12.5" RadiusX="6.25" RadiusY="6.25" Stroke="White" StrokeThickness="2.2" Fill="Transparent" Canvas.Left="18.2" Canvas.Top="13.75"/>
+                            </Canvas>
+                        </Border>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock Text="LINKK" FontWeight="Bold" LetterSpacing="2" Foreground="{StaticResource TextStrong}"/>
+                            <TextBlock Classes="muted" FontSize="12">
+                                <Run Text="Migration Studio · v"/><Run Text="{Binding AppVersion}"/><Run Text=" · Desktop Avalonia"/>
+                            </TextBlock>
+                        </StackPanel>
+                        <Button Grid.Column="2" Classes="ghost btn-sm">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <Path Classes="icon" Data="{StaticResource IconInfo}" Width="14" Height="14"/>
+                                <TextBlock Text="Notes de version"/>
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                </Border>
+            </StackPanel>
+        </Border>
+    </ScrollViewer>
+</UserControl>

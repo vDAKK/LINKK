@@ -11,6 +11,17 @@ public partial class MainWindow : Window
         InitializeComponent();
     }
 
+    /// <summary>Drag the window from the integrated titlebar (brand + drag
+    /// region). Only on a primary-button press so it doesn't fight clicks on
+    /// the window controls.</summary>
+    private void TitlebarPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            BeginMoveDrag(e);
+        }
+    }
+
     /// <summary>Click outside the About card → dismiss the popup.</summary>
     private void AboutBackdropTapped(object? sender, TappedEventArgs e)
     {

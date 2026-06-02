@@ -15,11 +15,15 @@ namespace LINKK.Desktop.ViewModels;
 /// </summary>
 public partial class ShellViewModel : ViewModelBase
 {
+    private readonly HomeViewModel _home;
     private readonly ConnectionViewModel _connection;
     private readonly MigrationViewModel _migration;
     private readonly JobHistoryViewModel _history;
     private readonly PowerPlatformViewModel _powerPlatform;
     private readonly CustomFormMigrationViewModel _customForms;
+    private readonly AuditViewModel _audit;
+    private readonly IndustrialisationViewModel _industrialisation;
+    private readonly SettingsViewModel _settings;
 
     /// <summary>
     /// When a navigation flow started outside the Migration tab (e.g. the
@@ -33,7 +37,29 @@ public partial class ShellViewModel : ViewModelBase
     private ViewModelBase? _currentPage;
 
     [ObservableProperty]
-    private NavTab _activeTab = NavTab.Connection;
+    private NavTab _activeTab = NavTab.Home;
+
+    /// <summary>Collapsed state of the grouped left sidebar. Toggled by the
+    /// header collapse button; the sidebar animates between full + rail width.</summary>
+    [ObservableProperty] private bool _isSidebarCollapsed;
+
+    /// <summary>Breadcrumb shown above the page title in the topbar (e.g.
+    /// "Migration", "Pilotage").</summary>
+    [ObservableProperty] private string _activeCrumb = "LINKK Migration Studio";
+
+    /// <summary>Large page title shown in the topbar for the active screen.</summary>
+    [ObservableProperty] private string _activeTitle = "Accueil";
+
+    /// <summary>Whether the source→target connbar shows in the topbar. Hidden
+    /// on the Connexions + Paramètres screens where it would be redundant.</summary>
+    [ObservableProperty] private bool _showConnBar = true;
+
+    /// <summary>Compact site names (last path segment) for the connbar +
+    /// sidebar footer summary, e.g. "PFJ-DEMO".</summary>
+    [ObservableProperty] private string _sourceShort = "—";
+    [ObservableProperty] private string _targetShort = "—";
+
+    [RelayCommand] private void ToggleSidebar() => IsSidebarCollapsed = !IsSidebarCollapsed;
 
     /// <summary>
     /// Both source and target connected — bound by the topbar to drive the
@@ -123,17 +149,28 @@ public partial class ShellViewModel : ViewModelBase
     }
 
     public ShellViewModel(
+        HomeViewModel home,
         ConnectionViewModel connection,
         MigrationViewModel migration,
         JobHistoryViewModel history,
         PowerPlatformViewModel powerPlatform,
-        CustomFormMigrationViewModel customForms)
+        CustomFormMigrationViewModel customForms,
+        AuditViewModel audit,
+        IndustrialisationViewModel industrialisation,
+        SettingsViewModel settings)
     {
+        _home = home;
         _connection = connection;
         _migration = migration;
         _history = history;
         _powerPlatform = powerPlatform;
         _customForms = customForms;
+        _audit = audit;
+        _industrialisation = industrialisation;
+        _settings = settings;
+
+        // Dashboard quick actions route through the shell.
+        _home.NavigateRequested += (_, tab) => Dispatcher.UIThread.Post(() => Navigate(tab));
 
         _connection.ConnectionsChanged += OnConnectionsChanged;
         _connection.ContinueToMigrationRequested += (_, _) => GoMigrationCommand.Execute(null);
@@ -203,7 +240,33 @@ public partial class ShellViewModel : ViewModelBase
         _migration.ApplyReplayAsync(e.Job, e.SourceListIds);
     }
 
-    public void Initialize() => GoConnection();
+    public void Initialize() => GoHome();
+
+    /// <summary>Central router used by the dashboard quick actions + cross-tab
+    /// flows. Keeps the per-tab Go* commands as the single source of truth.</summary>
+    public void Navigate(NavTab tab)
+    {
+        switch (tab)
+        {
+            case NavTab.Home: GoHome(); break;
+            case NavTab.Connection: GoConnection(); break;
+            case NavTab.Migration: if (CanGoMigration()) GoMigration(); else GoConnection(); break;
+            case NavTab.CustomForms: GoCustomForms(); break;
+            case NavTab.PowerPlatform: GoPowerPlatform(); break;
+            case NavTab.History: GoHistory(); break;
+            case NavTab.Industrialisation: GoIndustrialisation(); break;
+            case NavTab.Audit: GoAudit(); break;
+            case NavTab.Settings: GoSettings(); break;
+        }
+    }
+
+    private void SetContext(NavTab tab, string crumb, string title)
+    {
+        ActiveTab = tab;
+        ActiveCrumb = crumb;
+        ActiveTitle = title;
+        ShowConnBar = tab is not (NavTab.Connection or NavTab.Settings);
+    }
 
     private void OnConnectionsChanged(object? sender, EventArgs e)
     {
@@ -229,6 +292,10 @@ public partial class ShellViewModel : ViewModelBase
         SourceUrl = src?.SiteUrl.ToString() ?? "";
         TargetUrl = tgt?.SiteUrl.ToString() ?? "";
 
+        SourceShort = src is null ? "—" : FormatShortLabel(src.SiteUrl);
+        TargetShort = tgt is null ? "—" : FormatShortLabel(tgt.SiteUrl);
+        _home.UpdateConnections(SourceShort, TargetShort, BothConnected);
+
         ConnectionTag = (src, tgt) switch
         {
             (null, null) => "",
@@ -242,6 +309,14 @@ public partial class ShellViewModel : ViewModelBase
     {
         var path = url.AbsolutePath.TrimStart('/');
         return string.IsNullOrEmpty(path) ? url.Host : $"{url.Host}/{path}";
+    }
+
+    /// <summary>Compact site name = last path segment (e.g. "/sites/PFJ-DEMO"
+    /// → "PFJ-DEMO"), falling back to the host when there's no site path.</summary>
+    private static string FormatShortLabel(Uri url)
+    {
+        var segs = url.AbsolutePath.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+        return segs.Length == 0 ? url.Host : segs[^1];
     }
 
     /// <summary>Open the source site URL in the system browser. Bound to the
@@ -271,16 +346,23 @@ public partial class ShellViewModel : ViewModelBase
     }
 
     [RelayCommand]
+    private void GoHome()
+    {
+        SetContext(NavTab.Home, "LINKK Migration Studio", "Accueil");
+        CurrentPage = _home;
+    }
+
+    [RelayCommand]
     private void GoConnection()
     {
-        ActiveTab = NavTab.Connection;
+        SetContext(NavTab.Connection, "Préparation", "Connexions");
         CurrentPage = _connection;
     }
 
     [RelayCommand(CanExecute = nameof(CanGoMigration))]
     private void GoMigration()
     {
-        ActiveTab = NavTab.Migration;
+        SetContext(NavTab.Migration, "Migration", "Sites & Listes");
         CurrentPage = _migration;
         // Auto-load lists when entering Migration so the user doesn't have to click "Charger".
         _ = _migration.AutoLoadIfNeededAsync();
@@ -289,7 +371,7 @@ public partial class ShellViewModel : ViewModelBase
     [RelayCommand]
     private void GoHistory()
     {
-        ActiveTab = NavTab.History;
+        SetContext(NavTab.History, "Pilotage", "Historique");
         CurrentPage = _history;
         _ = _history.RefreshAsync();
     }
@@ -297,8 +379,29 @@ public partial class ShellViewModel : ViewModelBase
     [RelayCommand]
     private void GoPowerPlatform()
     {
-        ActiveTab = NavTab.PowerPlatform;
+        SetContext(NavTab.PowerPlatform, "Migration · POC", "Power Platform");
         CurrentPage = _powerPlatform;
+    }
+
+    [RelayCommand]
+    private void GoAudit()
+    {
+        SetContext(NavTab.Audit, "Pilotage", "Audit");
+        CurrentPage = _audit;
+    }
+
+    [RelayCommand]
+    private void GoIndustrialisation()
+    {
+        SetContext(NavTab.Industrialisation, "Pilotage", "Industrialisation");
+        CurrentPage = _industrialisation;
+    }
+
+    [RelayCommand]
+    private void GoSettings()
+    {
+        SetContext(NavTab.Settings, "Configuration", "Paramètres");
+        CurrentPage = _settings;
     }
 
     /// <summary>Switch to the standalone Power Apps custom-form migration
@@ -308,7 +411,7 @@ public partial class ShellViewModel : ViewModelBase
     [RelayCommand]
     private void GoCustomForms()
     {
-        ActiveTab = NavTab.CustomForms;
+        SetContext(NavTab.CustomForms, "Migration", "Formulaires Power Apps");
         CurrentPage = _customForms;
         // Lazy-load env list on first entry so the user lands on populated
         // dropdowns rather than waiting for them post-click.
@@ -321,6 +424,7 @@ public partial class ShellViewModel : ViewModelBase
 
 public enum NavTab
 {
+    Home,
     Connection,
     Migration,
     History,
@@ -330,4 +434,10 @@ public enum NavTab
     /// lists without setting up source/target connections + going through
     /// the wizard for the whole site.</summary>
     CustomForms,
+    /// <summary>Audit module — designed "Bientôt" placeholder in Pilotage.</summary>
+    Audit,
+    /// <summary>Industrialisation (batch migration) — "Bientôt" placeholder.</summary>
+    Industrialisation,
+    /// <summary>Paramètres screen (density, accent, migration toggles).</summary>
+    Settings,
 }

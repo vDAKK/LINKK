@@ -92,6 +92,10 @@ internal static class AppHost
 
         // ViewModels
         builder.Services.AddSingleton<ShellViewModel>();
+        builder.Services.AddSingleton<HomeViewModel>();
+        builder.Services.AddSingleton<AuditViewModel>();
+        builder.Services.AddSingleton<IndustrialisationViewModel>();
+        builder.Services.AddSingleton<SettingsViewModel>();
         builder.Services.AddSingleton<ConnectionViewModel>();
         builder.Services.AddSingleton<DiscoveryViewModel>();
         builder.Services.AddSingleton<AssessmentViewModel>();
