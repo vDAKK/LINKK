@@ -181,6 +181,7 @@ public sealed class CustomFormMigrator : ICustomFormMigrator
         byte[] packageZip,
         SharePointFormRebindTarget target,
         string sourceSiteUrl,
+        Guid sourceListId,
         CancellationToken cancellationToken)
     {
         using var inMs = new MemoryStream(packageZip);
@@ -199,7 +200,7 @@ public sealed class CustomFormMigrator : ICustomFormMigrator
                 if (entry.FullName.EndsWith(".msapp", StringComparison.OrdinalIgnoreCase))
                 {
                     _logger.LogInformation("Rewriting nested msapp inside package: {Entry} ({Size:N0} bytes)", entry.FullName, bytes.Length);
-                    bytes = await _msappRewriter.RewriteSharePointBindingsAsync(bytes, target, sourceSiteUrl, cancellationToken).ConfigureAwait(false);
+                    bytes = await _msappRewriter.RewriteSharePointBindingsAsync(bytes, target, sourceSiteUrl, sourceListId, cancellationToken).ConfigureAwait(false);
                 }
                 else if (entry.FullName.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
                 {
@@ -414,12 +415,12 @@ public sealed class CustomFormMigrator : ICustomFormMigrator
                 if (isPackage)
                 {
                     rewrittenPayload = await RewritePackageAsync(
-                        sourcePackage!, rebindTarget, sourceBinding.SiteUrl, cancellationToken).ConfigureAwait(false);
+                        sourcePackage!, rebindTarget, sourceBinding.SiteUrl, sourceBinding.ListId, cancellationToken).ConfigureAwait(false);
                 }
                 else
                 {
                     rewrittenPayload = await _msappRewriter.RewriteSharePointBindingsAsync(
-                        sourceMsapp!, rebindTarget, sourceBinding.SiteUrl, cancellationToken).ConfigureAwait(false);
+                        sourceMsapp!, rebindTarget, sourceBinding.SiteUrl, sourceBinding.ListId, cancellationToken).ConfigureAwait(false);
                 }
             }
             catch (Exception ex)

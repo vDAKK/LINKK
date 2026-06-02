@@ -60,15 +60,20 @@ public interface IMsappRewriter
     /// <param name="msappBytes">Source canvas-app .msapp blob, as
     /// returned by <see cref="IPowerPlatformDiscoveryService.ExportCanvasAppMsappAsync"/>.</param>
     /// <param name="target">Where to re-point the SharePoint binding.</param>
-    /// <param name="sourceSiteUrl">Original source site URL — used to
+    /// <param name="sourceSiteUrl">Original source site URL — used both to
     /// disambiguate WHICH DataSource to rewrite when the app references
-    /// multiple SP sites (rare but happens with lookup-heavy forms).
-    /// Null = rewrite every SharePoint DataSource (covers the simple
-    /// single-list-form case which is the 99% scenario).</param>
+    /// multiple SP sites (rare but happens with lookup-heavy forms) and as
+    /// the source token in the site URL rewrite. Null skips the URL rewrite.</param>
+    /// <param name="sourceListId">GUID of the source SharePoint list the form
+    /// is bound to (<see cref="CustomFormBinding.ListId"/>). Anchors which
+    /// data source is the form's primary list so its GUID + name get swapped
+    /// to the target's. <see cref="Guid.Empty"/> = discover from the source
+    /// site binding instead.</param>
     /// <returns>Rewritten .msapp bytes ready to publish.</returns>
     Task<byte[]> RewriteSharePointBindingsAsync(
         byte[] msappBytes,
         SharePointFormRebindTarget target,
         string? sourceSiteUrl,
+        Guid sourceListId,
         CancellationToken cancellationToken);
 }

@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging;
@@ -8,27 +9,40 @@ namespace LINKK.Workers.PowerPlatform;
 /// <summary>
 /// Default <see cref="IMsappRewriter"/>. Uses Microsoft's official
 /// <see cref="CanvasDocument"/> loader to unpack the msapp into a
-/// temp source directory, rewrites the SharePoint DataSource JSON
-/// blocks in-place, then re-packs via the same library so the
-/// Power Apps Header.json checksum is regenerated correctly.
+/// temp source directory, re-points the SharePoint binding to the
+/// target list, then re-packs via the same library so the Power Apps
+/// Header.json/checksum is regenerated correctly.
 ///
-/// Implementation notes:
-///   - We use disk temp files because the Formulas.Tools 0.8 preview
-///     public API works on paths, not streams. Cleanup is in a finally.
-///   - The DataSource JSON shape has shifted over Power Apps versions.
-///     We walk every .json file under the source dir and apply the
-///     rewrite if the file looks like a SharePoint DataSource (has a
-///     <c>DatasetName</c> property that's a SharePoint URL, or has a
-///     nested <c>DataEntityMetadataJson</c> string).
-///   - The <c>DataEntityMetadataJson</c> value is a JSON-encoded
-///     STRING (escaped JSON-in-JSON). We deserialize it, mutate the
-///     SiteId / WebId / ListId / siteCollectionUrl fields, re-serialize.
-///   - We do best-effort logging of which fields we changed so a
-///     mis-shapen Power Apps emission leaves a diagnostic trail.
+/// Rewrite strategy — token replacement, NOT structural surgery:
+///   A customized SP list form embeds the SOURCE list identity in many
+///   shapes and files — the data-source <c>TableName</c> (list GUID), the
+///   data-source <c>Name</c> (the alias used in every formula, e.g.
+///   <c>LookUp([@testcalcul], …)</c>), the <c>DataEntityMetadataJson</c>
+///   blob (whose KEY is the list GUID and whose value carries the list
+///   title + <c>webUrl</c> + media URLs), plus <c>Properties.json</c>. An
+///   earlier structural walk only handled <c>DatasetName</c> and the
+///   string-typed metadata form, so the list GUID/name survived the
+///   round-trip and the migrated form still pointed at the source list.
+///
+///   Instead we DISCOVER the source list's identifiers (GUID + name) from
+///   the unpacked sources, build a small source→target replacement map
+///   (list GUID, site URL, server-relative site path, list name), and
+///   apply it as plain text across every text entry. Because each key is a
+///   specific source value (a GUID, a full URL, the exact list name), the
+///   replacement is naturally scoped — other lists' bindings (lookups) and
+///   unrelated content are left untouched — while staying robust to the
+///   per-version shape drift that broke the structural approach.
 /// </summary>
 public sealed class MsappRewriter : IMsappRewriter
 {
     private readonly ILogger<MsappRewriter> _logger;
+
+    // Text entries we apply the replacement map to. The unpacked sources mix
+    // data-source JSON (DataSources/*.json, References/*.json, Properties),
+    // the control tree + formulas (Src/*.pa.yaml / *.fx.yaml), and manifests.
+    // We skip everything else (image assets etc.) to avoid corrupting binary.
+    private static readonly string[] TextExtensions =
+        [".json", ".yaml", ".yml", ".xml", ".txt", ".pa", ".fx"];
 
     public MsappRewriter(ILogger<MsappRewriter> logger)
     {
@@ -39,6 +53,7 @@ public sealed class MsappRewriter : IMsappRewriter
         byte[] msappBytes,
         SharePointFormRebindTarget target,
         string? sourceSiteUrl,
+        Guid sourceListId,
         CancellationToken cancellationToken)
     {
         // Make all temp paths under one work folder so cleanup is one
@@ -76,28 +91,26 @@ public sealed class MsappRewriter : IMsappRewriter
                     $"CanvasDocument.SaveToSources failed: {FormatErrors(saveSourceErrors)}");
             }
 
-            // Step 2: walk + rewrite.
-            int rewrites = 0;
-            foreach (var jsonPath in Directory.EnumerateFiles(sourceDir, "*.json", SearchOption.AllDirectories))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (TryRewriteJsonFile(jsonPath, target, sourceSiteUrl))
-                {
-                    rewrites++;
-                    _logger.LogDebug("Rewrote SharePoint binding in {Path}", jsonPath);
-                }
-            }
-            if (rewrites == 0)
+            // Step 2: discover the source list identity (GUID + name) so we
+            // know exactly what to swap. sourceListId (from the SP form
+            // binding) anchors WHICH data source is the form's primary list;
+            // the name is read off that data source.
+            var (sourceListGuid, sourceListName) = DiscoverSourceListIdentity(sourceDir, sourceListId, sourceSiteUrl);
+            if (sourceListGuid == Guid.Empty)
             {
                 _logger.LogWarning(
-                    "MsappRewriter: no SharePoint DataSource blocks were rewritten. The msapp may not contain a SP binding, or its format is unexpected.");
-            }
-            else
-            {
-                _logger.LogInformation("MsappRewriter: rewrote {Count} SharePoint DataSource block(s).", rewrites);
+                    "MsappRewriter: could not find the source SharePoint list binding in the msapp — leaving it unchanged. The migrated form will still point at the source list.");
             }
 
-            // Step 3: re-pack. Use a fresh CanvasDocument loaded from the
+            // Step 3: build the source→target replacement map and apply it
+            // across every text entry.
+            var replacements = BuildReplacements(target, sourceSiteUrl, sourceListGuid, sourceListName);
+            int totalHits = ApplyTextReplacements(sourceDir, replacements, cancellationToken);
+            _logger.LogInformation(
+                "MsappRewriter: list {SrcList} ('{SrcName}') → {TgtList} ('{TgtName}'), site → {Site}. {Hits} replacement(s) across sources.",
+                sourceListGuid, sourceListName, target.ListId, target.ListDisplayName, target.SiteCollectionUrl, totalHits);
+
+            // Step 4: re-pack. Use a fresh CanvasDocument loaded from the
             // edited sources so the library re-validates structural
             // invariants before producing the output.
             var (rebuilt, reloadErrors) = CanvasDocument.LoadFromSources(sourceDir);
@@ -129,185 +142,234 @@ public sealed class MsappRewriter : IMsappRewriter
     }
 
     /// <summary>
-    /// Inspect one JSON file from the unpacked sources. Returns true if
-    /// we identified and rewrote a SharePoint DataSource block; false
-    /// otherwise (other files: control tree, themes, properties, etc.).
+    /// Find the source form's primary SharePoint list GUID + display name by
+    /// scanning the unpacked data-source JSON. We look for the data-source
+    /// object that carries a SharePoint <c>TableName</c> (a list GUID) and a
+    /// <c>Name</c> alias. When <paramref name="sourceListId"/> is known (from
+    /// the SP form binding) we match on it; otherwise we fall back to the
+    /// data source whose <c>DatasetName</c> matches the source site URL.
     /// </summary>
-    private bool TryRewriteJsonFile(string jsonPath, SharePointFormRebindTarget target, string? sourceSiteUrl)
+    private (Guid Guid, string? Name) DiscoverSourceListIdentity(string sourceDir, Guid sourceListId, string? sourceSiteUrl)
     {
-        JsonNode? root;
-        try
+        (Guid Guid, string? Name) bySite = (Guid.Empty, null);
+        foreach (var jsonPath in Directory.EnumerateFiles(sourceDir, "*.json", SearchOption.AllDirectories))
         {
-            using var fs = File.OpenRead(jsonPath);
-            root = JsonNode.Parse(fs, new JsonNodeOptions { PropertyNameCaseInsensitive = false });
-        }
-        catch (JsonException)
-        {
-            // Not valid JSON (could be a yaml mistakenly under *.json glob,
-            // or a binary blob — Power Apps unpacked dir is mixed-content).
-            return false;
-        }
-        if (root is null) return false;
+            JsonNode? root;
+            try
+            {
+                using var fs = File.OpenRead(jsonPath);
+                root = JsonNode.Parse(fs);
+            }
+            catch (JsonException) { continue; }
+            if (root is null) continue;
 
-        // The structure of a SharePoint DataSource entry — across emissions —
-        // always has a `DatasetName` string property at SOME nesting depth.
-        // We walk the tree to find every object that looks like one and
-        // rewrite in place.
-        bool changed = WalkAndRewrite(root, target, sourceSiteUrl);
-        if (!changed) return false;
+            foreach (var ds in EnumerateSharePointDataSources(root))
+            {
+                var tableName = (ds["TableName"] as JsonValue)?.GetValue<string>();
+                var datasetName = (ds["DatasetName"] as JsonValue)?.GetValue<string>();
 
-        try
-        {
-            using var fs = File.Create(jsonPath);
-            using var writer = new Utf8JsonWriter(fs, new JsonWriterOptions { Indented = true });
-            root.WriteTo(writer);
+                // Exact match on the known source list GUID — strongest signal.
+                if (sourceListId != Guid.Empty
+                    && Guid.TryParse(tableName, out var tg) && tg == sourceListId)
+                {
+                    return (sourceListId, ResolveDataSourceName(ds, sourceListId, jsonPath));
+                }
+
+                // Otherwise remember the first SP data source bound to the
+                // source site as a fallback.
+                if (bySite.Guid == Guid.Empty
+                    && Guid.TryParse(tableName, out var anyGuid)
+                    && (sourceSiteUrl is null
+                        || (datasetName is not null && UrlsEqual(datasetName, sourceSiteUrl))))
+                {
+                    bySite = (anyGuid, ResolveDataSourceName(ds, anyGuid, jsonPath));
+                }
+            }
         }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Failed to write rewritten JSON back to {Path} — skipping.", jsonPath);
-            return false;
-        }
-        return true;
+
+        // If we were given a source list id but never found a matching data
+        // source, trust the id anyway (name unknown).
+        if (sourceListId != Guid.Empty) return (sourceListId, bySite.Name);
+        return bySite;
     }
 
     /// <summary>
-    /// Recursive walker that mutates SharePoint DataSource blocks in
-    /// place. Returns true if at least one block was changed.
+    /// Resolve the human-facing list name for a data source. The unpacked
+    /// "sources" format doesn't always carry <c>Name</c> on the object that
+    /// holds <c>TableName</c>, so we fall back to the list <c>title</c> inside
+    /// the <c>DataEntityMetadataJson</c> blob (keyed by the list GUID, or a
+    /// plain string on older emissions), then to the data-source file name.
     /// </summary>
-    private bool WalkAndRewrite(JsonNode node, SharePointFormRebindTarget target, string? sourceSiteUrl)
+    private static string? ResolveDataSourceName(JsonObject ds, Guid listGuid, string jsonPath)
     {
-        bool changed = false;
-        if (node is JsonObject obj)
+        var name = (ds["Name"] as JsonValue)?.GetValue<string>();
+        if (!string.IsNullOrEmpty(name)) return name;
+
+        // DataEntityMetadataJson: object {guid: "<escaped json>"} or a string.
+        var dem = ds["DataEntityMetadataJson"];
+        string? inner = dem switch
         {
-            // Heuristic: an object with DatasetName + TableName (string-typed)
-            // is a SharePoint DataSource block. We also check Service / Source
-            // properties when present so we don't accidentally rewrite a
-            // non-SP datasource that uses the same field names.
-            var datasetName = (obj["DatasetName"] as JsonValue)?.GetValue<string>();
-            var tableName = (obj["TableName"] as JsonValue)?.GetValue<string>();
-            var service = (obj["Service"] as JsonValue)?.GetValue<string>();
-            var apiId = (obj["ApiId"] as JsonValue)?.GetValue<string>();
-
-            bool looksLikeSp = (
-                !string.IsNullOrEmpty(datasetName)
-                && !string.IsNullOrEmpty(tableName)
-                && IsSharePointSiteUrl(datasetName!)
-            ) || (
-                (service?.Contains("sharepointonline", StringComparison.OrdinalIgnoreCase) ?? false)
-                || (apiId?.Contains("sharepointonline", StringComparison.OrdinalIgnoreCase) ?? false)
-            );
-
-            if (looksLikeSp)
+            JsonObject demObj => (demObj[listGuid.ToString("D")] as JsonValue)?.GetValue<string>()
+                                 ?? demObj.Select(kv => (kv.Value as JsonValue)?.GetValue<string>()).FirstOrDefault(v => v is not null),
+            JsonValue demVal when demVal.TryGetValue<string>(out var s) => s,
+            _ => null,
+        };
+        if (!string.IsNullOrEmpty(inner))
+        {
+            try
             {
-                // When sourceSiteUrl is set, only rewrite blocks bound to
-                // that site — lookup-heavy forms may reference other lists
-                // on other sites we shouldn't touch.
-                bool matches = sourceSiteUrl is null
-                    || (datasetName is not null && string.Equals(
-                        NormalizeUrl(datasetName), NormalizeUrl(sourceSiteUrl), StringComparison.OrdinalIgnoreCase));
-                if (matches)
+                if (JsonNode.Parse(inner) is JsonObject meta)
                 {
-                    obj["DatasetName"] = target.SiteCollectionUrl;
-                    obj["TableName"] = target.ListId.ToString("D");
-                    // Some emissions also carry ServiceUrl + Source — keep
-                    // them aligned with the new site.
-                    if (obj.ContainsKey("ServiceUrl"))
-                    {
-                        obj["ServiceUrl"] = target.SiteCollectionUrl;
-                    }
-                    if (obj.ContainsKey("Source"))
-                    {
-                        obj["Source"] = target.SiteCollectionUrl;
-                    }
-                    // DataEntityMetadataJson is a STRING-encoded JSON that
-                    // carries the (TenantId, SiteId, WebId, ListId) tuple
-                    // for newer Power Apps. Rewrite it in place.
-                    if (obj["DataEntityMetadataJson"] is JsonValue dem && dem.TryGetValue<string>(out var demStr)
-                        && !string.IsNullOrEmpty(demStr))
-                    {
-                        var rewritten = RewriteDataEntityMetadataJson(demStr, target);
-                        if (rewritten is not null)
-                        {
-                            obj["DataEntityMetadataJson"] = rewritten;
-                        }
-                    }
-                    changed = true;
+                    var title = (meta["title"] as JsonValue)?.GetValue<string>();
+                    if (!string.IsNullOrEmpty(title)) return title;
                 }
             }
+            catch (JsonException) { /* fall through */ }
+        }
 
-            // Recurse into every child.
-            foreach (var kv in obj.ToList())
+        // Last resort: a file under DataSources/ is named after the list.
+        // Scope strictly to that folder — using an arbitrary file name (e.g.
+        // "CanvasManifest") as a global replace token would corrupt the app.
+        var dir = Path.GetFileName(Path.GetDirectoryName(jsonPath) ?? "");
+        if (string.Equals(dir, "DataSources", StringComparison.OrdinalIgnoreCase))
+        {
+            var fileName = Path.GetFileNameWithoutExtension(jsonPath);
+            if (!string.IsNullOrEmpty(fileName)) return fileName;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Yield every object in the tree that looks like a SharePoint data
+    /// source (its <c>Service</c>/<c>ApiId</c> names the SharePoint connector,
+    /// or it has a <c>DatasetName</c> that's a SharePoint URL).
+    /// </summary>
+    private static IEnumerable<JsonObject> EnumerateSharePointDataSources(JsonNode node)
+    {
+        if (node is JsonObject obj)
+        {
+            var service = (obj["Service"] as JsonValue)?.GetValue<string>();
+            var apiId = (obj["ApiId"] as JsonValue)?.GetValue<string>();
+            var datasetName = (obj["DatasetName"] as JsonValue)?.GetValue<string>();
+            bool looksLikeSp =
+                (service?.Contains("sharepointonline", StringComparison.OrdinalIgnoreCase) ?? false)
+                || (apiId?.Contains("sharepointonline", StringComparison.OrdinalIgnoreCase) ?? false)
+                || (datasetName is not null && datasetName.Contains("sharepoint.com", StringComparison.OrdinalIgnoreCase));
+            if (looksLikeSp) yield return obj;
+
+            foreach (var kv in obj)
             {
-                if (kv.Value is not null && WalkAndRewrite(kv.Value, target, sourceSiteUrl))
-                {
-                    changed = true;
-                }
+                if (kv.Value is null) continue;
+                foreach (var x in EnumerateSharePointDataSources(kv.Value)) yield return x;
             }
         }
         else if (node is JsonArray arr)
         {
             foreach (var item in arr)
             {
-                if (item is not null && WalkAndRewrite(item, target, sourceSiteUrl))
-                {
-                    changed = true;
-                }
+                if (item is null) continue;
+                foreach (var x in EnumerateSharePointDataSources(item)) yield return x;
             }
         }
-        return changed;
     }
 
     /// <summary>
-    /// DataEntityMetadataJson is itself a JSON document encoded as a
-    /// string. We deserialize, mutate the well-known fields, and
-    /// re-serialize as a string so it slots back into the parent
-    /// DataSource object.
+    /// Build the ordered source→target replacement list. Order matters: we
+    /// replace the most specific / longest strings first (full URLs before
+    /// the server-relative path) so a shorter key can't pre-empt a longer one.
     /// </summary>
-    private string? RewriteDataEntityMetadataJson(string demJsonString, SharePointFormRebindTarget target)
+    private static List<(string Old, string New, bool IgnoreCase)> BuildReplacements(
+        SharePointFormRebindTarget target, string? sourceSiteUrl, Guid sourceListGuid, string? sourceListName)
     {
-        JsonNode? inner;
-        try
-        {
-            inner = JsonNode.Parse(demJsonString);
-        }
-        catch (JsonException ex)
-        {
-            _logger.LogDebug(ex, "DataEntityMetadataJson did not parse — leaving as-is.");
-            return null;
-        }
-        if (inner is not JsonObject innerObj) return null;
+        var list = new List<(string, string, bool)>();
 
-        // Known field names (case sensitive in JSON; Power Apps emits PascalCase).
-        // Touch each if present, leave unchanged otherwise.
-        SetIfPresent(innerObj, "TenantId", target.TenantId.ToString("D"));
-        SetIfPresent(innerObj, "SiteId", target.SiteId.ToString("D"));
-        SetIfPresent(innerObj, "WebId", target.WebId.ToString("D"));
-        SetIfPresent(innerObj, "ListId", target.ListId.ToString("D"));
-        SetIfPresent(innerObj, "SiteCollectionUrl", target.SiteCollectionUrl);
-        SetIfPresent(innerObj, "siteUrl", target.SiteCollectionUrl);
-        SetIfPresent(innerObj, "siteCollectionUrl", target.SiteCollectionUrl);
-        SetIfPresent(innerObj, "ListDisplayName", target.ListDisplayName);
-        SetIfPresent(innerObj, "EntitySetName", target.ListDisplayName);
-
-        // Re-serialize. Use serializer options that match Power Apps'
-        // emission style (no escaping of slashes; PascalCase preserved).
-        return inner.ToJsonString(new JsonSerializerOptions
+        var targetSite = target.SiteCollectionUrl.TrimEnd('/');
+        if (!string.IsNullOrEmpty(sourceSiteUrl))
         {
-            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-            WriteIndented = false,
-        });
+            var srcSite = sourceSiteUrl.TrimEnd('/');
+            if (!string.Equals(srcSite, targetSite, StringComparison.OrdinalIgnoreCase))
+            {
+                // Full site URL (DatasetName, webUrl, media base URLs).
+                list.Add((srcSite, targetSite, true));
+                // Server-relative site path (x-ms-media-default-folder-path,
+                // and any path-only reference).
+                var srcPath = TryGetAbsolutePath(srcSite);
+                var tgtPath = TryGetAbsolutePath(targetSite);
+                if (!string.IsNullOrEmpty(srcPath) && !string.IsNullOrEmpty(tgtPath)
+                    && !string.Equals(srcPath, tgtPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    list.Add((srcPath!, tgtPath!, true));
+                }
+            }
+        }
+
+        // List GUID (TableName, DataEntityMetadataJson key + inner name,
+        // /tables/{guid}/ paths, Properties.json). GUIDs are emitted lower-
+        // case but match case-insensitively to be safe.
+        if (sourceListGuid != Guid.Empty && sourceListGuid != target.ListId)
+        {
+            list.Add((sourceListGuid.ToString("D"), target.ListId.ToString("D"), true));
+        }
+
+        // List name / data-source alias (formulas like LookUp([@name]),
+        // the data-source Name, the metadata title, the webUrl path segment).
+        if (!string.IsNullOrEmpty(sourceListName)
+            && !string.IsNullOrEmpty(target.ListDisplayName)
+            && !string.Equals(sourceListName, target.ListDisplayName, StringComparison.Ordinal))
+        {
+            list.Add((sourceListName!, target.ListDisplayName, false));
+        }
+
+        return list;
     }
 
-    private static void SetIfPresent(JsonObject obj, string key, string value)
+    /// <summary>
+    /// Apply the replacement map to every text file under the sources dir.
+    /// Returns the total number of files changed.
+    /// </summary>
+    private int ApplyTextReplacements(
+        string sourceDir, List<(string Old, string New, bool IgnoreCase)> replacements, CancellationToken cancellationToken)
     {
-        if (obj.ContainsKey(key))
+        if (replacements.Count == 0) return 0;
+        int filesChanged = 0;
+        foreach (var path in Directory.EnumerateFiles(sourceDir, "*", SearchOption.AllDirectories))
         {
-            obj[key] = value;
+            cancellationToken.ThrowIfCancellationRequested();
+            var ext = Path.GetExtension(path);
+            if (!TextExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase)) continue;
+
+            string content;
+            try { content = File.ReadAllText(path, Encoding.UTF8); }
+            catch (Exception ex) { _logger.LogDebug(ex, "Skipping unreadable file {Path}", path); continue; }
+
+            var updated = content;
+            foreach (var (oldVal, newVal, ignoreCase) in replacements)
+            {
+                updated = updated.Replace(oldVal, newVal,
+                    ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+            }
+            if (!ReferenceEquals(updated, content) && !string.Equals(updated, content, StringComparison.Ordinal))
+            {
+                try
+                {
+                    File.WriteAllText(path, updated, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                    filesChanged++;
+                    _logger.LogDebug("MsappRewriter: rewrote {Path}", path);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to write rewritten file {Path}", path);
+                }
+            }
         }
+        return filesChanged;
     }
 
-    private static bool IsSharePointSiteUrl(string s) =>
-        s.Contains("sharepoint.com", StringComparison.OrdinalIgnoreCase);
+    private static string? TryGetAbsolutePath(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.AbsolutePath.TrimEnd('/') : null;
+
+    private static bool UrlsEqual(string a, string b) =>
+        string.Equals(NormalizeUrl(a), NormalizeUrl(b), StringComparison.OrdinalIgnoreCase);
 
     private static string NormalizeUrl(string s)
     {
