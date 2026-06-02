@@ -145,7 +145,7 @@
                     <Expander.Header>
                         <StackPanel Orientation="Horizontal" Spacing="12">
                             <Path Classes="icon" Data="{StaticResource IconSettings}" Width="17" Height="17" Stroke="{StaticResource Text3}"/>
-                            <StackPanel>
+                            <StackPanel Spacing="3">
                                 <TextBlock Classes="h3" Text="Options avancées"/>
                                 <TextBlock Classes="muted" FontSize="12" Text="Tenant ID, Client ID, enregistrement de l'application Entra"/>
                             </StackPanel>
@@ -200,7 +200,7 @@
                             <Border Width="28" Height="28" CornerRadius="8" Background="{StaticResource AccentSoft}">
                                 <Path Classes="icon" Data="{StaticResource IconHelp}" Width="16" Height="16" Stroke="{StaticResource Accent}"/>
                             </Border>
-                            <StackPanel VerticalAlignment="Center">
+                            <StackPanel VerticalAlignment="Center" Spacing="3">
                                 <TextBlock Classes="h3" Text="Tutoriel — Configurer l'App Registration (Entra ID)"/>
                                 <TextBlock Classes="muted" FontSize="12" Text="À faire une seule fois par tenant si l'authentification échoue avec « consentement requis »."/>
                             </StackPanel>
