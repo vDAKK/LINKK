@@ -45,7 +45,7 @@
                 BorderThickness="0,0,0,1">
             <Grid ColumnDefinitions="Auto,*,Auto" Margin="14,0,8,0">
                 <!-- brand -->
-                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center"
+                <StackPanel x:Name="BrandPanel" Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center"
                             PointerPressed="TitlebarPointerPressed">
                     <Border Width="24" Height="24" CornerRadius="7" Background="{StaticResource BrandGradient}"
                             BoxShadow="0 1 2 0 #14181828">
@@ -72,8 +72,10 @@
                      Avalonia 12 draws the system chrome into the extended client
                      area, so we no longer render our own — that produced a double
                      set of controls. Keep this spacer non-draggable so the brand
-                     never slides under the buttons. -->
-                <Border Grid.Column="2" Width="146" Background="Transparent" IsHitTestVisible="False"/>
+                     never slides under the buttons. On macOS the caption buttons
+                     (traffic lights) live on the LEFT, so this right spacer is
+                     zeroed and the brand gets a left inset instead (code-behind). -->
+                <Border x:Name="CaptionSpacer" Grid.Column="2" Width="146" Background="Transparent" IsHitTestVisible="False"/>
             </Grid>
         </Border>
 
