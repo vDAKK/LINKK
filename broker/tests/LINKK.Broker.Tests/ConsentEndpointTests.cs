@@ -63,6 +63,15 @@ public sealed class ConsentEndpointTests : IClassFixture<BrokerAppFactory>
     }
 
     [Fact]
+    public async Task Start_rejects_invalid_host()
+    {
+        var c = NoRedirectClient();
+        c.DefaultRequestHeaders.Add("X-Api-Key", BrokerAppFactory.ApiKey);
+        var resp = await c.GetAsync("/consent/start?role=source&host=http://evil.com");
+        resp.StatusCode.Should().Be(System.Net.HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
     public async Task Callback_with_valid_state_and_consent_writes_authz()
     {
         // Build a valid state via /consent/start, extract it, then call /callback.
@@ -90,6 +99,7 @@ public sealed class ConsentEndpointTests : IClassFixture<BrokerAppFactory>
         var authz = await store.FindTenantAuthzAsync(_f.LicenseeId, tenant, default);
         authz.Should().NotBeNull();
         authz!.Role.Should().Be("target");
+        authz.LicenseeId.Should().Be(_f.LicenseeId);
     }
 
     [Fact]
