@@ -44,6 +44,19 @@ internal static class AppHost
         builder.Logging.AddSerilog(Log.Logger, dispose: true);
 
         builder.Services.AddLinkkInfrastructure();
+
+        // Delegated SharePoint auth — "ShareGate without the broker". One
+        // multi-tenant public-client app reg (no secret/cert), created once.
+        // On any tenant where the operator has a service/admin account it's
+        // just sign-in + consent; tokens are then cached in-process. The
+        // broker spine (LINKK.Infrastructure.Broker.*) stays in the tree but
+        // is no longer wired — kept for a future SaaS/app-only mode.
+        const string DelegatedClientId = "553e7ce4-1c33-4dcb-b23a-550498d43ce1";
+        builder.Services.AddSingleton<LINKK.Domain.ISharePointTokenProvider>(sp =>
+            new LINKK.Infrastructure.SharePoint.DelegatedSharePointTokenProvider(
+                DelegatedClientId,
+                sp.GetRequiredService<ILogger<LINKK.Infrastructure.SharePoint.DelegatedSharePointTokenProvider>>()));
+
         // ListCopyService falls back to direct REST POST against
         // AddValidateUpdateItemUsingPath when PnP.Core's dictionary-add
         // serialiser trips on the AutoIndexed-not-loaded bug. The fallback
@@ -67,15 +80,12 @@ internal static class AppHost
 
         // Power Platform POC services (auth + discovery — solution export +
         // SP-ref scan). MSAL token cache lives on the singleton.
-        // PowerPlatformAuth is registered as BOTH IPowerPlatformAuth AND
-        // ISharePointTokenProvider — the same instance — so the PnPContextProvider
-        // can route SharePoint REST tokens through the same MSAL client.
-        // Net result: one popup for SP + BAP + PowerApps + Graph instead
-        // of one per resource family. (User app reg must have all those
-        // delegated permissions; see ConnectionViewModel's auto-push.)
+        // PowerPlatformAuth provides IPowerPlatformAuth (BAP/PowerApps/Graph +
+        // the PP tab's own SP browsing) on its own first-party clientId.
+        // SharePoint migration tokens (ISharePointTokenProvider) come from the
+        // DelegatedSharePointTokenProvider registered above.
         builder.Services.AddSingleton<PowerPlatformAuth>();
         builder.Services.AddSingleton<IPowerPlatformAuth>(sp => sp.GetRequiredService<PowerPlatformAuth>());
-        builder.Services.AddSingleton<LINKK.Domain.ISharePointTokenProvider>(sp => sp.GetRequiredService<PowerPlatformAuth>());
         builder.Services.AddSingleton<IPowerPlatformDiscoveryService, PowerPlatformDiscoveryService>();
         // Power Apps customized SharePoint form detector — scans the source
         // tenant's envs for FormApps bound to lists on the active source

@@ -24,24 +24,25 @@ namespace LINKK.Infrastructure.SharePoint;
 public sealed class SharedMsalAuthProvider : IAuthenticationProvider
 {
     private readonly ISharePointTokenProvider _tokens;
+    private readonly Guid _tenantId;
 
-    public SharedMsalAuthProvider(ISharePointTokenProvider tokens)
+    public SharedMsalAuthProvider(ISharePointTokenProvider tokens, Guid tenantId)
     {
         _tokens = tokens;
+        _tenantId = tenantId;
     }
 
     public async Task AuthenticateRequestAsync(Uri resource, HttpRequestMessage request)
     {
         var token = await GetAccessTokenAsync(resource).ConfigureAwait(false);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
     }
 
-    public Task<string> GetAccessTokenAsync(Uri resource, string[] scopes) =>
-        GetAccessTokenAsync(resource);
+    public Task<string> GetAccessTokenAsync(Uri resource, string[] scopes) => GetAccessTokenAsync(resource);
 
     public Task<string> GetAccessTokenAsync(Uri resource)
     {
         var spHost = $"{resource.Scheme}://{resource.Host}";
-        return _tokens.GetSharePointTokenAsync(spHost, CancellationToken.None);
+        return _tokens.GetSharePointTokenAsync(spHost, _tenantId, CancellationToken.None);
     }
 }

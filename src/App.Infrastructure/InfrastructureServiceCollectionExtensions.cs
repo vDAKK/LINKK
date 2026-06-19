@@ -33,4 +33,25 @@ public static class InfrastructureServiceCollectionExtensions
 
         return services;
     }
+
+    public static IServiceCollection AddLinkkBroker(this IServiceCollection services, Uri brokerBaseUrl)
+    {
+        services.AddSingleton(new LINKK.Infrastructure.Broker.BrokerOptions { BaseUrl = brokerBaseUrl });
+
+        services.AddHttpClient<LINKK.Infrastructure.Broker.IBrokerClient, LINKK.Infrastructure.Broker.BrokerClient>();
+
+        services.AddSingleton<LINKK.Infrastructure.Broker.ISecretStore>(_ =>
+        {
+            var dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "LINKK", "secrets");
+            return OperatingSystem.IsWindows()
+                ? new LINKK.Infrastructure.Broker.DpapiSecretStore(dir)
+                : new LINKK.Infrastructure.Broker.FileSecretStore(dir);
+        });
+
+        services.AddSingleton<LINKK.Domain.ISharePointTokenProvider,
+            LINKK.Infrastructure.Broker.BrokerSharePointTokenProvider>();
+
+        return services;
+    }
 }

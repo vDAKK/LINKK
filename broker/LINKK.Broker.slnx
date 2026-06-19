@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/LINKK.Broker/LINKK.Broker.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/LINKK.Broker.Tests/LINKK.Broker.Tests.csproj" />
+  </Folder>
+</Solution>

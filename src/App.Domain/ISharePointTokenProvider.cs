@@ -16,11 +16,11 @@ namespace LINKK.Domain;
 public interface ISharePointTokenProvider
 {
     /// <summary>
-    /// Acquire a delegated bearer token for the given SharePoint host
-    /// (e.g. <c>https://contoso.sharepoint.com</c>). First call may
-    /// trigger an interactive MSAL popup; subsequent calls hit the
-    /// shared in-memory cache.
+    /// Acquire a bearer token for the given SharePoint host. In broker mode
+    /// this is an app-only token minted by the broker for <paramref name="tenantId"/>;
+    /// the tenant id selects the authority (app-only is per-tenant).
     /// </summary>
     /// <param name="spHost">Bare SP host — scheme + host, no path.</param>
-    Task<string> GetSharePointTokenAsync(string spHost, CancellationToken cancellationToken);
+    /// <param name="tenantId">Client tenant the token is minted for.</param>
+    Task<string> GetSharePointTokenAsync(string spHost, Guid tenantId, CancellationToken cancellationToken);
 }

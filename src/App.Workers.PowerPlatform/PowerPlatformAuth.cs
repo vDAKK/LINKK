@@ -83,15 +83,13 @@ public sealed class PowerPlatformAuth : IPowerPlatformAuth
     public Task<string> GetGraphTokenAsync(CancellationToken cancellationToken) =>
         AcquireTokenAsync(new[] { GraphResource + ".default" }, cancellationToken);
 
-    public Task<string> GetSharePointTokenAsync(string spHost, CancellationToken cancellationToken)
+    public Task<string> GetSharePointTokenAsync(string spHost, Guid tenantId, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(spHost))
             throw new ArgumentException("spHost required", nameof(spHost));
-        // SP REST tokens are scoped per-host (the SharePoint domain itself
-        // is the resource). MSAL accepts the bare scheme://host as the
-        // resource prefix; the .default suffix maps to "whatever the user
-        // is allowed to do on that host" — for delegated calls that's
-        // their normal SP permissions, which covers list enumeration.
+        // Delegated PP path: tenant is selected by the configured authority,
+        // so tenantId is informational here. Broker mode uses
+        // BrokerSharePointTokenProvider instead of this implementation.
         var trimmed = spHost.TrimEnd('/');
         var resource = trimmed + "/.default";
         return AcquireTokenAsync(new[] { resource }, cancellationToken);
