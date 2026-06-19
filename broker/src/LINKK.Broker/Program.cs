@@ -11,6 +11,7 @@ var builder = WebApplication.CreateBuilder(args);
 var cfg = builder.Configuration;
 
 builder.Services.AddSingleton<IClock, SystemClock>();
+builder.Services.Configure<LINKK.Broker.Config.BrokerOptions>(cfg.GetSection("Broker"));
 
 // Store — Azure SQL in prod. Connection string "Broker" required outside tests.
 builder.Services.AddSingleton<IBrokerStore>(_ =>
@@ -47,6 +48,7 @@ var app = builder.Build();
 
 app.MapGet("/healthz", () => Results.Text("ok"));
 app.MapTokenEndpoints();
+app.MapConsentEndpoints();
 
 app.Run();
 
