@@ -21,6 +21,22 @@ public sealed class BrokerRegistrationTests
     }
 
     [Fact]
+    public void Infrastructure_plus_broker_resolves_broker_as_sharepoint_token_provider()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddLinkkInfrastructure();
+        services.AddLinkkBroker(new Uri("https://broker.test/"));
+        // Assert on the last ServiceDescriptor so we don't need to build the
+        // full DI graph (AddLinkkInfrastructure pulls PnP.Core which requires
+        // real config in a test context).
+        var last = services
+            .Where(d => d.ServiceType == typeof(LINKK.Domain.ISharePointTokenProvider))
+            .Last();
+        last.ImplementationType.Should().Be<LINKK.Infrastructure.Broker.BrokerSharePointTokenProvider>();
+    }
+
+    [Fact]
     public void TenantConnection_supports_role()
     {
         var c = new TenantConnection

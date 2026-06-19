@@ -135,6 +135,10 @@ Stockage : Azure SQL ou Postgres + Dapper (cohérent avec SQLite/Dapper de l'app
 - `Sites.Selected` (least-privilege) — on reste sur `Sites.FullControl.All` pour l'instant.
 - Full proxy du trafic SP par le broker (approche B) — réservé au slice billing/metering si besoin.
 - Publisher verification (MPN) — à faire avant distribution réelle, hors code.
+- Liaison de la ressource/host consenti au mint : `/token` autorise sur `(licencié, tenant)` uniquement et minte pour tout host du tenant ; persister le host consenti sur `TenantAuthz` + cross-check au mint = slice future (prérequis `Sites.Selected`).
+- Application du `Role` (source/target) à l'émission du token : le rôle est enregistré mais informatif au mint pour slice 1.
+- Exposition de la clé API dans l'URL `/consent/start` (historique navigateur + logs serveur) : accepté slice 1, à remplacer par un ticket de consentement à usage unique.
+- Rate-limit sur `/token` (spec §4) : non implémenté slice 1.
 
 ## 10. Risques & notes
 

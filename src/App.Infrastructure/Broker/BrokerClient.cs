@@ -45,8 +45,10 @@ public sealed class BrokerClient : IBrokerClient
 
     public Uri BuildConsentStartUrl(string apiKey, string role, string spHost)
     {
-        // apiKey is sent as header by the desktop's browser launch wrapper when
-        // possible; for a plain browser navigation it is passed as a query arg.
+        // A browser navigation cannot set request headers, so the API key is
+        // passed as a query arg. This exposes it in browser history AND
+        // server/proxy request logs — accepted for slice 1, to be replaced
+        // by a one-time consent ticket in a later slice.
         var q = $"consent/start?role={Uri.EscapeDataString(role)}&host={Uri.EscapeDataString(spHost)}&apiKey={Uri.EscapeDataString(apiKey)}";
         return new Uri(_options.BaseUrl, q);
     }

@@ -74,15 +74,14 @@ internal static class AppHost
 
         // Power Platform POC services (auth + discovery — solution export +
         // SP-ref scan). MSAL token cache lives on the singleton.
-        // PowerPlatformAuth is registered as BOTH IPowerPlatformAuth AND
-        // ISharePointTokenProvider — the same instance — so the PnPContextProvider
-        // can route SharePoint REST tokens through the same MSAL client.
-        // Net result: one popup for SP + BAP + PowerApps + Graph instead
-        // of one per resource family. (User app reg must have all those
-        // delegated permissions; see ConnectionViewModel's auto-push.)
+        // PowerPlatformAuth provides IPowerPlatformAuth (BAP/PowerApps/Graph +
+        // the PP tab's own SP browsing). SharePoint migration tokens
+        // (ISharePointTokenProvider, used by PnPContextProvider) are now
+        // app-only via the broker registered in AddLinkkBroker above —
+        // do NOT re-register PowerPlatformAuth as ISharePointTokenProvider
+        // or it will shadow the broker.
         builder.Services.AddSingleton<PowerPlatformAuth>();
         builder.Services.AddSingleton<IPowerPlatformAuth>(sp => sp.GetRequiredService<PowerPlatformAuth>());
-        builder.Services.AddSingleton<LINKK.Domain.ISharePointTokenProvider>(sp => sp.GetRequiredService<PowerPlatformAuth>());
         builder.Services.AddSingleton<IPowerPlatformDiscoveryService, PowerPlatformDiscoveryService>();
         // Power Apps customized SharePoint form detector — scans the source
         // tenant's envs for FormApps bound to lists on the active source
