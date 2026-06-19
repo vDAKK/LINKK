@@ -73,7 +73,7 @@ public sealed class PnPContextProvider : IPnPContextProvider, IAsyncDisposable
                 _logger.LogInformation(
                     "Using shared-MSAL auth provider for {SiteUrl} (delegating to ISharePointTokenProvider — same MSAL client as Power Platform).",
                     connection.SiteUrl);
-                return new SharedMsalAuthProvider(_sharedTokens);
+                return new SharedMsalAuthProvider(_sharedTokens, connection.TenantId);
             }
             _logger.LogInformation(
                 "Creating stock interactive MSAL auth provider for {SiteUrl} (clientId={ClientId} tenantId={TenantId})",
