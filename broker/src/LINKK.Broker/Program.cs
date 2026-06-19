@@ -12,6 +12,7 @@ var cfg = builder.Configuration;
 
 builder.Services.AddSingleton<IClock, SystemClock>();
 builder.Services.Configure<LINKK.Broker.Config.BrokerOptions>(cfg.GetSection("Broker"));
+builder.Services.Configure<LINKK.Broker.Config.KeyVaultOptions>(cfg.GetSection("KeyVault"));
 
 // Store — Azure SQL in prod. Connection string "Broker" required outside tests.
 builder.Services.AddSingleton<IBrokerStore>(_ =>
