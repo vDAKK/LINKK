@@ -44,6 +44,13 @@ internal static class AppHost
         builder.Logging.AddSerilog(Log.Logger, dispose: true);
 
         builder.Services.AddLinkkInfrastructure();
+
+        // Broker auth spine (Task 6 infra). BrokerBaseUrl: TODO move to appsettings.
+        const string BrokerBaseUrl = "https://localhost:5001/"; // TODO: move to appsettings
+        builder.Services.AddLinkkBroker(new Uri(BrokerBaseUrl));
+        builder.Services.AddSingleton<LINKK.Infrastructure.Broker.IBrowserLauncher, LINKK.Desktop.Services.ProcessBrowserLauncher>();
+        builder.Services.AddSingleton<LINKK.Infrastructure.Broker.TenantAuthorizationService>();
+
         // ListCopyService falls back to direct REST POST against
         // AddValidateUpdateItemUsingPath when PnP.Core's dictionary-add
         // serialiser trips on the AutoIndexed-not-loaded bug. The fallback

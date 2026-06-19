@@ -252,20 +252,10 @@ public partial class CustomFormMigrationViewModel : ViewModelBase
             tenantId = tgt.TenantId;
         }
 
-        // 2) Fall back to persisted form strings (last-used app reg).
-        //    Source side is preferred for source URLs, target for targets.
-        if (clientId == Guid.Empty)
-        {
-            Guid.TryParse(_connections.SourceClientId, out clientId);
-            if (clientId == Guid.Empty)
-                Guid.TryParse(_connections.TargetClientId, out clientId);
-        }
-        if (tenantId == Guid.Empty)
-        {
-            Guid.TryParse(_connections.SourceTenantId, out tenantId);
-            if (tenantId == Guid.Empty)
-                Guid.TryParse(_connections.TargetTenantId, out tenantId);
-        }
+        // Broker mode: clientId is always Guid.Empty; tenantId comes from
+        // the authorized tenant stored on the live connection. If neither
+        // Source nor Target is connected we leave both as Guid.Empty —
+        // ProbeConnectionAsync will fail gracefully and surface the error.
 
         return new TenantConnection
         {

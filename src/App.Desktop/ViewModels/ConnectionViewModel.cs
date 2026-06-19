@@ -1,7 +1,7 @@
-using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LINKK.Domain;
+using LINKK.Infrastructure.Broker;
 using LINKK.Infrastructure.Persistence;
 using LINKK.Workers.Discovery;
 using LINKK.Workers.PowerPlatform;
@@ -13,32 +13,27 @@ namespace LINKK.Desktop.ViewModels;
 
 public partial class ConnectionViewModel : ViewModelBase
 {
-    // Azure PowerShell first-party app — multi-tenant, broadly pre-consented
-    // for SharePoint + Dataverse + BAP. Unified across LINKK's auth surface
-    // so users see one consent flow instead of one per worker. See
-    // PnPContextProvider.DefaultClientId for the same value + history.
-    private const string DefaultClientId = "1950a258-227b-4e31-a9cf-717495945fc2";
-
     private readonly IDiscoveryService _discovery;
     private readonly IConnectionStore _store;
     private readonly IPowerPlatformAuth _ppAuth;
     private readonly ILogger<ConnectionViewModel> _logger;
+    private readonly TenantAuthorizationService _authz;
+    private readonly ISecretStore _secrets;
 
     [ObservableProperty] private string _sourceSiteUrl = "";
-    [ObservableProperty] private string _sourceTenantId = "common";
-    [ObservableProperty] private string _sourceClientId = DefaultClientId;
     [ObservableProperty] private string _sourceStatus = "Not connected";
     [ObservableProperty] private bool _sourceConnected;
     [ObservableProperty] private bool _sourceConnecting;
-    [ObservableProperty] private bool _sourceNeedsConsent;
+    [ObservableProperty] private bool _sourceAuthorized;
 
     [ObservableProperty] private string _targetSiteUrl = "";
-    [ObservableProperty] private string _targetTenantId = "common";
-    [ObservableProperty] private string _targetClientId = DefaultClientId;
     [ObservableProperty] private string _targetStatus = "Not connected";
     [ObservableProperty] private bool _targetConnected;
     [ObservableProperty] private bool _targetConnecting;
-    [ObservableProperty] private bool _targetNeedsConsent;
+    [ObservableProperty] private bool _targetAuthorized;
+
+    [ObservableProperty] private string _apiKey = "";
+    [ObservableProperty] private bool _apiKeySaved;
 
     public TenantConnection? Source { get; private set; }
     public TenantConnection? Target { get; private set; }
@@ -59,6 +54,56 @@ public partial class ConnectionViewModel : ViewModelBase
     [RelayCommand]
     private void ContinueToMigration() =>
         ContinueToMigrationRequested?.Invoke(this, EventArgs.Empty);
+
+    [RelayCommand]
+    private async Task SaveApiKeyAsync()
+    {
+        if (string.IsNullOrWhiteSpace(ApiKey)) { ToastBus.Show("Clé API vide.", ToastType.Warning); return; }
+        await _secrets.SaveAsync("brokerApiKey", ApiKey.Trim(), CancellationToken.None);
+        ApiKeySaved = true;
+        ToastBus.Show("Clé API enregistrée.", ToastType.Success);
+    }
+
+    private async Task LoadApiKeyStateAsync()
+        => ApiKeySaved = await _secrets.LoadAsync("brokerApiKey", CancellationToken.None) is not null;
+
+    [RelayCommand]
+    private async Task AuthorizeSourceAsync()
+    {
+        if (string.IsNullOrWhiteSpace(SourceSiteUrl)) { ToastBus.Show("URL source requise.", ToastType.Warning); return; }
+        var host = new Uri(SourceSiteUrl).GetLeftPart(UriPartial.Authority);
+        if (!await _authz.StartConsentAsync("source", host, CancellationToken.None))
+            ToastBus.Show("Configure d'abord la clé API.", ToastType.Warning);
+        else
+            SourceStatus = "Consentement ouvert dans le navigateur. Après acceptation, clique « Rafraîchir le statut ».";
+    }
+
+    [RelayCommand]
+    private async Task RefreshSourceStatusAsync()
+    {
+        var tenant = await _authz.ResolveAuthorizedTenantAsync("source", CancellationToken.None);
+        SourceAuthorized = tenant is not null;
+        SourceStatus = tenant is not null ? $"Tenant autorisé ({tenant})." : "Pas encore autorisé.";
+    }
+
+    [RelayCommand]
+    private async Task AuthorizeTargetAsync()
+    {
+        if (string.IsNullOrWhiteSpace(TargetSiteUrl)) { ToastBus.Show("URL cible requise.", ToastType.Warning); return; }
+        var host = new Uri(TargetSiteUrl).GetLeftPart(UriPartial.Authority);
+        if (!await _authz.StartConsentAsync("target", host, CancellationToken.None))
+            ToastBus.Show("Configure d'abord la clé API.", ToastType.Warning);
+        else
+            TargetStatus = "Consentement ouvert dans le navigateur. Après acceptation, clique « Rafraîchir le statut ».";
+    }
+
+    [RelayCommand]
+    private async Task RefreshTargetStatusAsync()
+    {
+        var tenant = await _authz.ResolveAuthorizedTenantAsync("target", CancellationToken.None);
+        TargetAuthorized = tenant is not null;
+        TargetStatus = tenant is not null ? $"Tenant autorisé ({tenant})." : "Pas encore autorisé.";
+    }
 
     /// <summary>
     /// Open the "Créer un nouveau site SP" dialog. Requires that at least
@@ -97,12 +142,6 @@ public partial class ConnectionViewModel : ViewModelBase
         if (vm.CreatedSiteUrl is { } newUrl)
         {
             TargetSiteUrl = newUrl.ToString();
-            // Reuse the auth-context tenant id for the new target by
-            // default — the new site lives on the same tenant.
-            if (string.IsNullOrEmpty(TargetTenantId) || TargetTenantId == "common")
-            {
-                TargetTenantId = authCtx.TenantId == Guid.Empty ? "common" : authCtx.TenantId.ToString("D");
-            }
             ToastBus.Show($"Site créé. Clique « Connecter la cible » pour t'y connecter.", ToastType.Success);
         }
     }
@@ -111,58 +150,20 @@ public partial class ConnectionViewModel : ViewModelBase
         IDiscoveryService discovery,
         IConnectionStore store,
         IPowerPlatformAuth ppAuth,
-        ILogger<ConnectionViewModel> logger)
+        ILogger<ConnectionViewModel> logger,
+        TenantAuthorizationService authz,
+        ISecretStore secrets)
     {
         _discovery = discovery;
         _store = store;
         _ppAuth = ppAuth;
         _logger = logger;
+        _authz = authz;
+        _secrets = secrets;
 
         _ = LoadStoredAsync();
+        _ = LoadApiKeyStateAsync();
     }
-
-    /// <summary>
-    /// Push the active app-registration credentials to PowerPlatformAuth so
-    /// every Power Platform / Graph / BAP call uses the SAME app reg the
-    /// SharePoint connection is using. Resolves the "popup spam + 401 because
-    /// the default first-party app lacks SP delegated permissions on this
-    /// tenant" problem: with one app reg consented to all required scopes,
-    /// users see one popup and every API works.
-    /// </summary>
-    private void PushCredentialsToPowerPlatformAuth()
-    {
-        // Prefer Source over Target; both should be on the same tenant in
-        // practice and the credentials are interchangeable. We use the
-        // first one with a non-empty AppClientId.
-        Guid clientId = Guid.Empty, tenantId = Guid.Empty;
-        if (Source is { } s && s.AppClientId != Guid.Empty)
-        {
-            clientId = s.AppClientId;
-            tenantId = s.TenantId;
-        }
-        else if (Target is { } t && t.AppClientId != Guid.Empty)
-        {
-            clientId = t.AppClientId;
-            tenantId = t.TenantId;
-        }
-        else
-        {
-            // No connected TenantConnection yet — try the persisted form
-            // values (the user may have configured them but not clicked
-            // Connect yet).
-            if (Guid.TryParse(SourceClientId, out var cid)) clientId = cid;
-            if (Guid.TryParse(SourceTenantId, out var tid)) tenantId = tid;
-        }
-        if (clientId != Guid.Empty || tenantId != Guid.Empty)
-        {
-            _ppAuth.Configure(clientId, tenantId);
-        }
-    }
-
-    /// <summary>Legacy clientId we used before unifying on Azure PowerShell —
-    /// stored connections from older sessions still carry it. Treat as
-    /// "use default" so the new clientId kicks in transparently on next launch.</summary>
-    private static readonly Guid LegacyPnPMgmtShellId = Guid.Parse("31359c7f-bd7e-475c-86db-fdb8c937548e");
 
     private async Task LoadStoredAsync()
     {
@@ -172,24 +173,11 @@ public partial class ConnectionViewModel : ViewModelBase
             if (stored?.Source is { } s)
             {
                 SourceSiteUrl = s.SiteUrl.ToString();
-                SourceTenantId = s.TenantId == Guid.Empty ? "common" : s.TenantId.ToString("D");
-                SourceClientId = (s.AppClientId == Guid.Empty || s.AppClientId == LegacyPnPMgmtShellId)
-                    ? SourceClientId
-                    : s.AppClientId.ToString("D");
             }
             if (stored?.Target is { } t)
             {
                 TargetSiteUrl = t.SiteUrl.ToString();
-                TargetTenantId = t.TenantId == Guid.Empty ? "common" : t.TenantId.ToString("D");
-                TargetClientId = (t.AppClientId == Guid.Empty || t.AppClientId == LegacyPnPMgmtShellId)
-                    ? TargetClientId
-                    : t.AppClientId.ToString("D");
             }
-            // Unified-auth mode: the user app reg has BAP + PowerApps +
-            // SP + Graph delegated permissions. Push to PowerPlatformAuth
-            // so every API call flows through the SAME app reg → one
-            // popup, one admin consent, one cache.
-            PushCredentialsToPowerPlatformAuth();
         }
         catch (Exception ex)
         {
@@ -200,143 +188,39 @@ public partial class ConnectionViewModel : ViewModelBase
     [RelayCommand]
     private async Task ConnectSourceAsync()
     {
-        SourceConnecting = true;
-        SourceStatus = "Connecting…";
-        SourceNeedsConsent = false;
+        SourceConnecting = true; SourceStatus = "Connecting…";
         try
         {
-            var conn = BuildConnection(SourceSiteUrl, SourceTenantId, SourceClientId);
+            var tenant = await _authz.ResolveAuthorizedTenantAsync("source", CancellationToken.None);
+            if (tenant is null) { SourceStatus = "Autorise d'abord ce tenant (bouton Autoriser)."; return; }
+            var conn = BuildConnection(SourceSiteUrl, tenant.Value, "source");
             var title = await _discovery.ProbeConnectionAsync(conn, CancellationToken.None).ConfigureAwait(true);
-            Source = conn;
-            SourceConnected = true;
+            Source = conn; SourceConnected = true; SourceAuthorized = true;
             SourceStatus = $"Connected to '{title}'";
             await PersistAsync().ConfigureAwait(true);
-            PushCredentialsToPowerPlatformAuth();
             ConnectionsChanged?.Invoke(this, EventArgs.Empty);
         }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Source connection failed");
-            SourceConnected = false;
-            (SourceStatus, SourceNeedsConsent) = InterpretError(ex, SourceSiteUrl);
-        }
-        finally
-        {
-            SourceConnecting = false;
-        }
+        catch (Exception ex) { _logger.LogError(ex, "Source connection failed"); SourceConnected = false; SourceStatus = $"Failed: {ex.Message}"; }
+        finally { SourceConnecting = false; }
     }
 
     [RelayCommand]
     private async Task ConnectTargetAsync()
     {
-        TargetConnecting = true;
-        TargetStatus = "Connecting…";
-        TargetNeedsConsent = false;
+        TargetConnecting = true; TargetStatus = "Connecting…";
         try
         {
-            var conn = BuildConnection(TargetSiteUrl, TargetTenantId, TargetClientId);
+            var tenant = await _authz.ResolveAuthorizedTenantAsync("target", CancellationToken.None);
+            if (tenant is null) { TargetStatus = "Autorise d'abord ce tenant (bouton Autoriser)."; return; }
+            var conn = BuildConnection(TargetSiteUrl, tenant.Value, "target");
             var title = await _discovery.ProbeConnectionAsync(conn, CancellationToken.None).ConfigureAwait(true);
-            Target = conn;
-            TargetConnected = true;
-            PushCredentialsToPowerPlatformAuth();
+            Target = conn; TargetConnected = true; TargetAuthorized = true;
             TargetStatus = $"Connected to '{title}'";
             await PersistAsync().ConfigureAwait(true);
             ConnectionsChanged?.Invoke(this, EventArgs.Empty);
         }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Target connection failed");
-            TargetConnected = false;
-            (TargetStatus, TargetNeedsConsent) = InterpretError(ex, TargetSiteUrl);
-        }
-        finally
-        {
-            TargetConnecting = false;
-        }
-    }
-
-    /// <summary>
-    /// Opens the Microsoft admin-consent URL for the configured ClientId in the user's
-    /// default browser. The admin signs in with their tenant Global Admin / SP Admin
-    /// account and clicks Accept; the app is then registered for the whole tenant.
-    /// </summary>
-    [RelayCommand]
-    private void RegisterSourceApp() => OpenAdminConsent(SourceSiteUrl, SourceClientId, forSource: true);
-
-    [RelayCommand]
-    private void RegisterTargetApp() => OpenAdminConsent(TargetSiteUrl, TargetClientId, forSource: false);
-
-    private void OpenAdminConsent(string siteUrl, string clientId, bool forSource)
-    {
-        var tenant = InferTenantDomain(siteUrl) ?? "common";
-        var cid = string.IsNullOrWhiteSpace(clientId) ? DefaultClientId : clientId.Trim();
-        var url = $"https://login.microsoftonline.com/{Uri.EscapeDataString(tenant)}/adminconsent?client_id={Uri.EscapeDataString(cid)}&redirect_uri=http://localhost";
-        try
-        {
-            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
-            _logger.LogInformation("Opened admin-consent URL for tenant {Tenant} client {Client}", tenant, cid);
-
-            const string hint =
-                "Le navigateur s'ouvre. Connectez-vous avec un compte administrateur et cliquez sur Accepter. "
-                + "Le navigateur affichera ensuite une page « localhost can't connect » — ce comportement est normal et le consentement est validé. "
-                + "Revenez ensuite ici puis cliquez sur Connecter.";
-            if (forSource)
-            {
-                SourceStatus = hint;
-                SourceNeedsConsent = false;
-            }
-            else
-            {
-                TargetStatus = hint;
-                TargetNeedsConsent = false;
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to open admin-consent URL");
-        }
-    }
-
-    private static string? InferTenantDomain(string siteUrl)
-    {
-        if (!Uri.TryCreate(siteUrl, UriKind.Absolute, out var uri))
-        {
-            return null;
-        }
-        var host = uri.Host;
-        const string suffix = ".sharepoint.com";
-        if (!host.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-        var tenant = host[..^suffix.Length];
-        return $"{tenant}.onmicrosoft.com";
-    }
-
-    private static (string Status, bool NeedsConsent) InterpretError(Exception ex, string siteUrl)
-    {
-        var msg = ex.Message ?? "";
-        if (msg.Contains("AADSTS700016", StringComparison.OrdinalIgnoreCase))
-        {
-            var tenant = InferTenantDomain(siteUrl) ?? "ce tenant";
-            return (
-                $"L'app PnP Management Shell n'est pas enregistrée dans {tenant}. "
-                + "Cliquez sur « Enregistrer l'application dans le tenant » (Options avancées) — un administrateur du tenant doit accepter une seule fois. "
-                + "Alternative PowerShell : Register-PnPManagementShellAccess.",
-                NeedsConsent: true);
-        }
-        if (msg.Contains("AADSTS65001", StringComparison.OrdinalIgnoreCase))
-        {
-            return (
-                "Consentement requis : ton compte n'a pas (encore) consenti l'app sur ce tenant. "
-                + "Un administrateur doit cliquer sur « Enregistrer l'application dans le tenant ».",
-                NeedsConsent: true);
-        }
-        if (msg.Contains("AADSTS50105", StringComparison.OrdinalIgnoreCase))
-        {
-            return ("Compte non assigné : ton utilisateur n'est pas autorisé à utiliser cette application sur le tenant.", NeedsConsent: false);
-        }
-        return ($"Failed: {msg}", NeedsConsent: false);
+        catch (Exception ex) { _logger.LogError(ex, "Target connection failed"); TargetConnected = false; TargetStatus = $"Failed: {ex.Message}"; }
+        finally { TargetConnecting = false; }
     }
 
     private async Task PersistAsync()
@@ -344,24 +228,17 @@ public partial class ConnectionViewModel : ViewModelBase
         await _store.SaveAsync(new StoredConnections { Source = Source, Target = Target }, CancellationToken.None).ConfigureAwait(true);
     }
 
-    private static TenantConnection BuildConnection(string siteUrl, string tenantId, string clientId)
+    private static TenantConnection BuildConnection(string siteUrl, Guid tenantId, string role)
     {
-        if (string.IsNullOrWhiteSpace(siteUrl))
-        {
-            throw new ArgumentException("Site URL is required.");
-        }
-
+        if (string.IsNullOrWhiteSpace(siteUrl)) throw new ArgumentException("Site URL is required.");
         var uri = new Uri(siteUrl, UriKind.Absolute);
-        var domain = uri.Host;
-        var tenantGuid = Guid.TryParse(tenantId, out var g) ? g : Guid.Empty;
-        var clientGuid = Guid.TryParse(clientId, out var c) ? c : Guid.Empty;
-
         return new TenantConnection
         {
-            TenantId = tenantGuid,
-            TenantDomain = domain,
+            TenantId = tenantId,
+            TenantDomain = uri.Host,
             SiteUrl = uri,
-            AppClientId = clientGuid,
+            AppClientId = Guid.Empty, // obsolete in broker mode
+            Role = role,
         };
     }
 }

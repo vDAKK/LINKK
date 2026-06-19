@@ -12,19 +12,6 @@ namespace LINKK.Infrastructure.SharePoint;
 /// </summary>
 public sealed class PnPContextProvider : IPnPContextProvider, IAsyncDisposable
 {
-    /// <summary>
-    /// Azure PowerShell first-party client id (multi-tenant, broadly
-    /// pre-consented for SharePoint + Dataverse + BAP delegated scopes).
-    /// Replaces the PnP Management Shell appId (31359c7f-…) which was
-    /// also pre-consented on most tenants but occasionally required
-    /// per-tenant admin consent — Azure PowerShell ships with a wider
-    /// pre-consent set so users hit a single MSAL popup instead of the
-    /// "admin consent required" wall. Same clientId LINKK's Power
-    /// Platform path uses, so future iterations can share an MSAL token
-    /// cache across SP + PP without re-prompting.
-    /// </summary>
-    public static readonly Guid DefaultClientId = Guid.Parse("1950a258-227b-4e31-a9cf-717495945fc2");
-
     private readonly IPnPContextFactory _factory;
     private readonly ISharePointTokenProvider? _sharedTokens;
     private readonly ILogger<PnPContextProvider> _logger;
