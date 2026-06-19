@@ -714,7 +714,8 @@
                     </StackPanel>
 
                     <!-- ========== STEP 4 — Options ========== -->
-                    <StackPanel Spacing="20" IsVisible="{Binding IsOnOptionsStep}">
+                    <StackPanel Spacing="22" IsVisible="{Binding IsOnOptionsStep}"
+                                MaxWidth="820" HorizontalAlignment="Left">
                         <StackPanel Spacing="4">
                             <TextBlock Text="Options de migration" Classes="h2"/>
                             <TextBlock Classes="muted" Text="Tous les autres réglages : structure du site, fidélité du contenu, permissions."/>
@@ -725,7 +726,7 @@
                             <TextBlock Text="Structure du site" Classes="h3"/>
                             <TextBlock Classes="faint"
                                        Text="Architecture d'information partagée par toutes les listes — colonnes / content types / navigation au niveau du site."/>
-                            <Border Classes="card">
+                            <Border Classes="card card-pad">
                                 <StackPanel Spacing="14">
                                     <CheckBox Content="Copier toutes les colonnes du site" IsChecked="{Binding CopySiteColumns}"
                                               ToolTip.Tip="COCHÉ : copie l'intégralité des colonnes personnalisées du site source. DÉCOCHÉ : seules les colonnes du site dont une liste sélectionnée a besoin sont copiées automatiquement."/>
@@ -747,7 +748,7 @@
                         <StackPanel Spacing="10">
                             <TextBlock Text="Contenu des listes" Classes="h3"/>
                             <TextBlock Classes="faint" Text="Items, versions, métadonnées d'authorship."/>
-                            <Border Classes="card">
+                            <Border Classes="card card-pad">
                                 <StackPanel Spacing="14">
                                     <CheckBox Content="Copier le contenu (items)" IsChecked="{Binding CopyItems}"
                                               IsVisible="{Binding !IsItemsOnlyMode}"
@@ -774,7 +775,7 @@
                         <StackPanel Spacing="10">
                             <TextBlock Text="Permissions" Classes="h3"/>
                             <TextBlock Classes="faint" Text="Rôles SharePoint à recopier (principals résolus via les mappings utilisateurs)."/>
-                            <Border Classes="card">
+                            <Border Classes="card card-pad">
                                 <StackPanel Spacing="14">
                                     <CheckBox Content="Groupes SharePoint de site" IsChecked="{Binding CopySiteGroups}"
                                               IsVisible="{Binding !IsItemsOnlyMode}"

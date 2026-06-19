@@ -110,6 +110,16 @@
 
             <!-- Mono font for technical values -->
             <FontFamily x:Key="MonoFont">Cascadia Mono, Consolas, JetBrains Mono, monospace</FontFamily>
+            <!-- Align Fluent's "system accent" (text-selection highlight, list /
+                 combo selection, focus rings) with the brand indigo so no stray
+                 system-blue leaks through anywhere in the app. -->
+            <Color x:Key="SystemAccentColor">#5B50E6</Color>
+            <Color x:Key="SystemAccentColorLight1">#6F64F0</Color>
+            <Color x:Key="SystemAccentColorLight2">#8C84F4</Color>
+            <Color x:Key="SystemAccentColorLight3">#B3ADF8</Color>
+            <Color x:Key="SystemAccentColorDark1">#4D42D8</Color>
+            <Color x:Key="SystemAccentColorDark2">#4338C4</Color>
+            <Color x:Key="SystemAccentColorDark3">#352BA0</Color>
         </ResourceDictionary>
     </Application.Resources>
 
@@ -339,6 +349,19 @@
         <Style Selector="Button.btn-sm"><Setter Property="Height" Value="32"/><Setter Property="Padding" Value="12,0"/><Setter Property="FontSize" Value="12.5"/><Setter Property="CornerRadius" Value="5"/></Style>
         <Style Selector="Button.btn-lg"><Setter Property="Height" Value="44"/><Setter Property="Padding" Value="22,0"/><Setter Property="FontSize" Value="14.5"/></Style>
 
+        <!-- Keep each button's OWN Foreground on hover/press. The Fluent theme
+             otherwise forces ButtonForegroundPointerOver (dark) onto the
+             content presenter, which turned the white text of filled buttons
+             (primary / danger / warning) black on hover. Binding back to the
+             button's Foreground also preserves the intentional hover-colour
+             changes that quiet/link/seg/iconbtn set on the Button element. -->
+        <Style Selector="Button:pointerover /template/ ContentPresenter">
+            <Setter Property="Foreground" Value="{Binding $parent[Button].Foreground}"/>
+        </Style>
+        <Style Selector="Button:pressed /template/ ContentPresenter">
+            <Setter Property="Foreground" Value="{Binding $parent[Button].Foreground}"/>
+        </Style>
+
         <!-- primary -->
         <Style Selector="Button.primary">
             <Setter Property="Background" Value="{StaticResource Accent}"/>
@@ -452,6 +475,8 @@
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Cursor" Value="Hand"/>
         </Style>
+        <Style Selector="Button.warning /template/ ContentPresenter"><Setter Property="CornerRadius" Value="7"/></Style>
+        <Style Selector="Button.warning:pointerover /template/ ContentPresenter"><Setter Property="Background" Value="#F6E8C9"/></Style>
 
         <!-- inline link -->
         <Style Selector="Button.link">
@@ -611,6 +636,14 @@
             <Setter Property="BorderBrush" Value="{StaticResource AccentHover}"/>
         </Style>
         <Style Selector="CheckBox:checked /template/ Path#CheckGlyph"><Setter Property="Stroke" Value="White"/><Setter Property="Fill" Value="White"/></Style>
+        <!-- Unchecked hover/press: indigo affordance instead of the system-blue flash -->
+        <Style Selector="CheckBox:pointerover /template/ Border#NormalRectangle">
+            <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
+        </Style>
+        <Style Selector="CheckBox:checked:pressed /template/ Border#NormalRectangle">
+            <Setter Property="Background" Value="{StaticResource AccentPress}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource AccentPress}"/>
+        </Style>
 
         <!-- ===== RadioButton ===== -->
         <Style Selector="RadioButton">
@@ -623,6 +656,15 @@
         <Style Selector="RadioButton:checked /template/ Ellipse#CheckGlyph">
             <Setter Property="Fill" Value="{StaticResource Accent}"/>
         </Style>
+        <!-- Hover/press: the circle fills indigo, so the centre dot must be
+             WHITE to read (the Fluent theme otherwise leaves it a dark indigo
+             blob that looks blue). -->
+        <Style Selector="RadioButton:checked:pointerover /template/ Ellipse#CheckOuterEllipse"><Setter Property="Stroke" Value="{StaticResource AccentHover}"/><Setter Property="Fill" Value="{StaticResource AccentHover}"/></Style>
+        <Style Selector="RadioButton:checked:pointerover /template/ Ellipse#CheckGlyph"><Setter Property="Fill" Value="White"/></Style>
+        <Style Selector="RadioButton:checked:pressed /template/ Ellipse#CheckOuterEllipse"><Setter Property="Stroke" Value="{StaticResource AccentPress}"/><Setter Property="Fill" Value="{StaticResource AccentPress}"/></Style>
+        <Style Selector="RadioButton:checked:pressed /template/ Ellipse#CheckGlyph"><Setter Property="Fill" Value="White"/></Style>
+        <!-- Unchecked hover: indigo ring affordance instead of system-blue. -->
+        <Style Selector="RadioButton:pointerover /template/ Ellipse#OuterEllipse"><Setter Property="Stroke" Value="{StaticResource Accent}"/></Style>
 
         <!-- Choice card: a big selectable card driven by a RadioButton. The
              card body is the Content; a radio ring sits top-right. -->
