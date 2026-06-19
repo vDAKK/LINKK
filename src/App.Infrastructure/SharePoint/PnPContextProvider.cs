@@ -1,15 +1,14 @@
 using System.Collections.Concurrent;
 using LINKK.Domain;
 using Microsoft.Extensions.Logging;
-using PnP.Core.Auth;
 using PnP.Core.Services;
 
 namespace LINKK.Infrastructure.SharePoint;
 
 /// <summary>
-/// Phase 1 implementation: caches a PnPContext per source/target connection.
-/// Uses PnP.Core's InteractiveAuthenticationProvider — first call opens a browser
-/// for delegated sign-in; subsequent calls reuse the cached MSAL token.
+/// Caches a PnPContext per source/target connection. Auth is delegated to
+/// <see cref="ISharePointTokenProvider"/> via <see cref="SharedMsalAuthProvider"/>
+/// (broker mode — no interactive fallback).
 /// </summary>
 public sealed class PnPContextProvider : IPnPContextProvider, IAsyncDisposable
 {
@@ -46,10 +45,9 @@ public sealed class PnPContextProvider : IPnPContextProvider, IAsyncDisposable
         ILogger<PnPContextProvider> logger)
     {
         _factory = factory;
-        // When sharedTokens is non-null, we route PnP.Core auth through it
+        // Routes PnP.Core auth through the shared token provider
         // (= same MSAL client as PowerPlatformAuth = one popup for SP +
-        // Power Platform combined). When null, we fall back to PnP.Core's
-        // stock InteractiveAuthenticationProvider (two popups, two caches).
+        // Power Platform combined). Must be non-null — broker mode requires it.
         _sharedTokens = sharedTokens;
         _logger = logger;
     }
@@ -61,27 +59,19 @@ public sealed class PnPContextProvider : IPnPContextProvider, IAsyncDisposable
             return existing;
         }
 
-        var clientId = connection.AppClientId == Guid.Empty ? DefaultClientId : connection.AppClientId;
-        var tenantId = connection.TenantId == Guid.Empty ? "common" : connection.TenantId.ToString("D");
-
         // Reuse the cached auth provider when possible so its MSAL token
         // cache (in-process) survives across context resets.
         var authProvider = _authProviders.GetOrAdd(connection.SiteUrl, _ =>
         {
-            if (_sharedTokens is not null)
-            {
-                _logger.LogInformation(
-                    "Using shared-MSAL auth provider for {SiteUrl} (delegating to ISharePointTokenProvider — same MSAL client as Power Platform).",
-                    connection.SiteUrl);
-                return new SharedMsalAuthProvider(_sharedTokens, connection.TenantId);
-            }
+            if (_sharedTokens is null)
+                throw new InvalidOperationException(
+                    "Broker mode requires an ISharePointTokenProvider (BrokerSharePointTokenProvider). " +
+                    "No interactive fallback is available.");
+
             _logger.LogInformation(
-                "Creating stock interactive MSAL auth provider for {SiteUrl} (clientId={ClientId} tenantId={TenantId})",
-                connection.SiteUrl, clientId, tenantId);
-            return new InteractiveAuthenticationProvider(
-                clientId.ToString("D"),
-                tenantId,
-                new Uri("http://localhost"));
+                "Using broker SP token provider for {SiteUrl} (tenant {TenantId}).",
+                connection.SiteUrl, connection.TenantId);
+            return new SharedMsalAuthProvider(_sharedTokens, connection.TenantId);
         });
 
         _logger.LogInformation("Creating PnP context for {SiteUrl}", connection.SiteUrl);
