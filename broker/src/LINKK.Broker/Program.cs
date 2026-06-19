@@ -49,6 +49,7 @@ var app = builder.Build();
 app.MapGet("/healthz", () => Results.Text("ok"));
 app.MapTokenEndpoints();
 app.MapConsentEndpoints();
+app.MapTenantEndpoints();
 
 app.Run();
 
