@@ -43,9 +43,14 @@ public sealed class StateProtector : IStateProtector
         {
             return false;
         }
+        catch (FormatException)
+        {
+            return false;
+        }
         if (parsed is null) return false;
 
-        if (nowUnix - parsed.IssuedAtUnix > (long)maxAge.TotalSeconds) return false;
+        var age = nowUnix - parsed.IssuedAtUnix;
+        if (age < 0 || age > (long)maxAge.TotalSeconds) return false;
 
         state = parsed;
         return true;

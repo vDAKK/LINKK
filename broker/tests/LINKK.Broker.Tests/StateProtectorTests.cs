@@ -60,4 +60,24 @@ public sealed class StateProtectorTests
             .Should().BeFalse();
         back.Should().BeNull();
     }
+
+    [Fact]
+    public void Non_base64_payload_fails_gracefully()
+    {
+        var p = NewProtector();
+        // valid dot-split, but payload is not base64url — must return false, not throw
+        NewProtector().TryUnprotect("!!!.AAAA", TimeSpan.FromMinutes(10), 1_000_060, out var back)
+            .Should().BeFalse();
+        back.Should().BeNull();
+    }
+
+    [Fact]
+    public void Future_dated_state_fails_validation()
+    {
+        var p = NewProtector();
+        var token = p.Protect(SampleState()); // issued at 1_000_000
+        // now is BEFORE issued time → negative age → must reject
+        p.TryUnprotect(token, TimeSpan.FromMinutes(10), nowUnix: 999_000, out _)
+            .Should().BeFalse();
+    }
 }
