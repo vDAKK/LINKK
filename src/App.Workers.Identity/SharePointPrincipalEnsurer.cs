@@ -23,7 +23,7 @@ public sealed class SharePointPrincipalEnsurer : ISharePointPrincipalEnsurer
             var user = await ctx.Web.EnsureUserAsync(loginOrUpn).ConfigureAwait(false);
             return user.LoginName;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogDebug(ex, "EnsureUser failed for {Login} on {Tenant}", loginOrUpn, target.TenantDomain);
             return null;
