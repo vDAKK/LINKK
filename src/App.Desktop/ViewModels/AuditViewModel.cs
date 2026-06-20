@@ -20,6 +20,15 @@ public sealed partial class AuditViewModel : ViewModelBase
 
     [ObservableProperty] private int _score;
     [ObservableProperty] private string _scoreBand = "—";
+
+    /// <summary>True when the score band is "Bon" (score ≥ 80).</summary>
+    public bool ScoreIsGood => ScoreBand == "Bon";
+
+    /// <summary>True when the score band is "À surveiller" (50–79).</summary>
+    public bool ScoreIsWarn => ScoreBand == "À surveiller";
+
+    /// <summary>True when the score band is "À traiter" (&lt; 50).</summary>
+    public bool ScoreIsDanger => ScoreBand == "À traiter";
     [ObservableProperty] private string _volumetrieLine = "";
     [ObservableProperty] private string _attentionLine = "";
     [ObservableProperty] private bool _isWorking;
@@ -93,6 +102,13 @@ public sealed partial class AuditViewModel : ViewModelBase
             IsWorking = false;
             PercentComplete = 100;
         }
+    }
+
+    partial void OnScoreBandChanged(string value)
+    {
+        OnPropertyChanged(nameof(ScoreIsGood));
+        OnPropertyChanged(nameof(ScoreIsWarn));
+        OnPropertyChanged(nameof(ScoreIsDanger));
     }
 
     partial void OnIsWorkingChanged(bool value) => RunAuditCommand.NotifyCanExecuteChanged();

@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:LINKK.Desktop.ViewModels"
+             xmlns:v="using:LINKK.Desktop.Views"
              xmlns:assess="using:LINKK.Workers.Discovery.Assessment"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -47,8 +48,9 @@
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock FontSize="38" FontWeight="Bold"
                                                Text="{Binding Score}"
-                                               Classes.success="{Binding ScoreBand, Converter={x:Static StringConverters.IsNotNullOrEmpty}, ConverterParameter='Bon'}"
-                                               Foreground="{StaticResource TextStrong}"/>
+                                               Classes.success="{Binding ScoreIsGood}"
+                                               Classes.warn="{Binding ScoreIsWarn}"
+                                               Classes.danger="{Binding ScoreIsDanger}"/>
                                     <TextBlock Text="/100" FontSize="18"
                                                Foreground="{StaticResource Text3}"
                                                VerticalAlignment="Bottom" Margin="0,0,0,6"/>
@@ -94,7 +96,8 @@
                                 <TextBlock Grid.Column="4" Text="Recommandation" Classes="label"/>
                             </Grid>
                             <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource BorderSoft}"/>
-                            <ItemsControl ItemsSource="{Binding Findings}">
+                            <ScrollViewer>
+                                <ItemsControl ItemsSource="{Binding Findings}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="assess:AssessmentFinding">
                                         <Border BorderThickness="0,0,0,1"
@@ -103,8 +106,8 @@
                                             <Grid ColumnDefinitions="80,120,2*,3*,2*">
                                                 <Border Grid.Column="0"
                                                         Classes="pill neutral"
-                                                        Classes.danger="{Binding Severity, Converter={x:Static StringConverters.IsNotNullOrEmpty}, ConverterParameter='Error'}"
-                                                        Classes.warn="{Binding Severity, Converter={x:Static StringConverters.IsNotNullOrEmpty}, ConverterParameter='Warning'}"
+                                                        Classes.danger="{Binding Severity, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Error}"
+                                                        Classes.warn="{Binding Severity, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Warning}"
                                                         HorizontalAlignment="Left">
                                                     <TextBlock Text="{Binding Severity}"
                                                                FontWeight="SemiBold" FontSize="11"/>
@@ -120,7 +123,8 @@
                                         </Border>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
-                            </ItemsControl>
+                                </ItemsControl>
+                            </ScrollViewer>
                         </DockPanel>
                     </Border>
                 </StackPanel>
