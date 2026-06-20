@@ -104,6 +104,7 @@ internal static class AppHost
         builder.Services.AddSingleton<ShellViewModel>();
         builder.Services.AddSingleton<HomeViewModel>();
         builder.Services.AddSingleton<AuditViewModel>();
+        builder.Services.AddSingleton<AuditTrailViewModel>();
         builder.Services.AddSingleton<IndustrialisationViewModel>();
         builder.Services.AddSingleton<SettingsViewModel>();
         builder.Services.AddSingleton<ConnectionViewModel>();

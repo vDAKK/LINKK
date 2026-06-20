@@ -22,6 +22,7 @@ public partial class ShellViewModel : ViewModelBase
     private readonly PowerPlatformViewModel _powerPlatform;
     private readonly CustomFormMigrationViewModel _customForms;
     private readonly AuditViewModel _audit;
+    private readonly AuditTrailViewModel _auditTrail;
     private readonly IndustrialisationViewModel _industrialisation;
     private readonly SettingsViewModel _settings;
 
@@ -156,6 +157,7 @@ public partial class ShellViewModel : ViewModelBase
         PowerPlatformViewModel powerPlatform,
         CustomFormMigrationViewModel customForms,
         AuditViewModel audit,
+        AuditTrailViewModel auditTrail,
         IndustrialisationViewModel industrialisation,
         SettingsViewModel settings)
     {
@@ -166,6 +168,7 @@ public partial class ShellViewModel : ViewModelBase
         _powerPlatform = powerPlatform;
         _customForms = customForms;
         _audit = audit;
+        _auditTrail = auditTrail;
         _industrialisation = industrialisation;
         _settings = settings;
 
@@ -256,6 +259,7 @@ public partial class ShellViewModel : ViewModelBase
             case NavTab.History: GoHistory(); break;
             case NavTab.Industrialisation: GoIndustrialisation(); break;
             case NavTab.Audit: GoAudit(); break;
+            case NavTab.AuditTrail: GoAuditTrail(); break;
             case NavTab.Settings: GoSettings(); break;
         }
     }
@@ -391,6 +395,14 @@ public partial class ShellViewModel : ViewModelBase
     }
 
     [RelayCommand]
+    private void GoAuditTrail()
+    {
+        SetContext(NavTab.AuditTrail, "Pilotage", "Journal d'audit");
+        CurrentPage = _auditTrail;
+        _ = _auditTrail.LoadAsync();
+    }
+
+    [RelayCommand]
     private void GoIndustrialisation()
     {
         SetContext(NavTab.Industrialisation, "Pilotage", "Industrialisation");
@@ -436,6 +448,8 @@ public enum NavTab
     CustomForms,
     /// <summary>Audit module — designed "Bientôt" placeholder in Pilotage.</summary>
     Audit,
+    /// <summary>Journal d'audit — live audit-trail view backed by IAuditTrail.</summary>
+    AuditTrail,
     /// <summary>Industrialisation (batch migration) — "Bientôt" placeholder.</summary>
     Industrialisation,
     /// <summary>Paramètres screen (density, accent, migration toggles).</summary>
