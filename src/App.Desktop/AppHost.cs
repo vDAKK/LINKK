@@ -67,12 +67,15 @@ internal static class AppHost
         // at call time. Instead it is built transiently via a factory delegate that
         // resolves gateways from a per-scan GraphServiceClient.
         builder.Services.AddSingleton<IAuditStore, AuditStore>();
+        builder.Services.AddSingleton<LINKK.Workers.Governance.Inventory.IInventoryReadService,
+            LINKK.Workers.Governance.Inventory.InventoryReadService>();
         builder.Services.AddTransient<IAuditScanService>(sp =>
             new FactoryAuditScanService(
                 sp.GetRequiredService<IGraphClientFactory>(),
                 sp.GetRequiredService<IAuditStore>(),
                 sp.GetRequiredService<ILogger<TenantCrawler>>(),
-                sp.GetRequiredService<ILogger<AuditScanService>>()));
+                sp.GetRequiredService<ILogger<AuditScanService>>(),
+                sp.GetRequiredService<ILogger<LINKK.Workers.Governance.Crawl.GraphGroupsGateway>>()));
 
         // ListCopyService falls back to direct REST POST against
         // AddValidateUpdateItemUsingPath when PnP.Core's dictionary-add

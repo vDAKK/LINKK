@@ -18,17 +18,20 @@ public sealed class FactoryAuditScanService : IAuditScanService
     private readonly IAuditStore _store;
     private readonly ILogger<TenantCrawler> _crawlerLogger;
     private readonly ILogger<AuditScanService> _scanLogger;
+    private readonly ILogger<GraphGroupsGateway> _groupsGatewayLogger;
 
     public FactoryAuditScanService(
         IGraphClientFactory clientFactory,
         IAuditStore store,
         ILogger<TenantCrawler> crawlerLogger,
-        ILogger<AuditScanService> scanLogger)
+        ILogger<AuditScanService> scanLogger,
+        ILogger<GraphGroupsGateway> groupsGatewayLogger)
     {
         _clientFactory = clientFactory;
         _store = store;
         _crawlerLogger = crawlerLogger;
         _scanLogger = scanLogger;
+        _groupsGatewayLogger = groupsGatewayLogger;
     }
 
     public async Task<Guid> RunScanAsync(
@@ -39,7 +42,7 @@ public sealed class FactoryAuditScanService : IAuditScanService
     {
         var graphClient = await _clientFactory.CreateAsync(connection, ct).ConfigureAwait(false);
         var sitesGateway = new GraphSitesGateway(graphClient);
-        var groupsGateway = new GraphGroupsGateway(graphClient);
+        var groupsGateway = new GraphGroupsGateway(graphClient, _groupsGatewayLogger);
         var crawler = new TenantCrawler(sitesGateway, groupsGateway, _crawlerLogger);
         var service = new AuditScanService(crawler, _store, _scanLogger);
         return await service.RunScanAsync(connection, scope, progress, ct).ConfigureAwait(false);

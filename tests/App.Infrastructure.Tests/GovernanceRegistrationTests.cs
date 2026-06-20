@@ -52,7 +52,8 @@ public sealed class GovernanceRegistrationTests
                 sp.GetRequiredService<IGraphClientFactory>(),
                 sp.GetRequiredService<IAuditStore>(),
                 sp.GetRequiredService<ILogger<LINKK.Workers.Governance.Crawl.TenantCrawler>>(),
-                sp.GetRequiredService<ILogger<AuditScanService>>()));
+                sp.GetRequiredService<ILogger<AuditScanService>>(),
+                sp.GetRequiredService<ILogger<LINKK.Workers.Governance.Crawl.GraphGroupsGateway>>()));
 
         using var sp = services.BuildServiceProvider();
 

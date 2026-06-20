@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Microsoft.Graph;
 using Microsoft.Graph.Models;
 using Microsoft.Graph.Sites.GetAllSites;
@@ -93,20 +94,34 @@ public sealed class GraphSitesGateway : IGraphSitesGateway
 
 /// <summary>
 /// Graph 5.56 implementation of <see cref="IGraphGroupsGateway"/>.
-/// Calls <c>graph.Groups.GetAsync</c> with <c>$select</c> and pages via @odata.nextLink.
-/// Member/owner counts are left null (require separate per-group calls).
+/// Calls <c>graph.Groups.GetAsync</c> with <c>$select</c>, <c>ConsistencyLevel: eventual</c>,
+/// and <c>$count=true</c> (enables advanced query; returns total group count on the collection,
+/// not per-group member/owner counts).  Per-group member/owner counts are NOT available via a
+/// standard list call without N additional round-trips, so <c>MemberCount</c>/<c>OwnerCount</c>
+/// are left null and the UI shows "—".
 /// Teams detection: inferred from the presence of the <c>team</c> navigation property
 /// (requires "team" to be in $expand or $select — omitted here for performance; left empty).
 /// </summary>
 public sealed class GraphGroupsGateway : IGraphGroupsGateway
 {
     private readonly GraphServiceClient _graph;
+    private readonly ILogger<GraphGroupsGateway> _logger;
 
-    public GraphGroupsGateway(GraphServiceClient graph) => _graph = graph;
+    public GraphGroupsGateway(
+        GraphServiceClient graph,
+        ILogger<GraphGroupsGateway> logger)
+    {
+        _graph = graph;
+        _logger = logger;
+    }
 
     public async IAsyncEnumerable<GraphGroupDto> GetGroupsAsync(
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
+        _logger.LogDebug(
+            "GraphGroupsGateway: MemberCount/OwnerCount are not populated " +
+            "(per-group counts require N additional round-trips; left null, UI shows '—').");
+
         var page = await _graph.Groups
             .GetAsync(rc =>
             {
@@ -116,6 +131,8 @@ public sealed class GraphGroupsGateway : IGraphGroupsGateway
                     "visibility", "createdDateTime",
                 ];
                 rc.QueryParameters.Top = 999;
+                rc.QueryParameters.Count = true;
+                rc.Headers.Add("ConsistencyLevel", "eventual");
             }, ct)
             .ConfigureAwait(false);
 
