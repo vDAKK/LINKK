@@ -3,7 +3,7 @@
              xmlns:vm="using:LINKK.Desktop.ViewModels"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-             mc:Ignorable="d" d:DesignWidth="1000" d:DesignHeight="700"
+             mc:Ignorable="d" d:DesignWidth="1200" d:DesignHeight="900"
              x:Class="LINKK.Desktop.Views.GovernanceView"
              x:DataType="vm:GovernanceViewModel">
     <ScrollViewer>
@@ -40,43 +40,170 @@
                     <TextBlock Classes="muted" VerticalAlignment="Center" Text="{Binding CurrentPhase}"/>
                 </StackPanel>
 
-                <!-- result cards: visible once HasResult is true -->
-                <StackPanel IsVisible="{Binding HasResult}">
+                <!-- no-scan-yet hint: source connected but no result loaded yet -->
+                <TextBlock Classes="muted" FontSize="12"
+                           IsVisible="{Binding !HasResult}"
+                           Text="{Binding LastScanLine}"/>
+
+                <!-- inventory section: visible once an inventory snapshot exists -->
+                <StackPanel IsVisible="{Binding HasInventory}" Spacing="0">
 
                     <!-- last-scan timestamp/status -->
-                    <TextBlock Classes="muted" FontSize="12" Margin="0,0,0,12"
+                    <TextBlock Classes="muted" FontSize="12" Margin="0,0,0,16"
                                Text="{Binding LastScanLine}"/>
 
-                    <!-- count cards -->
-                    <Grid ColumnDefinitions="*,*" Margin="0,0,0,16">
-                        <!-- sites card -->
+                    <!-- summary cards (4-column row) -->
+                    <Grid ColumnDefinitions="*,*,*,*" Margin="0,0,0,24">
+
+                        <!-- Sites card -->
                         <Border Grid.Column="0" Classes="card card-pad" Margin="0,0,8,0">
                             <StackPanel>
                                 <TextBlock Classes="eyebrow" Text="SITES SHAREPOINT"/>
                                 <TextBlock FontSize="38" FontWeight="Bold"
                                            Foreground="{StaticResource TextStrong}"
-                                           Text="{Binding SiteCount}"/>
+                                           Text="{Binding SiteCountValue}"/>
                                 <TextBlock Classes="muted" FontSize="12" Text="sites découverts"/>
                             </StackPanel>
                         </Border>
 
-                        <!-- groups card -->
-                        <Border Grid.Column="1" Classes="card card-pad" Margin="8,0,0,0">
+                        <!-- Groupes card -->
+                        <Border Grid.Column="1" Classes="card card-pad" Margin="4,0,4,0">
                             <StackPanel>
                                 <TextBlock Classes="eyebrow" Text="GROUPES M365"/>
                                 <TextBlock FontSize="38" FontWeight="Bold"
                                            Foreground="{StaticResource TextStrong}"
-                                           Text="{Binding GroupCount}"/>
+                                           Text="{Binding GroupCountValue}"/>
                                 <TextBlock Classes="muted" FontSize="12" Text="groupes découverts"/>
                             </StackPanel>
                         </Border>
-                    </Grid>
-                </StackPanel>
 
-                <!-- no-scan-yet hint: source connected but no result loaded yet -->
-                <TextBlock Classes="muted" FontSize="12"
-                           IsVisible="{Binding !HasResult}"
-                           Text="{Binding LastScanLine}"/>
+                        <!-- Stockage total card -->
+                        <Border Grid.Column="2" Classes="card card-pad" Margin="4,0,4,0">
+                            <StackPanel>
+                                <TextBlock Classes="eyebrow" Text="STOCKAGE TOTAL"/>
+                                <TextBlock FontSize="38" FontWeight="Bold"
+                                           Foreground="{StaticResource TextStrong}"
+                                           Text="{Binding StorageText}"/>
+                                <TextBlock Classes="muted" FontSize="12" Text="utilisé"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Teams connectés card -->
+                        <Border Grid.Column="3" Classes="card card-pad" Margin="8,0,0,0">
+                            <StackPanel>
+                                <TextBlock Classes="eyebrow" Text="TEAMS CONNECTÉS"/>
+                                <TextBlock FontSize="38" FontWeight="Bold"
+                                           Foreground="{StaticResource TextStrong}"
+                                           Text="{Binding TeamsCountValue}"/>
+                                <TextBlock Classes="muted" FontSize="12" Text="sites avec Teams"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <!-- ── Sites table ── -->
+                    <TextBlock Classes="eyebrow" Margin="0,0,0,8" Text="SITES"/>
+
+                    <TextBox PlaceholderText="Filtrer les sites…"
+                             Text="{Binding SiteFilter}"
+                             Margin="0,0,0,8"
+                             MaxWidth="360"
+                             HorizontalAlignment="Left"/>
+
+                    <Border Classes="card" Padding="0" Margin="0,0,0,24">
+                        <DockPanel>
+                            <!-- header row -->
+                            <Grid DockPanel.Dock="Top"
+                                  ColumnDefinitions="3*,2*,1.5*,1.5*,80"
+                                  Margin="14,10">
+                                <TextBlock Grid.Column="0" Text="Titre" Classes="label"/>
+                                <TextBlock Grid.Column="1" Text="Modèle" Classes="label"/>
+                                <TextBlock Grid.Column="2" Text="Stockage" Classes="label"/>
+                                <TextBlock Grid.Column="3" Text="Créé le" Classes="label"/>
+                                <TextBlock Grid.Column="4" Text="Teams" Classes="label"/>
+                            </Grid>
+                            <Border DockPanel.Dock="Top" Height="1"
+                                    Background="{StaticResource BorderSoft}"/>
+                            <ItemsControl ItemsSource="{Binding Sites}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:SiteRow">
+                                        <Border BorderThickness="0,0,0,1"
+                                                BorderBrush="{StaticResource BorderSoft}"
+                                                Padding="14,9">
+                                            <Grid ColumnDefinitions="3*,2*,1.5*,1.5*,80">
+                                                <TextBlock Grid.Column="0" Text="{Binding Title}"
+                                                           Classes="body"
+                                                           TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding Template}"
+                                                           Classes="muted" FontSize="12"
+                                                           TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Grid.Column="2" Text="{Binding StorageText}"
+                                                           Classes="muted" FontSize="12"/>
+                                                <TextBlock Grid.Column="3" Text="{Binding CreatedText}"
+                                                           Classes="muted" FontSize="12"/>
+                                                <TextBlock Grid.Column="4" Text="{Binding TeamsText}"
+                                                           Classes="muted" FontSize="12"/>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </DockPanel>
+                    </Border>
+
+                    <!-- ── Groupes table ── -->
+                    <TextBlock Classes="eyebrow" Margin="0,0,0,8" Text="GROUPES"/>
+
+                    <TextBox PlaceholderText="Filtrer les groupes…"
+                             Text="{Binding GroupFilter}"
+                             Margin="0,0,0,8"
+                             MaxWidth="360"
+                             HorizontalAlignment="Left"/>
+
+                    <Border Classes="card" Padding="0">
+                        <DockPanel>
+                            <!-- header row -->
+                            <Grid DockPanel.Dock="Top"
+                                  ColumnDefinitions="3*,1.5*,1.5*,80,80,1.5*"
+                                  Margin="14,10">
+                                <TextBlock Grid.Column="0" Text="Nom" Classes="label"/>
+                                <TextBlock Grid.Column="1" Text="Type" Classes="label"/>
+                                <TextBlock Grid.Column="2" Text="Visibilité" Classes="label"/>
+                                <TextBlock Grid.Column="3" Text="Membres" Classes="label"/>
+                                <TextBlock Grid.Column="4" Text="Propriétaires" Classes="label"/>
+                                <TextBlock Grid.Column="5" Text="Créé le" Classes="label"/>
+                            </Grid>
+                            <Border DockPanel.Dock="Top" Height="1"
+                                    Background="{StaticResource BorderSoft}"/>
+                            <ItemsControl ItemsSource="{Binding Groups}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:GroupRow">
+                                        <Border BorderThickness="0,0,0,1"
+                                                BorderBrush="{StaticResource BorderSoft}"
+                                                Padding="14,9">
+                                            <Grid ColumnDefinitions="3*,1.5*,1.5*,80,80,1.5*">
+                                                <TextBlock Grid.Column="0" Text="{Binding Name}"
+                                                           Classes="body"
+                                                           TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding GroupType}"
+                                                           Classes="muted" FontSize="12"
+                                                           TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Grid.Column="2" Text="{Binding Visibility}"
+                                                           Classes="muted" FontSize="12"/>
+                                                <TextBlock Grid.Column="3" Text="{Binding MembersText}"
+                                                           Classes="muted" FontSize="12"/>
+                                                <TextBlock Grid.Column="4" Text="{Binding OwnersText}"
+                                                           Classes="muted" FontSize="12"/>
+                                                <TextBlock Grid.Column="5" Text="{Binding CreatedText}"
+                                                           Classes="muted" FontSize="12"/>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </DockPanel>
+                    </Border>
+
+                </StackPanel>
 
             </StackPanel>
         </Border>
