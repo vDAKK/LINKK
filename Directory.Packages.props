@@ -114,6 +114,23 @@
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.0" />
   </ItemGroup>
 
+  <ItemGroup Label="Transitive security pins (NU1903 — force fixed versions of vulnerable transitives)">
+    <!-- Microsoft.Graph 5.56.0 pulls Kiota.Abstractions 1.9.1 (GHSA-7j59-v9qr-6fq9).
+         Pin the latest 1.x (1.22.2) — stays on the v1 abstractions API Graph 5 expects;
+         2.0.0 is a major break. -->
+    <PackageVersion Include="Microsoft.Kiota.Abstractions" Version="1.22.2" />
+    <!-- Microsoft.Data.Sqlite 9.0.0 pulls SQLitePCLRaw.lib.e_sqlite3 2.1.10
+         (GHSA-2m69-gcr7-jv3q — bundled SQLite < 3.50.2). NO fixed version exists
+         yet: the advisory affects up to and including 2.1.11 and lists "Patched:
+         None" — SQLitePCLRaw hasn't shipped a build with patched SQLite. Pin 2.1.11
+         (latest) so we adopt the fix automatically once published; until then NU1903
+         on this package is an unactionable upstream gap (stays in WarningsNotAsErrors). -->
+    <PackageVersion Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.11" />
+    <!-- PnP/OpenXml pull System.IO.Packaging 8.0.0 (GHSA-f32c-w444-8ppv,
+         GHSA-qj66-m88j-hmgj). Pin 10.0.9 to align with the net10 runtime. -->
+    <PackageVersion Include="System.IO.Packaging" Version="10.0.9" />
+  </ItemGroup>
+
   <ItemGroup Label="Testing (versions pulled by xunit template)">
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageVersion Include="xunit" Version="2.9.3" />
