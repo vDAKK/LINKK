@@ -6,6 +6,8 @@ public sealed record AssessmentReport
     public required int ListsScanned { get; init; }
     public required int ItemsScanned { get; init; }
     public required TimeSpan Duration { get; init; }
+    public long TotalBytes { get; init; }
+    public bool SizeSampled { get; init; }
 
     public int CountBySeverity(AssessmentSeverity sev) => Findings.Count(f => f.Severity == sev);
 }
