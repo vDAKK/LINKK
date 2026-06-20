@@ -71,3 +71,6 @@ secrets/
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# Superpowers SDD scratch (briefs, reports, ledgers, diffs)
+.superpowers/
