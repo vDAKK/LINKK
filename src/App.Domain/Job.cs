@@ -30,4 +30,5 @@ public sealed record JobOptions
     public MigrationMode Mode { get; init; } = MigrationMode.Full;
     public int MaxParallelism { get; init; } = 4;
     public int MaxRequestsPerSecond { get; init; } = 10;
+    public AuditLevel AuditLevel { get; init; } = AuditLevel.Summary;
 }

@@ -93,3 +93,31 @@ public enum MigrationMode
     ResumeFailedOnly,
     DryRun,
 }
+
+public enum AuditLevel
+{
+    ErrorsOnly,
+    Summary,
+    Full,
+}
+
+public enum AuditEventType
+{
+    JobStarted,
+    JobCompleted,
+    JobFailed,
+    JobPaused,
+    JobCancelled,
+    ArtifactMigrated,
+    ArtifactSkipped,
+    ArtifactFailed,
+    PhaseSummary,
+}
+
+public enum AuditOutcome
+{
+    Success,
+    Skipped,
+    Failure,
+    Info,
+}
