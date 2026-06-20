@@ -83,6 +83,8 @@ public sealed class PermissionsCopyService : IPermissionsCopyService
             var (sourcePrincipal, isGroup, displayName) = ResolveSourcePrincipal(sourceCtx, ra.PrincipalId);
             if (sourcePrincipal is null)
             {
+                // No display name available here (principal not found in SiteUsers/SiteGroups), so unresolvedPrincipals
+                // is not updated — the count may exceed the list length; this is deliberate, not a bug.
                 unresolved++;
                 continue;
             }
@@ -97,8 +99,17 @@ public sealed class PermissionsCopyService : IPermissionsCopyService
             var plan = AssignmentPlanner.Plan(resolution, roles, map);
             if (plan is null)
             {
-                unresolved++;
-                unresolvedPrincipals.Add(displayName ?? sourcePrincipal);
+                if (resolution.TargetLogin is null)
+                {
+                    // Identity resolution failed — principal is genuinely unresolved.
+                    unresolved++;
+                    unresolvedPrincipals.Add(displayName ?? sourcePrincipal);
+                }
+                else
+                {
+                    // Identity resolved but all roles were Limited Access or otherwise unmappable — not an identity failure.
+                    skipped++;
+                }
                 _logger.LogWarning("Could not plan assignment for principal {Login} on target tenant", sourcePrincipal);
                 continue;
             }
@@ -181,6 +192,8 @@ public sealed class PermissionsCopyService : IPermissionsCopyService
             var (sourcePrincipal, isGroup, displayName) = ResolveSourcePrincipal(sourceCtx, ra.PrincipalId);
             if (sourcePrincipal is null)
             {
+                // No display name available here (principal not found in SiteUsers/SiteGroups), so unresolvedPrincipals
+                // is not updated — the count may exceed the list length; this is deliberate, not a bug.
                 unresolved++;
                 continue;
             }
@@ -195,8 +208,17 @@ public sealed class PermissionsCopyService : IPermissionsCopyService
             var plan = AssignmentPlanner.Plan(resolution, roles, map);
             if (plan is null)
             {
-                unresolved++;
-                unresolvedPrincipals.Add(displayName ?? sourcePrincipal);
+                if (resolution.TargetLogin is null)
+                {
+                    // Identity resolution failed — principal is genuinely unresolved.
+                    unresolved++;
+                    unresolvedPrincipals.Add(displayName ?? sourcePrincipal);
+                }
+                else
+                {
+                    // Identity resolved but all roles were Limited Access or otherwise unmappable — not an identity failure.
+                    skipped++;
+                }
                 continue;
             }
 
@@ -308,6 +330,8 @@ public sealed class PermissionsCopyService : IPermissionsCopyService
                 var (sourcePrincipal, isGroup, displayName) = ResolveSourcePrincipal(sourceCtx, ra.PrincipalId);
                 if (sourcePrincipal is null)
                 {
+                    // No display name available here (principal not found in SiteUsers/SiteGroups), so unresolvedPrincipals
+                    // is not updated — the count may exceed the list length; this is deliberate, not a bug.
                     unresolved++;
                     continue;
                 }
@@ -322,8 +346,17 @@ public sealed class PermissionsCopyService : IPermissionsCopyService
                 var plan = AssignmentPlanner.Plan(resolution, roles, map);
                 if (plan is null)
                 {
-                    unresolved++;
-                    unresolvedPrincipals.Add(displayName ?? sourcePrincipal);
+                    if (resolution.TargetLogin is null)
+                    {
+                        // Identity resolution failed — principal is genuinely unresolved.
+                        unresolved++;
+                        unresolvedPrincipals.Add(displayName ?? sourcePrincipal);
+                    }
+                    else
+                    {
+                        // Identity resolved but all roles were Limited Access or otherwise unmappable — not an identity failure.
+                        skipped++;
+                    }
                     continue;
                 }
 
