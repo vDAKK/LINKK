@@ -86,7 +86,8 @@ public sealed class GraphSitesGateway : IGraphSitesGateway
         Template: null,
         CreatedAt: site.CreatedDateTime,
         StorageUsedBytes: null,
-        GroupId: site.SharepointIds?.SiteId,
+        GroupId: null,
+        // IsTeamsConnected + GroupId (owning group) enriched in the Inventory pillar (sub-project 1); not reliably available from getAllSites alone.
         IsTeamsConnected: false);
 }
 
