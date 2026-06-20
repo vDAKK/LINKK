@@ -9,6 +9,7 @@
     <ProjectReference Include="..\..\src\App.Application\App.Application.csproj" />
     <ProjectReference Include="..\..\src\App.Domain\App.Domain.csproj" />
     <ProjectReference Include="..\..\src\App.Infrastructure\App.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\App.Workers.Governance\App.Workers.Governance.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" />

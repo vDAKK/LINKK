@@ -75,7 +75,12 @@ public static class InfrastructureServiceCollectionExtensions
             new AuditSqliteConnectionFactory(
                 sp.GetRequiredService<ILogger<AuditSqliteConnectionFactory>>()));
 
-        services.AddSingleton<IGraphTokenProvider, BrokerGraphTokenProvider>();
+        // Register a deferred provider that fails at call time (not resolution time).
+        // The container resolves cleanly so the app starts and the Governance screen loads.
+        // A real broker-backed provider is substituted by calling AddLinkkBroker() after
+        // this method, which appends a new IGraphTokenProvider descriptor that wins at
+        // resolution time (last-wins in Microsoft.Extensions.DependencyInjection).
+        services.AddSingleton<IGraphTokenProvider, DeferredGraphTokenProvider>();
         services.AddSingleton<IGraphClientFactory, GraphClientFactory>();
 
         return services;
