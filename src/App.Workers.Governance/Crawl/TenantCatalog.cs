@@ -23,20 +23,16 @@ public sealed record AuditGroup
     public required string GroupId { get; init; }
     public required string DisplayName { get; init; }
     public required string GroupType { get; init; }
-    public bool SecurityEnabled { get; init; }
     public string? Visibility { get; init; }
     public int? MemberCount { get; init; }
     public int? OwnerCount { get; init; }
     public DateTimeOffset? CreatedAt { get; init; }
-    public IReadOnlyList<string> ResourceProvisioningOptions { get; init; } = [];
 }
 
 public sealed record CrawlProgress
 {
-    public required string Id { get; init; }
-    public required string Status { get; init; }
-    public int SitesCrawled { get; init; }
-    public int GroupsCrawled { get; init; }
-    public DateTimeOffset? StartedAt { get; init; }
-    public DateTimeOffset? CompletedAt { get; init; }
+    public required string Phase { get; init; }   // "Sites" | "Groups"
+    public required int Done { get; init; }
+    public int? Total { get; init; }
+    public string? Current { get; init; }
 }
