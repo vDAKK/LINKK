@@ -34,7 +34,7 @@ public static class AuditCanonical
         Append(sb, e.Actor);
         return sb.ToString();
 
-        static void Append(StringBuilder sb, string? value) => sb.Append(value ?? " ").Append('');
+        static void Append(StringBuilder sb, string? value) => sb.Append(value ?? "").Append('');
     }
 
     public static string ComputeHash(string prevHash, AuditEvent e)

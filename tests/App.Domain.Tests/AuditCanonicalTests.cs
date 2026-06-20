@@ -46,4 +46,12 @@ public sealed class AuditCanonicalTests
         AuditCanonical.ComputeHash(AuditCanonical.GenesisHash, e)
             .Should().NotBe(AuditCanonical.ComputeHash("ff".PadRight(64, 'f'), e));
     }
+
+    [Fact]
+    public void Canonical_distinguishes_null_from_single_space()
+    {
+        var withNull = Sample() with { SourcePath = null };
+        var withSpace = Sample() with { SourcePath = " " };
+        AuditCanonical.Canonical(withNull).Should().NotBe(AuditCanonical.Canonical(withSpace));
+    }
 }
