@@ -2,6 +2,7 @@ using System.Diagnostics;
 using LINKK.Domain;
 using LINKK.Infrastructure.SharePoint;
 using Microsoft.Extensions.Logging;
+using PnP.Core;
 using PnP.Core.Model.SharePoint;
 using PnP.Core.QueryModel;
 
@@ -72,6 +73,8 @@ public sealed class AssessmentService : IAssessmentService
 
         var findings = new List<AssessmentFinding>();
         int itemsScanned = 0;
+        long totalBytes = 0L;
+        bool sizeSampled = false;
         int listIndex = 0;
 
         foreach (var listId in sourceListIds)
@@ -89,8 +92,9 @@ public sealed class AssessmentService : IAssessmentService
                     l => l.ItemCount,
                     l => l.HasUniqueRoleAssignments,
                     l => l.Hidden,
+                    l => l.DefaultNewFormUrl,
                     l => l.Fields.QueryProperties(
-                        f => f.InternalName, f => f.Title, f => f.FieldTypeKind,
+                        f => f.InternalName, f => f.Title, f => f.FieldTypeKind, f => f.TypeAsString,
                         f => f.Hidden, f => f.LookupList, f => f.AllowMultipleValues)).ConfigureAwait(false);
             }
             catch (Exception ex)
@@ -116,11 +120,25 @@ public sealed class AssessmentService : IAssessmentService
             ScanListMetadata(list, findings);
             ScanListFields(list, sourceListIds, findings);
 
+            // Track whether the volumétrie sample is partial for this list.
+            if (list.ItemCount > ListViewThreshold)
+            {
+                sizeSampled = true;
+            }
+
             // Sample items (cap at 5000 to keep assessment fast).
             try
             {
-                await list.LoadItemsByCamlQueryAsync("<View Scope='RecursiveAll'><RowLimit>5000</RowLimit></View>").ConfigureAwait(false);
-                itemsScanned += ScanListItems(list, findings);
+                // Include HasUniqueRoleAssignments so ScanListItems can count
+                // items with broken permission inheritance without extra round-trips.
+                // IListItem implements ISecurableObject; the cast is needed because
+                // HasUniqueRoleAssignments is declared on ISecurableObject, not IListItem directly.
+                await list.LoadItemsByCamlQueryAsync(
+                    "<View Scope='RecursiveAll'><RowLimit>5000</RowLimit></View>",
+                    i => ((ISecurableObject)i).HasUniqueRoleAssignments).ConfigureAwait(false);
+                var (scanned, listBytes) = ScanListItems(list, findings);
+                itemsScanned += scanned;
+                totalBytes += listBytes;
             }
             catch (Exception ex)
             {
@@ -143,6 +161,8 @@ public sealed class AssessmentService : IAssessmentService
             ListsScanned = sourceListIds.Count,
             ItemsScanned = itemsScanned,
             Duration = stopwatch.Elapsed,
+            TotalBytes = totalBytes,
+            SizeSampled = sizeSampled,
         };
 
         _logger.LogInformation(
@@ -199,6 +219,22 @@ public sealed class AssessmentService : IAssessmentService
                 Detail = "The list breaks inheritance from the site. Enable 'Copier permissions liste' on the migration tab to bring those role assignments across.",
             });
         }
+
+        // Custom form detection: Power Apps customization changes DefaultNewFormUrl
+        // from the standard relative path (/Lists/<name>/NewForm.aspx) to an absolute
+        // PowerApps URL. A non-empty URL containing "/PowerApps/" or pointing away from
+        // the canonical SP form path is treated as a customized form signal.
+        // Note: JSON column / field formatting does NOT change DefaultNewFormUrl, so
+        // this heuristic only catches Power Apps forms — pure JSON formatting is not
+        // detected here and will not trigger this finding.
+        var formUrl = list.DefaultNewFormUrl;
+        var formCustomized = !string.IsNullOrEmpty(formUrl)
+            && formUrl.Contains("/PowerApps/", StringComparison.OrdinalIgnoreCase);
+        var form = AssessmentChecks.CustomForm(list.Title, formCustomized);
+        if (form is not null)
+        {
+            findings.Add(form);
+        }
     }
 
     private static void ScanListFields(IList list, IReadOnlyCollection<Guid> selection, List<AssessmentFinding> findings)
@@ -230,6 +266,16 @@ public sealed class AssessmentService : IAssessmentService
                         : "Term-store / geo / computed fields need dedicated mapping infrastructure (planned).",
                 });
             }
+
+            // Geolocation check: PnP.Core 1.15.0's FieldType enum does not include a
+            // Geolocation member (SP type ID 31 is absent). Detection uses TypeAsString
+            // which returns "Geolocation" for this column type.
+            var geo = AssessmentChecks.GeolocationField(list.Title, f.Title, f.InternalName, f.TypeAsString);
+            if (geo is not null)
+            {
+                findings.Add(geo);
+            }
+
             if (f.FieldTypeKind == FieldType.Lookup && !string.IsNullOrEmpty(f.LookupList))
             {
                 if (Guid.TryParse(f.LookupList.Trim('{', '}'), out var depId) && !selection.Contains(depId))
@@ -274,17 +320,40 @@ public sealed class AssessmentService : IAssessmentService
         return f.ReadOnlyField && f.FieldTypeKind == FieldType.Computed;
     }
 
-    private static int ScanListItems(IList list, List<AssessmentFinding> findings)
+    private static (int ItemsScanned, long ListBytes) ScanListItems(IList list, List<AssessmentFinding> findings)
     {
         int itemsScanned = 0;
+        long listBytes = 0L;
         var isLibrary = list.TemplateType == ListTemplateType.DocumentLibrary;
         int largeFileCount = 0;
         int suspiciousNameCount = 0;
         int hardLimitBreaches = 0;
+        int uniquePermCount = 0;
 
         foreach (var item in list.Items.AsEnumerable())
         {
             itemsScanned++;
+
+            // Item-level unique permissions: IListItem implements ISecurableObject.
+            // HasUniqueRoleAssignments is included in the CAML load when items are
+            // fetched with the HasUniqueRoleAssignments selector (see ScanAsync).
+            // We use a defensive pattern in case the property is not loaded for an
+            // item (e.g. folders that SP returns but didn't load the property for).
+            if (item is ISecurableObject securable)
+            {
+                try
+                {
+                    if (securable.HasUniqueRoleAssignments)
+                    {
+                        uniquePermCount++;
+                    }
+                }
+                catch (ClientException)
+                {
+                    // Property not loaded for this item — skip silently.
+                }
+            }
+
             if (!isLibrary)
             {
                 continue;
@@ -301,6 +370,7 @@ public sealed class AssessmentService : IAssessmentService
 
             if (item["File_x0020_Size"] is string fsStr && long.TryParse(fsStr, out var size))
             {
+                listBytes += size;
                 if (size >= FileSizeHardLimitBytes)
                 {
                     hardLimitBreaches++;
@@ -310,6 +380,14 @@ public sealed class AssessmentService : IAssessmentService
                     largeFileCount++;
                 }
             }
+        }
+
+        // Item unique permissions finding.
+        var perm = AssessmentChecks.UniquePermissions(
+            list.Title, uniquePermCount, (int)list.ItemCount, ListViewThreshold);
+        if (perm is not null)
+        {
+            findings.Add(perm);
         }
 
         if (largeFileCount > 0)
@@ -351,6 +429,6 @@ public sealed class AssessmentService : IAssessmentService
             });
         }
 
-        return itemsScanned;
+        return (itemsScanned, listBytes);
     }
 }
