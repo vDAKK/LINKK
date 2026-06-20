@@ -56,10 +56,9 @@ internal static class AppHost
         // just sign-in + consent; tokens are then cached in-process. The
         // broker spine (LINKK.Infrastructure.Broker.*) stays in the tree but
         // is no longer wired — kept for a future SaaS/app-only mode.
-        const string DelegatedClientId = "553e7ce4-1c33-4dcb-b23a-550498d43ce1";
         builder.Services.AddSingleton<LINKK.Domain.ISharePointTokenProvider>(sp =>
             new LINKK.Infrastructure.SharePoint.DelegatedSharePointTokenProvider(
-                DelegatedClientId,
+                LINKK.Infrastructure.SharePoint.DelegatedSharePointTokenProvider.AppClientId,
                 sp.GetRequiredService<ILogger<LINKK.Infrastructure.SharePoint.DelegatedSharePointTokenProvider>>()));
 
         // Governance: audit store + per-scan service factory.
@@ -95,6 +94,10 @@ internal static class AppHost
         builder.Services.AddSingleton<IMultiListCopyService, MultiListCopyService>();
         builder.Services.AddSingleton<ISiteSchemaCopyService, SiteSchemaCopyService>();
         builder.Services.AddSingleton<ISitePagesCopyService, SitePagesCopyService>();
+        builder.Services.AddSingleton<IRoleDefinitionGateway, RoleDefinitionGateway>();
+        builder.Services.AddSingleton<IRoleDefinitionMigrator, RoleDefinitionMigrator>();
+        builder.Services.AddSingleton<ISharePointPrincipalEnsurer, SharePointPrincipalEnsurer>();
+        builder.Services.AddSingleton<IIdentityResolver, IdentityResolver>();
         builder.Services.AddSingleton<IPermissionsCopyService, PermissionsCopyService>();
         builder.Services.AddSingleton<IMappingService, MappingService>();
         builder.Services.AddSingleton<ISiteProvisioner, SiteProvisioner>();

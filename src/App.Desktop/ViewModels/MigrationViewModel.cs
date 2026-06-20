@@ -1739,8 +1739,8 @@ public partial class MigrationViewModel : ViewModelBase
             AppendLog("Copying site permissions …");
             try
             {
-                var sp = await _permissions.CopySitePermissionsAsync(job.Source, job.Target, cancellationToken).ConfigureAwait(true);
-                AppendLog($"Site role assignments: copied={sp.RoleAssignmentsCopied}, unresolved={sp.PrincipalsUnresolved}, skipped={sp.RoleAssignmentsSkipped}");
+                var sp = await _permissions.CopySitePermissionsAsync(job, cancellationToken).ConfigureAwait(true);
+                AppendLog($"Site role assignments: copied={sp.RoleAssignmentsCopied}, unresolved={sp.PrincipalsUnresolved}, skipped={sp.RoleAssignmentsSkipped}, roleDefsCreated={sp.RoleDefinitionsCreated}");
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
@@ -1789,8 +1789,8 @@ public partial class MigrationViewModel : ViewModelBase
                     // recurring PnP "FORMS" enum bug doesn't take the whole run to FATAL.
                     try
                     {
-                        var lp = await _permissions.CopyListPermissionsAsync(job.Source, srcId, job.Target, targetId, cancellationToken).ConfigureAwait(true);
-                        AppendLog($"List '{s.Title}' role assignments: copied={lp.RoleAssignmentsCopied}, unresolved={lp.PrincipalsUnresolved}");
+                        var lp = await _permissions.CopyListPermissionsAsync(job, srcId, targetId, cancellationToken).ConfigureAwait(true);
+                        AppendLog($"List '{s.Title}' role assignments: copied={lp.RoleAssignmentsCopied}, unresolved={lp.PrincipalsUnresolved}, roleDefsCreated={lp.RoleDefinitionsCreated}");
                     }
                     catch (OperationCanceledException) { throw; }
                     catch (Exception ex)
@@ -1806,7 +1806,7 @@ public partial class MigrationViewModel : ViewModelBase
                     try
                     {
                         var ip = await _permissions.CopyItemLevelPermissionsAsync(job, srcId, targetId, null, cancellationToken).ConfigureAwait(true);
-                        AppendLog($"List '{s.Title}' per-item: copied={ip.RoleAssignmentsCopied}, skipped={ip.RoleAssignmentsSkipped}, unresolved={ip.PrincipalsUnresolved}, errors={ip.Errors.Count}");
+                        AppendLog($"List '{s.Title}' per-item: copied={ip.RoleAssignmentsCopied}, skipped={ip.RoleAssignmentsSkipped}, unresolved={ip.PrincipalsUnresolved}, roleDefsCreated={ip.RoleDefinitionsCreated}, errors={ip.Errors.Count}");
                     }
                     catch (OperationCanceledException) { throw; }
                     catch (Exception ex)

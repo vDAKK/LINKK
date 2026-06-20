@@ -1,6 +1,7 @@
 using LINKK.Application.Jobs;
 using LINKK.Domain;
 using LINKK.Infrastructure.SharePoint;
+using LINKK.Workers.Identity;
 using Microsoft.Extensions.Logging;
 using PnP.Core.Model.SharePoint;
 using PnP.Core.QueryModel;
@@ -12,20 +13,18 @@ public sealed record PermissionsCopyResult
     public required int RoleAssignmentsCopied { get; init; }
     public int RoleAssignmentsSkipped { get; init; }
     public int PrincipalsUnresolved { get; init; }
+    public int RoleDefinitionsCreated { get; init; }
+    public IReadOnlyList<string> UnresolvedPrincipals { get; init; } = [];
     public IReadOnlyList<string> Errors { get; init; } = [];
 }
 
 public interface IPermissionsCopyService
 {
-    Task<PermissionsCopyResult> CopySitePermissionsAsync(
-        TenantConnection source,
-        TenantConnection target,
-        CancellationToken cancellationToken);
+    Task<PermissionsCopyResult> CopySitePermissionsAsync(Job job, CancellationToken cancellationToken);
 
     Task<PermissionsCopyResult> CopyListPermissionsAsync(
-        TenantConnection source,
+        Job job,
         Guid sourceListId,
-        TenantConnection target,
         Guid targetListId,
         CancellationToken cancellationToken);
 
@@ -41,22 +40,26 @@ public sealed class PermissionsCopyService : IPermissionsCopyService
 {
     private readonly IPnPContextProvider _contexts;
     private readonly IJobStore _jobStore;
+    private readonly IIdentityResolver _resolver;
+    private readonly IRoleDefinitionMigrator _roleMigrator;
     private readonly ILogger<PermissionsCopyService> _logger;
 
-    public PermissionsCopyService(IPnPContextProvider contexts, IJobStore jobStore, ILogger<PermissionsCopyService> logger)
+    public PermissionsCopyService(
+        IPnPContextProvider contexts, IJobStore jobStore, IIdentityResolver resolver,
+        IRoleDefinitionMigrator roleMigrator, ILogger<PermissionsCopyService> logger)
     {
-        _contexts = contexts;
-        _jobStore = jobStore;
-        _logger = logger;
+        _contexts = contexts; _jobStore = jobStore; _resolver = resolver;
+        _roleMigrator = roleMigrator; _logger = logger;
     }
 
     public async Task<PermissionsCopyResult> CopySitePermissionsAsync(
-        TenantConnection source,
-        TenantConnection target,
+        Job job,
         CancellationToken cancellationToken)
     {
-        var sourceCtx = await _contexts.GetOrCreateAsync(source, cancellationToken).ConfigureAwait(false);
-        var targetCtx = await _contexts.GetOrCreateAsync(target, cancellationToken).ConfigureAwait(false);
+        var map = await _roleMigrator.EnsureAsync(job.Source, job.Target, cancellationToken).ConfigureAwait(false);
+
+        var sourceCtx = await _contexts.GetOrCreateAsync(job.Source, cancellationToken).ConfigureAwait(false);
+        var targetCtx = await _contexts.GetOrCreateAsync(job.Target, cancellationToken).ConfigureAwait(false);
 
         await sourceCtx.Web.LoadAsync(
             w => w.RoleAssignments.QueryProperties(
@@ -65,49 +68,52 @@ public sealed class PermissionsCopyService : IPermissionsCopyService
             w => w.SiteUsers.QueryProperties(u => u.Id, u => u.LoginName, u => u.Mail, u => u.Title),
             w => w.SiteGroups.QueryProperties(g => g.Id, g => g.LoginName, g => g.Title)).ConfigureAwait(false);
 
+        // Load target role definitions once for name lookup
+        await targetCtx.Web.LoadAsync(
+            w => w.RoleDefinitions.QueryProperties(rd => rd.Id, rd => rd.Name, rd => rd.RoleTypeKind)).ConfigureAwait(false);
+
         int copied = 0, skipped = 0, unresolved = 0;
         var errors = new List<string>();
+        var unresolvedPrincipals = new List<string>();
 
         foreach (var ra in sourceCtx.Web.RoleAssignments.AsEnumerable())
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var sourcePrincipal = ResolveSourcePrincipal(sourceCtx, ra.PrincipalId);
+            var (sourcePrincipal, isGroup, displayName) = ResolveSourcePrincipal(sourceCtx, ra.PrincipalId);
             if (sourcePrincipal is null)
             {
                 unresolved++;
                 continue;
             }
 
-            var targetPrincipalId = await ResolveTargetPrincipalIdAsync(targetCtx, sourcePrincipal).ConfigureAwait(false);
-            if (targetPrincipalId is null)
+            var kind = isGroup ? MappingType.Group : MappingType.User;
+            var resolution = await _resolver.ResolveAsync(job.Id, job.Target, kind, sourcePrincipal, cancellationToken).ConfigureAwait(false);
+
+            var roles = ra.RoleDefinitions.AsEnumerable()
+                .Select(rd => new BoundRole(rd.Name, rd.RoleTypeKind))
+                .ToList();
+
+            var plan = AssignmentPlanner.Plan(resolution, roles, map);
+            if (plan is null)
             {
                 unresolved++;
-                _logger.LogWarning("Could not resolve principal {Login} on target tenant", sourcePrincipal);
-                continue;
-            }
-
-            var roleTypes = ra.RoleDefinitions.AsEnumerable()
-                .Select(rd => rd.RoleTypeKind)
-                .Where(rt => rt != RoleType.None)
-                .Distinct()
-                .ToList();
-            if (roleTypes.Count == 0)
-            {
-                skipped++;
+                unresolvedPrincipals.Add(displayName ?? sourcePrincipal);
+                _logger.LogWarning("Could not plan assignment for principal {Login} on target tenant", sourcePrincipal);
                 continue;
             }
 
             try
             {
-                foreach (var rt in roleTypes)
+                var targetUser = await targetCtx.Web.EnsureUserAsync(plan.TargetLogin).ConfigureAwait(false);
+                var targetPrincipalId = targetUser.Id;
+
+                foreach (var name in plan.TargetRoleDefNames)
                 {
-                    var rd = await GetRoleDefinitionByTypeAsync(targetCtx, rt).ConfigureAwait(false);
-                    if (rd is null)
-                    {
-                        continue;
-                    }
-                    await targetCtx.Web.AddRoleDefinitionAsync(targetPrincipalId.Value, rd).ConfigureAwait(false);
+                    var rd = targetCtx.Web.RoleDefinitions.AsEnumerable()
+                        .FirstOrDefault(r => string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase));
+                    if (rd is null) continue;
+                    await targetCtx.Web.AddRoleDefinitionAsync(targetPrincipalId, rd).ConfigureAwait(false);
                 }
                 copied++;
             }
@@ -123,19 +129,22 @@ public sealed class PermissionsCopyService : IPermissionsCopyService
             RoleAssignmentsCopied = copied,
             RoleAssignmentsSkipped = skipped,
             PrincipalsUnresolved = unresolved,
+            RoleDefinitionsCreated = map.Created,
+            UnresolvedPrincipals = unresolvedPrincipals,
             Errors = errors,
         };
     }
 
     public async Task<PermissionsCopyResult> CopyListPermissionsAsync(
-        TenantConnection source,
+        Job job,
         Guid sourceListId,
-        TenantConnection target,
         Guid targetListId,
         CancellationToken cancellationToken)
     {
-        var sourceCtx = await _contexts.GetOrCreateAsync(source, cancellationToken).ConfigureAwait(false);
-        var targetCtx = await _contexts.GetOrCreateAsync(target, cancellationToken).ConfigureAwait(false);
+        var map = await _roleMigrator.EnsureAsync(job.Source, job.Target, cancellationToken).ConfigureAwait(false);
+
+        var sourceCtx = await _contexts.GetOrCreateAsync(job.Source, cancellationToken).ConfigureAwait(false);
+        var targetCtx = await _contexts.GetOrCreateAsync(job.Target, cancellationToken).ConfigureAwait(false);
 
         var sourceList = await sourceCtx.Web.Lists.GetByIdAsync(
             sourceListId,
@@ -147,7 +156,7 @@ public sealed class PermissionsCopyService : IPermissionsCopyService
         if (!sourceList.HasUniqueRoleAssignments)
         {
             _logger.LogInformation("Source list inherits permissions; nothing to copy.");
-            return new PermissionsCopyResult { RoleAssignmentsCopied = 0 };
+            return new PermissionsCopyResult { RoleAssignmentsCopied = 0, RoleDefinitionsCreated = map.Created };
         }
 
         await sourceCtx.Web.LoadAsync(
@@ -157,48 +166,51 @@ public sealed class PermissionsCopyService : IPermissionsCopyService
         var targetList = await targetCtx.Web.Lists.GetByIdAsync(targetListId).ConfigureAwait(false);
         await targetList.BreakRoleInheritanceAsync(false, false).ConfigureAwait(false);
 
+        // Load target role definitions once for name lookup
+        await targetCtx.Web.LoadAsync(
+            w => w.RoleDefinitions.QueryProperties(rd => rd.Id, rd => rd.Name, rd => rd.RoleTypeKind)).ConfigureAwait(false);
+
         int copied = 0, skipped = 0, unresolved = 0;
         var errors = new List<string>();
+        var unresolvedPrincipals = new List<string>();
 
         foreach (var ra in sourceList.RoleAssignments.AsEnumerable())
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var sourcePrincipal = ResolveSourcePrincipal(sourceCtx, ra.PrincipalId);
+            var (sourcePrincipal, isGroup, displayName) = ResolveSourcePrincipal(sourceCtx, ra.PrincipalId);
             if (sourcePrincipal is null)
             {
                 unresolved++;
                 continue;
             }
 
-            var targetPrincipalId = await ResolveTargetPrincipalIdAsync(targetCtx, sourcePrincipal).ConfigureAwait(false);
-            if (targetPrincipalId is null)
+            var kind = isGroup ? MappingType.Group : MappingType.User;
+            var resolution = await _resolver.ResolveAsync(job.Id, job.Target, kind, sourcePrincipal, cancellationToken).ConfigureAwait(false);
+
+            var roles = ra.RoleDefinitions.AsEnumerable()
+                .Select(rd => new BoundRole(rd.Name, rd.RoleTypeKind))
+                .ToList();
+
+            var plan = AssignmentPlanner.Plan(resolution, roles, map);
+            if (plan is null)
             {
                 unresolved++;
-                continue;
-            }
-
-            var roleTypes = ra.RoleDefinitions.AsEnumerable()
-                .Select(rd => rd.RoleTypeKind)
-                .Where(rt => rt != RoleType.None)
-                .Distinct()
-                .ToList();
-            if (roleTypes.Count == 0)
-            {
-                skipped++;
+                unresolvedPrincipals.Add(displayName ?? sourcePrincipal);
                 continue;
             }
 
             try
             {
-                foreach (var rt in roleTypes)
+                var targetUser = await targetCtx.Web.EnsureUserAsync(plan.TargetLogin).ConfigureAwait(false);
+                var targetPrincipalId = targetUser.Id;
+
+                foreach (var name in plan.TargetRoleDefNames)
                 {
-                    var rd = await GetRoleDefinitionByTypeAsync(targetCtx, rt).ConfigureAwait(false);
-                    if (rd is null)
-                    {
-                        continue;
-                    }
-                    await targetList.AddRoleDefinitionAsync(targetPrincipalId.Value, rd).ConfigureAwait(false);
+                    var rd = targetCtx.Web.RoleDefinitions.AsEnumerable()
+                        .FirstOrDefault(r => string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase));
+                    if (rd is null) continue;
+                    await targetList.AddRoleDefinitionAsync(targetPrincipalId, rd).ConfigureAwait(false);
                 }
                 copied++;
             }
@@ -214,6 +226,8 @@ public sealed class PermissionsCopyService : IPermissionsCopyService
             RoleAssignmentsCopied = copied,
             RoleAssignmentsSkipped = skipped,
             PrincipalsUnresolved = unresolved,
+            RoleDefinitionsCreated = map.Created,
+            UnresolvedPrincipals = unresolvedPrincipals,
             Errors = errors,
         };
     }
@@ -225,6 +239,8 @@ public sealed class PermissionsCopyService : IPermissionsCopyService
         IProgress<int>? progress,
         CancellationToken cancellationToken)
     {
+        var map = await _roleMigrator.EnsureAsync(job.Source, job.Target, cancellationToken).ConfigureAwait(false);
+
         var sourceCtx = await _contexts.GetOrCreateAsync(job.Source, cancellationToken).ConfigureAwait(false);
         var targetCtx = await _contexts.GetOrCreateAsync(job.Target, cancellationToken).ConfigureAwait(false);
 
@@ -240,8 +256,13 @@ public sealed class PermissionsCopyService : IPermissionsCopyService
             w => w.SiteUsers.QueryProperties(u => u.Id, u => u.LoginName, u => u.Mail, u => u.Title),
             w => w.SiteGroups.QueryProperties(g => g.Id, g => g.LoginName, g => g.Title)).ConfigureAwait(false);
 
+        // Load target role definitions once for name lookup
+        await targetCtx.Web.LoadAsync(
+            w => w.RoleDefinitions.QueryProperties(rd => rd.Id, rd => rd.Name, rd => rd.RoleTypeKind)).ConfigureAwait(false);
+
         int copied = 0, skipped = 0, unresolved = 0, processed = 0;
         var errors = new List<string>();
+        var unresolvedPrincipals = new List<string>();
 
         foreach (var sourceItem in sourceList.Items.AsEnumerable())
         {
@@ -253,7 +274,7 @@ public sealed class PermissionsCopyService : IPermissionsCopyService
                 i => i.HasUniqueRoleAssignments,
                 i => i.RoleAssignments.QueryProperties(
                     ra => ra.PrincipalId,
-                    ra => ra.RoleDefinitions.QueryProperties(rd => rd.RoleTypeKind))).ConfigureAwait(false);
+                    ra => ra.RoleDefinitions.QueryProperties(rd => rd.Name, rd => rd.RoleTypeKind))).ConfigureAwait(false);
 
             if (!sourceItem.HasUniqueRoleAssignments)
             {
@@ -284,40 +305,39 @@ public sealed class PermissionsCopyService : IPermissionsCopyService
 
             foreach (var ra in sourceItem.RoleAssignments.AsEnumerable())
             {
-                var sourcePrincipal = ResolveSourcePrincipal(sourceCtx, ra.PrincipalId);
+                var (sourcePrincipal, isGroup, displayName) = ResolveSourcePrincipal(sourceCtx, ra.PrincipalId);
                 if (sourcePrincipal is null)
                 {
                     unresolved++;
                     continue;
                 }
-                var targetPrincipalId = await ResolveTargetPrincipalIdAsync(targetCtx, sourcePrincipal).ConfigureAwait(false);
-                if (targetPrincipalId is null)
+
+                var kind = isGroup ? MappingType.Group : MappingType.User;
+                var resolution = await _resolver.ResolveAsync(job.Id, job.Target, kind, sourcePrincipal, cancellationToken).ConfigureAwait(false);
+
+                var roles = ra.RoleDefinitions.AsEnumerable()
+                    .Select(rd => new BoundRole(rd.Name, rd.RoleTypeKind))
+                    .ToList();
+
+                var plan = AssignmentPlanner.Plan(resolution, roles, map);
+                if (plan is null)
                 {
                     unresolved++;
-                    continue;
-                }
-
-                var roleTypes = ra.RoleDefinitions.AsEnumerable()
-                    .Select(rd => rd.RoleTypeKind)
-                    .Where(rt => rt != RoleType.None)
-                    .Distinct()
-                    .ToList();
-                if (roleTypes.Count == 0)
-                {
-                    skipped++;
+                    unresolvedPrincipals.Add(displayName ?? sourcePrincipal);
                     continue;
                 }
 
                 try
                 {
-                    foreach (var rt in roleTypes)
+                    var targetUser = await targetCtx.Web.EnsureUserAsync(plan.TargetLogin).ConfigureAwait(false);
+                    var targetPrincipalId = targetUser.Id;
+
+                    foreach (var name in plan.TargetRoleDefNames)
                     {
-                        var rd = await GetRoleDefinitionByTypeAsync(targetCtx, rt).ConfigureAwait(false);
-                        if (rd is null)
-                        {
-                            continue;
-                        }
-                        await targetItem.AddRoleDefinitionAsync(targetPrincipalId.Value, rd).ConfigureAwait(false);
+                        var rd = targetCtx.Web.RoleDefinitions.AsEnumerable()
+                            .FirstOrDefault(r => string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase));
+                        if (rd is null) continue;
+                        await targetItem.AddRoleDefinitionAsync(targetPrincipalId, rd).ConfigureAwait(false);
                     }
                     copied++;
                 }
@@ -338,44 +358,37 @@ public sealed class PermissionsCopyService : IPermissionsCopyService
             RoleAssignmentsCopied = copied,
             RoleAssignmentsSkipped = skipped,
             PrincipalsUnresolved = unresolved,
+            RoleDefinitionsCreated = map.Created,
+            UnresolvedPrincipals = unresolvedPrincipals,
             Errors = errors,
         };
     }
 
-    private static string? ResolveSourcePrincipal(PnP.Core.Services.PnPContext ctx, int principalId)
+    /// <summary>
+    /// Resolve a source principal by id, returning the login key, whether it is an SP site group
+    /// (vs a user), and a human-readable display name for unresolved lists.
+    /// </summary>
+    private static (string? Login, bool IsGroup, string? DisplayName) ResolveSourcePrincipal(
+        PnP.Core.Services.PnPContext ctx, int principalId)
     {
         try
         {
             var user = ctx.Web.SiteUsers.AsEnumerable().FirstOrDefault(u => u.Id == principalId);
             if (user is not null)
             {
-                return string.IsNullOrEmpty(user.Mail) ? user.LoginName : user.Mail;
+                var login = string.IsNullOrEmpty(user.Mail) ? user.LoginName : user.Mail;
+                return (login, false, user.Title ?? login);
             }
             var group = ctx.Web.SiteGroups.AsEnumerable().FirstOrDefault(g => g.Id == principalId);
-            return group?.LoginName;
+            if (group is not null)
+            {
+                return (group.LoginName, true, group.Title ?? group.LoginName);
+            }
+            return (null, false, null);
         }
         catch
         {
-            return null;
+            return (null, false, null);
         }
-    }
-
-    private static async Task<int?> ResolveTargetPrincipalIdAsync(PnP.Core.Services.PnPContext targetCtx, string sourceLogin)
-    {
-        try
-        {
-            var user = await targetCtx.Web.EnsureUserAsync(sourceLogin).ConfigureAwait(false);
-            return user.Id;
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    private static async Task<dynamic?> GetRoleDefinitionByTypeAsync(PnP.Core.Services.PnPContext ctx, RoleType roleType)
-    {
-        await ctx.Web.LoadAsync(w => w.RoleDefinitions.QueryProperties(rd => rd.Id, rd => rd.Name, rd => rd.RoleTypeKind)).ConfigureAwait(false);
-        return ctx.Web.RoleDefinitions.AsEnumerable().FirstOrDefault(rd => rd.RoleTypeKind == roleType);
     }
 }
