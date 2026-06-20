@@ -67,6 +67,7 @@ internal static class AppHost
         // Worker services
         builder.Services.AddSingleton<IDiscoveryService, DiscoveryService>();
         builder.Services.AddSingleton<IAssessmentService, AssessmentService>();
+        builder.Services.AddSingleton<IMigrabilityAuditService, MigrabilityAuditService>();
         builder.Services.AddSingleton<TargetSchemaProvisioner>();
         builder.Services.AddSingleton<IListCopyService, ListCopyService>();
         builder.Services.AddSingleton<ISourceItemBrowser, SourceItemBrowser>();
