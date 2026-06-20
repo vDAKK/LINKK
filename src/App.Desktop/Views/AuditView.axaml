@@ -75,7 +75,8 @@
                             <StackPanel>
                                 <TextBlock Classes="eyebrow" Text="POINTS D'ATTENTION"/>
                                 <TextBlock FontSize="24" FontWeight="Bold"
-                                           Foreground="{StaticResource WarnFg}"
+                                           Classes.danger="{Binding HasBlocking}"
+                                           Classes.warn="{Binding !HasBlocking}"
                                            Text="{Binding AttentionLine}"
                                            TextWrapping="Wrap"/>
                             </StackPanel>

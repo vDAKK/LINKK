@@ -290,6 +290,9 @@
         <Style Selector="Border.pill.warn > TextBlock"><Setter Property="Foreground" Value="{StaticResource WarnFg}"/></Style>
         <Style Selector="Border.pill.danger"><Setter Property="Background" Value="{StaticResource DangerBg}"/><Setter Property="BorderBrush" Value="{StaticResource DangerBorder}"/></Style>
         <Style Selector="Border.pill.danger > TextBlock"><Setter Property="Foreground" Value="{StaticResource DangerFg}"/></Style>
+        <Style Selector="TextBlock.success"><Setter Property="Foreground" Value="{StaticResource SuccessFg}"/></Style>
+        <Style Selector="TextBlock.warn"><Setter Property="Foreground" Value="{StaticResource WarnFg}"/></Style>
+        <Style Selector="TextBlock.danger"><Setter Property="Foreground" Value="{StaticResource DangerFg}"/></Style>
         <Style Selector="Border.pill.accent"><Setter Property="Background" Value="{StaticResource AccentSoft}"/><Setter Property="BorderBrush" Value="{StaticResource AccentBorder}"/></Style>
         <Style Selector="Border.pill.accent > TextBlock"><Setter Property="Foreground" Value="{StaticResource AccentText}"/></Style>
         <Style Selector="Border.pill.brand"><Setter Property="Background" Value="{StaticResource AccentSoft}"/><Setter Property="BorderBrush" Value="{StaticResource AccentBorder}"/></Style>

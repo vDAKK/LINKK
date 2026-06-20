@@ -36,6 +36,7 @@ public sealed partial class AuditViewModel : ViewModelBase
     [ObservableProperty] private string _currentList = "";
     [ObservableProperty] private bool _hasSource;
     [ObservableProperty] private bool _hasResult;
+    [ObservableProperty] private bool _hasBlocking;
 
     public ObservableCollection<AssessmentFinding> Findings { get; } = [];
 
@@ -65,6 +66,7 @@ public sealed partial class AuditViewModel : ViewModelBase
         IsWorking = true;
         PercentComplete = 0;
         HasResult = false;
+        HasBlocking = false;
         Findings.Clear();
 
         var progress = new Progress<AssessmentProgress>(p =>
@@ -82,6 +84,7 @@ public sealed partial class AuditViewModel : ViewModelBase
             var size = FormatBytes(report.TotalBytes, report.SizeSampled);
             VolumetrieLine = $"{report.ItemsScanned} items · {report.ListsTotal} listes · {size}";
             AttentionLine = $"{report.Warnings + report.Blocking} point(s) — dont {report.Blocking} bloquant(s)";
+            HasBlocking = report.Blocking > 0;
 
             foreach (var f in report.Findings
                          .OrderBy(x => (int)x.Severity)
