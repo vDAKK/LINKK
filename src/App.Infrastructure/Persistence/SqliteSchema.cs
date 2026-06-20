@@ -4,7 +4,7 @@ namespace LINKK.Infrastructure.Persistence;
 
 internal static class SqliteSchema
 {
-    private const int CurrentVersion = 1;
+    private const int CurrentVersion = 2;
 
     public static async Task EnsureLatestAsync(SqliteConnection connection, CancellationToken cancellationToken)
     {
@@ -27,6 +27,11 @@ internal static class SqliteSchema
         if (current < 1)
         {
             await ApplyMigration1Async(connection, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (current < 2)
+        {
+            await ApplyMigration2Async(connection, cancellationToken).ConfigureAwait(false);
         }
 
         await using (var setVersion = connection.CreateCommand())
@@ -103,6 +108,25 @@ internal static class SqliteSchema
                 Exception   TEXT NULL
             );
             CREATE INDEX IX_AuditEvents_JobId ON AuditEvents(JobId);
+            """;
+        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task ApplyMigration2Async(SqliteConnection connection, CancellationToken cancellationToken)
+    {
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            ALTER TABLE AuditEvents ADD COLUMN Type        TEXT NOT NULL DEFAULT 'Info';
+            ALTER TABLE AuditEvents ADD COLUMN Outcome     TEXT NOT NULL DEFAULT 'Info';
+            ALTER TABLE AuditEvents ADD COLUMN Kind        TEXT NULL;
+            ALTER TABLE AuditEvents ADD COLUMN SourcePath  TEXT NULL;
+            ALTER TABLE AuditEvents ADD COLUMN TargetPath  TEXT NULL;
+            ALTER TABLE AuditEvents ADD COLUMN CountsJson  TEXT NULL;
+            ALTER TABLE AuditEvents ADD COLUMN Actor       TEXT NOT NULL DEFAULT '';
+            ALTER TABLE AuditEvents ADD COLUMN PrevHash    TEXT NOT NULL DEFAULT '';
+            ALTER TABLE AuditEvents ADD COLUMN Hash        TEXT NOT NULL DEFAULT '';
+            CREATE INDEX IF NOT EXISTS IX_AuditEvents_Type ON AuditEvents(Type);
+            CREATE INDEX IF NOT EXISTS IX_AuditEvents_Timestamp ON AuditEvents(Timestamp);
             """;
         await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
