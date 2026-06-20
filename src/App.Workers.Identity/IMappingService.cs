@@ -26,4 +26,12 @@ public interface IMappingService
     Task<IReadOnlyList<Mapping>> GetMappingsAsync(Guid jobId, MappingType? type, CancellationToken cancellationToken);
 
     Task SetTargetAsync(Guid mappingId, string? targetKey, MappingStatus status, CancellationToken cancellationToken);
+
+    /// <summary>Serialise all of the job's mappings to CSV (Type,SourceKey,SourceDisplay,TargetKey,Status).</summary>
+    Task<string> ExportCsvAsync(Guid jobId, CancellationToken cancellationToken);
+
+    /// <summary>Upsert mappings from CSV by (Type, SourceKey). Rows with a target become Manual.</summary>
+    Task<MappingImportResult> ImportCsvAsync(Guid jobId, string csv, CancellationToken cancellationToken);
 }
+
+public sealed record MappingImportResult(int Imported, int Skipped, IReadOnlyList<string> Errors);

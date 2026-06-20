@@ -11,12 +11,14 @@ public sealed class MappingService : IMappingService
 {
     private readonly IJobStore _jobStore;
     private readonly IPnPContextProvider _contexts;
+    private readonly IIdentityResolver _resolver;
     private readonly ILogger<MappingService> _logger;
 
-    public MappingService(IJobStore jobStore, IPnPContextProvider contexts, ILogger<MappingService> logger)
+    public MappingService(IJobStore jobStore, IPnPContextProvider contexts, IIdentityResolver resolver, ILogger<MappingService> logger)
     {
         _jobStore = jobStore;
         _contexts = contexts;
+        _resolver = resolver;
         _logger = logger;
     }
 
@@ -103,37 +105,18 @@ public sealed class MappingService : IMappingService
 
     public async Task<int> AutoResolveAsync(Job job, CancellationToken cancellationToken)
     {
-        var targetCtx = await _contexts.GetOrCreateAsync(job.Target, cancellationToken).ConfigureAwait(false);
-        var mappings = await _jobStore.GetMappingsAsync(job.Id, MappingType.User, cancellationToken).ConfigureAwait(false);
+        var mappings = await _jobStore.GetMappingsAsync(job.Id, null, cancellationToken).ConfigureAwait(false);
         int resolved = 0;
-
         foreach (var m in mappings)
         {
-            if (m.Status == MappingStatus.Resolved && !string.IsNullOrEmpty(m.TargetKey))
-            {
-                continue;
-            }
+            if (m.Status is MappingStatus.Resolved or MappingStatus.Manual && !string.IsNullOrEmpty(m.TargetKey)) continue;
+            if (m.Type is not (MappingType.User or MappingType.Group)) continue;
             cancellationToken.ThrowIfCancellationRequested();
 
-            // The source key may be UPN, email, or a "i:0#.f|membership|alice@..." claim.
-            var probe = NormalizeForEnsureUser(m.SourceKey);
-            try
-            {
-                var user = await targetCtx.Web.EnsureUserAsync(probe).ConfigureAwait(false);
-                await _jobStore.SaveMappingAsync(m with
-                {
-                    TargetKey = user.LoginName,
-                    Status = MappingStatus.Resolved,
-                }, cancellationToken).ConfigureAwait(false);
-                resolved++;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogDebug(ex, "Auto-resolve failed for {Key}", m.SourceKey);
-            }
+            var r = await _resolver.ResolveAsync(job.Id, job.Target, m.Type, m.SourceKey, cancellationToken).ConfigureAwait(false);
+            if (r.TargetLogin is not null) resolved++;
         }
-
-        _logger.LogInformation("Auto-resolve: {Resolved}/{Total} mappings resolved on job {JobId}", resolved, mappings.Count, job.Id);
+        _logger.LogInformation("Auto-resolve: {Resolved} mappings resolved on job {JobId}", resolved, job.Id);
         return resolved;
     }
 
@@ -228,12 +211,71 @@ public sealed class MappingService : IMappingService
         try { return get(); } catch { return fallback; }
     }
 
-    private static string NormalizeForEnsureUser(string sourceKey)
+    public async Task<string> ExportCsvAsync(Guid jobId, CancellationToken cancellationToken)
     {
-        // Claim format like "i:0#.f|membership|alice@source.com" → strip to alice@source.com for cross-tenant lookup.
-        var pipeIdx = sourceKey.LastIndexOf('|');
-        return pipeIdx >= 0 && pipeIdx < sourceKey.Length - 1
-            ? sourceKey[(pipeIdx + 1)..]
-            : sourceKey;
+        var rows = await _jobStore.GetMappingsAsync(jobId, null, cancellationToken).ConfigureAwait(false);
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("Type,SourceKey,SourceDisplay,TargetKey,Status");
+        foreach (var m in rows)
+        {
+            sb.Append(Csv(m.Type.ToString())).Append(',')
+              .Append(Csv(m.SourceKey)).Append(',')
+              .Append(Csv(m.Note ?? "")).Append(',')
+              .Append(Csv(m.TargetKey ?? "")).Append(',')
+              .Append(Csv(m.Status.ToString())).Append('\n');
+        }
+        return sb.ToString();
+
+        static string Csv(string v) =>
+            v.Contains(',') || v.Contains('"') || v.Contains('\n')
+                ? "\"" + v.Replace("\"", "\"\"") + "\"" : v;
+    }
+
+    public async Task<MappingImportResult> ImportCsvAsync(Guid jobId, string csv, CancellationToken cancellationToken)
+    {
+        int imported = 0, skipped = 0;
+        var errors = new List<string>();
+        var lines = csv.Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        foreach (var line in lines.Skip(1)) // skip header
+        {
+            var cols = SplitCsv(line);
+            if (cols.Count < 2 || !Enum.TryParse<MappingType>(cols[0], true, out var type))
+            {
+                skipped++;
+                errors.Add($"Ligne ignorée : {line}");
+                continue;
+            }
+            var sourceKey = cols[1];
+            var display = cols.Count > 2 ? cols[2] : null;
+            var targetKey = cols.Count > 3 ? cols[3] : null;
+            var status = !string.IsNullOrEmpty(targetKey) ? MappingStatus.Manual : MappingStatus.Unresolved;
+
+            var existing = await _jobStore.FindMappingAsync(jobId, type, sourceKey, cancellationToken).ConfigureAwait(false);
+            var row = existing ?? new Mapping { Id = Guid.NewGuid(), JobId = jobId, Type = type, SourceKey = sourceKey };
+            await _jobStore.SaveMappingAsync(row with
+            {
+                TargetKey = string.IsNullOrEmpty(targetKey) ? row.TargetKey : targetKey,
+                Status = status,
+                Note = string.IsNullOrEmpty(display) ? row.Note : display,
+            }, cancellationToken).ConfigureAwait(false);
+            imported++;
+        }
+        return new MappingImportResult(imported, skipped, errors);
+
+        static List<string> SplitCsv(string line)
+        {
+            var result = new List<string>();
+            var sb = new System.Text.StringBuilder();
+            bool inQuotes = false;
+            for (int i = 0; i < line.Length; i++)
+            {
+                var c = line[i];
+                if (c == '"') { if (inQuotes && i + 1 < line.Length && line[i + 1] == '"') { sb.Append('"'); i++; } else inQuotes = !inQuotes; }
+                else if (c == ',' && !inQuotes) { result.Add(sb.ToString()); sb.Clear(); }
+                else sb.Append(c);
+            }
+            result.Add(sb.ToString());
+            return result;
+        }
     }
 }
