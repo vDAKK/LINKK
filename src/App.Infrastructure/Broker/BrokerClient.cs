@@ -53,6 +53,21 @@ public sealed class BrokerClient : IBrokerClient
         return new Uri(_options.BaseUrl, q);
     }
 
+    public async Task<BrokerSignResponse> SignAuditAsync(string apiKey, string digest, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(_options.BaseUrl, "audit/sign"))
+        {
+            Content = JsonContent.Create(new { digest }),
+        };
+        req.Headers.Add("X-Api-Key", apiKey);
+
+        using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        ThrowOnError(resp);
+
+        return await resp.Content.ReadFromJsonAsync<BrokerSignResponse>(ct).ConfigureAwait(false)
+            ?? throw new BrokerException("Empty sign response.");
+    }
+
     private static void ThrowOnError(HttpResponseMessage resp)
     {
         if (resp.IsSuccessStatusCode) return;

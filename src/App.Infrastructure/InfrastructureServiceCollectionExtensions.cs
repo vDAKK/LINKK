@@ -19,7 +19,11 @@ public static class InfrastructureServiceCollectionExtensions
                 sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SqliteConnectionFactory>>()));
 
         services.AddSingleton<IJobStore, SqliteJobStore>();
-        services.AddSingleton<IAuditTrail, SqliteAuditTrail>();
+        services.AddSingleton<IAuditTrail>(sp =>
+            new SqliteAuditTrail(
+                sp.GetRequiredService<ISqliteConnectionFactory>(),
+                sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SqliteAuditTrail>>(),
+                sp.GetService<IAuditSigner>()));
         services.AddSingleton<IConnectionStore, JsonConnectionStore>();
         services.AddSingleton<IAuthProvider, MsalAuthProvider>();
         services.AddSingleton<IThrottlingGovernor>(_ => new ThrottlingGovernor(initialRequestsPerSecond: 10));
@@ -53,6 +57,12 @@ public static class InfrastructureServiceCollectionExtensions
 
         services.AddSingleton<LINKK.Domain.ISharePointTokenProvider,
             LINKK.Infrastructure.Broker.BrokerSharePointTokenProvider>();
+
+        services.AddSingleton<LINKK.Infrastructure.Broker.IApiKeyProvider,
+            LINKK.Infrastructure.Broker.SecretStoreApiKeyProvider>();
+
+        services.AddSingleton<LINKK.Application.Audit.IAuditSigner,
+            LINKK.Infrastructure.Audit.BrokerAuditSigner>();
 
         return services;
     }

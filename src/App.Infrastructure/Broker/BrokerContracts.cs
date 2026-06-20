@@ -2,6 +2,7 @@ namespace LINKK.Infrastructure.Broker;
 
 public sealed record BrokerTokenResponse(string AccessToken, DateTimeOffset ExpiresOn);
 public sealed record BrokerTenant(Guid TenantId, string Role, long ConsentedAtUnix);
+public sealed record BrokerSignResponse(string Signature, string CertThumbprint, string Algorithm);
 
 public class BrokerException : Exception
 {
