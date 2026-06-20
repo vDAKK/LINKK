@@ -1,4 +1,6 @@
 using System.Data;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using LINKK.Broker;
 using LINKK.Broker.Auth;
 using LINKK.Broker.Data;
@@ -21,6 +23,7 @@ public sealed class BrokerAppFactory : WebApplicationFactory<Program>
     public Guid LicenseeId { get; } = Guid.NewGuid();
     public ITokenAcquirer Acquirer { get; } = Substitute.For<ITokenAcquirer>();
     public FixedClock Clock { get; } = new();
+    public X509Certificate2 TestCert { get; } = CreateSelfSignedCert();
 
     private readonly SqliteConnection _keepAlive;
     private readonly string _cs = $"Data Source=brokertest-{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
@@ -73,6 +76,7 @@ public sealed class BrokerAppFactory : WebApplicationFactory<Program>
             }));
             Replace<ITokenAcquirer>(services, Acquirer);
             Replace<IClock>(services, Clock);
+            Replace<ICertificateProvider>(services, new FakeCertificateProvider(TestCert));
         });
     }
 
@@ -87,6 +91,20 @@ public sealed class BrokerAppFactory : WebApplicationFactory<Program>
     {
         if (disposing) _keepAlive.Dispose();
         base.Dispose(disposing);
+    }
+
+    private static X509Certificate2 CreateSelfSignedCert()
+    {
+        using var rsa = RSA.Create(2048);
+        var req = new CertificateRequest("CN=BrokerTest", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var cert = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(365));
+        // Export with private key so GetRSAPrivateKey() works in test host
+        return X509CertificateLoader.LoadPkcs12(cert.Export(X509ContentType.Pkcs12), password: null);
+    }
+
+    private sealed class FakeCertificateProvider(X509Certificate2 cert) : ICertificateProvider
+    {
+        public X509Certificate2 Get() => cert;
     }
 }
 
