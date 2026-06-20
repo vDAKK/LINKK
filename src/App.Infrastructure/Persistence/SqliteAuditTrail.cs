@@ -139,6 +139,10 @@ public sealed class SqliteAuditTrail : IAuditTrail
         var didSign = false;
         if (signed && _signer is not null)
         {
+            // TODO(Task 8): placeholder digest. Task 8 (signed export) must define and
+            // document the exact, envelope-reproducible digest over (firstHash, lastHash,
+            // count) — not this ad-hoc ComputeHash over the last event. Reproducibility
+            // from the envelope alone is required for offline verification.
             var digest = AuditCanonical.ComputeHash(firstHash + lastHash, all.Count > 0 ? all[^1] : SignSeed());
             var sig = await _signer.SignAsync(digest, ct).ConfigureAwait(false);
             if (sig is not null) { signature = sig.Signature; thumb = sig.CertThumbprint; algo = sig.Algorithm; didSign = true; }
