@@ -13,6 +13,18 @@ public partial class MappingsViewModel : ViewModelBase
     private readonly IMappingService _mappings;
     private readonly ILogger<MappingsViewModel> _logger;
 
+    /// <summary>
+    /// Wired by the view code-behind to invoke Avalonia's SaveFilePickerAsync.
+    /// Receives (suggestedName, content) and handles the OS dialog + write.
+    /// </summary>
+    public Func<string, byte[], Task>? SaveFileCallback { get; set; }
+
+    /// <summary>
+    /// Wired by the view code-behind to invoke Avalonia's OpenFilePickerAsync.
+    /// Returns the file content as a string, or null if the user cancelled.
+    /// </summary>
+    public Func<Task<string?>>? OpenFileCallback { get; set; }
+
     private TenantConnection? _source;
     private TenantConnection? _target;
     private Job? _activeJob;
@@ -121,6 +133,68 @@ public partial class MappingsViewModel : ViewModelBase
     }
 
     [RelayCommand]
+    public async Task ExportCsvAsync()
+    {
+        if (_activeJob is null) return;
+
+        IsWorking = true;
+        try
+        {
+            var csv = await _mappings.ExportCsvAsync(_activeJob.Id, CancellationToken.None).ConfigureAwait(true);
+            var bytes = System.Text.Encoding.UTF8.GetBytes(csv);
+            if (SaveFileCallback is { } save)
+                await save($"mappings-{_activeJob.Id:N}.csv", bytes).ConfigureAwait(true);
+            else
+                ToastBus.Show("Impossible d'ouvrir la boîte de dialogue de sauvegarde.", ToastType.Error);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Export CSV failed");
+            ToastBus.Show($"Échec de l'export CSV : {ex.Message}", ToastType.Error);
+        }
+        finally
+        {
+            IsWorking = false;
+        }
+    }
+
+    [RelayCommand]
+    public async Task ImportCsvAsync()
+    {
+        if (_activeJob is null) return;
+
+        IsWorking = true;
+        try
+        {
+            if (OpenFileCallback is not { } open)
+            {
+                ToastBus.Show("Impossible d'ouvrir la boîte de dialogue d'ouverture.", ToastType.Error);
+                return;
+            }
+
+            var csvText = await open().ConfigureAwait(true);
+            if (csvText is null) return; // user cancelled
+
+            var result = await _mappings.ImportCsvAsync(_activeJob.Id, csvText, CancellationToken.None).ConfigureAwait(true);
+            Status = $"Import CSV terminé : {result.Imported} importé(s), {result.Skipped} ignoré(s).";
+            if (result.Errors.Count > 0)
+                ToastBus.Show($"{result.Errors.Count} erreur(s) lors de l'import.", ToastType.Warning);
+            else
+                ToastBus.Show($"Import CSV : {result.Imported} importé(s).", ToastType.Success);
+            await ReloadAsync().ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Import CSV failed");
+            ToastBus.Show($"Échec de l'import CSV : {ex.Message}", ToastType.Error);
+        }
+        finally
+        {
+            IsWorking = false;
+        }
+    }
+
+    [RelayCommand]
     public async Task ReloadAsync()
     {
         if (_activeJob is null)
@@ -169,6 +243,8 @@ public partial class MappingsViewModel : ViewModelBase
     {
         ScanCommand.NotifyCanExecuteChanged();
         AutoResolveCommand.NotifyCanExecuteChanged();
+        ExportCsvCommand.NotifyCanExecuteChanged();
+        ImportCsvCommand.NotifyCanExecuteChanged();
     }
 }
 
