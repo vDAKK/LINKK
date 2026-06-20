@@ -62,6 +62,10 @@ public sealed partial class AuditTrailViewModel : ViewModelBase
             ApplyFilter();
             await VerifyAsync().ConfigureAwait(true);
         }
+        catch (Exception)
+        {
+            ToastBus.Show("Échec du chargement du journal d'audit.", ToastType.Error);
+        }
         finally
         {
             IsLoading = false;
@@ -71,11 +75,18 @@ public sealed partial class AuditTrailViewModel : ViewModelBase
     [RelayCommand]
     private async Task VerifyAsync()
     {
-        var v = await _audit.VerifyAsync(default).ConfigureAwait(true);
-        ChainIntact = v.Intact;
-        ChainStatus = v.Intact
-            ? $"Chaîne intègre ({v.Count} événements)"
-            : $"Altération détectée au #{v.FirstBrokenSeq}";
+        try
+        {
+            var v = await _audit.VerifyAsync(default).ConfigureAwait(true);
+            ChainIntact = v.Intact;
+            ChainStatus = v.Intact
+                ? $"Chaîne intègre ({v.Count} événements)"
+                : $"Altération détectée au #{v.FirstBrokenSeq}";
+        }
+        catch (Exception)
+        {
+            ToastBus.Show("Échec de la vérification d'intégrité.", ToastType.Error);
+        }
     }
 
     [RelayCommand]
@@ -89,16 +100,23 @@ public sealed partial class AuditTrailViewModel : ViewModelBase
 
     private async Task ExportAsync(ExportFormat fmt, bool signed)
     {
-        var export = await _audit.ExportAsync(new AuditQuery { Take = int.MaxValue }, fmt, signed, default)
-            .ConfigureAwait(true);
+        try
+        {
+            var export = await _audit.ExportAsync(new AuditQuery { Take = int.MaxValue }, fmt, signed, default)
+                .ConfigureAwait(true);
 
-        if (signed && !export.Signed)
-            ToastBus.Show("Broker injoignable — export non signé.", ToastType.Warning);
+            if (signed && !export.Signed)
+                ToastBus.Show("Broker injoignable — export non signé.", ToastType.Warning);
 
-        if (SaveFileCallback is { } save)
-            await save(export.SuggestedFileName, export.Content).ConfigureAwait(true);
-        else
-            ToastBus.Show("Impossible d'ouvrir la boîte de dialogue de sauvegarde.", ToastType.Error);
+            if (SaveFileCallback is { } save)
+                await save(export.SuggestedFileName, export.Content).ConfigureAwait(true);
+            else
+                ToastBus.Show("Impossible d'ouvrir la boîte de dialogue de sauvegarde.", ToastType.Error);
+        }
+        catch (Exception)
+        {
+            ToastBus.Show("Échec de l'export du journal d'audit.", ToastType.Error);
+        }
     }
 }
 
