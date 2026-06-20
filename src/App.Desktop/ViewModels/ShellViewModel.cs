@@ -390,6 +390,7 @@ public partial class ShellViewModel : ViewModelBase
     [RelayCommand]
     private void GoAudit()
     {
+        _audit.UpdateConnections(_connection.Source, _connection.Target);
         SetContext(NavTab.Audit, "Pilotage", "Audit");
         CurrentPage = _audit;
     }

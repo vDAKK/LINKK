@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:LINKK.Desktop.ViewModels"
+             xmlns:assess="using:LINKK.Workers.Discovery.Assessment"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d" d:DesignWidth="1000" d:DesignHeight="800"
@@ -9,82 +10,121 @@
     <ScrollViewer>
         <Border Padding="34,30,34,80">
             <StackPanel MaxWidth="1280">
+
                 <!-- page head -->
                 <StackPanel Margin="0,0,0,24" Spacing="6">
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <TextBlock Classes="page-title" Text="Audit"/>
-                        <Border Classes="pill accent" VerticalAlignment="Center"><TextBlock Text="Bientôt"/></Border>
-                    </StackPanel>
+                    <TextBlock Classes="page-title" Text="Audit"/>
                     <TextBlock Classes="page-sub" MaxWidth="720"
                                Text="Analysez l'état de santé d'un site avant migration : volumétrie, types non supportés, permissions cassées, formulaires custom, dépendances. Un score global et des recommandations actionnables."/>
                 </StackPanel>
 
-                <Panel>
-                    <!-- veiled preview -->
-                    <StackPanel Opacity="0.6" IsHitTestVisible="False">
-                        <Grid ColumnDefinitions="*,*,*" Margin="0,0,0,16">
-                            <Border Grid.Column="0" Classes="card card-pad" Margin="0,0,8,0">
-                                <StackPanel>
-                                    <TextBlock Classes="eyebrow" Text="SCORE DE MIGRABILITÉ"/>
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="87" FontSize="38" FontWeight="Bold" Foreground="{StaticResource SuccessFg}"/>
-                                        <TextBlock Text="/100" FontSize="18" Foreground="{StaticResource Text3}" VerticalAlignment="Bottom" Margin="0,0,0,6"/>
-                                    </StackPanel>
-                                    <TextBlock Classes="muted" FontSize="12" Text="Bon — quelques points à traiter"/>
+                <!-- run controls -->
+                <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,16">
+                    <Button Classes="primary-solid"
+                            Command="{Binding RunAuditCommand}">
+                        Lancer l'audit
+                    </Button>
+                    <TextBlock Classes="muted"
+                               VerticalAlignment="Center"
+                               IsVisible="{Binding !HasSource}"
+                               Text="Connectez d'abord une source dans « Connexions »."/>
+                </StackPanel>
+
+                <!-- progress -->
+                <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,16"
+                            IsVisible="{Binding IsWorking}">
+                    <ProgressBar Width="280" Value="{Binding PercentComplete}" VerticalAlignment="Center"/>
+                    <TextBlock Classes="muted" VerticalAlignment="Center" Text="{Binding CurrentList}"/>
+                </StackPanel>
+
+                <!-- result cards — visible once HasResult -->
+                <StackPanel IsVisible="{Binding HasResult}">
+                    <Grid ColumnDefinitions="*,*,*" Margin="0,0,0,16">
+                        <!-- score card -->
+                        <Border Grid.Column="0" Classes="card card-pad" Margin="0,0,8,0">
+                            <StackPanel>
+                                <TextBlock Classes="eyebrow" Text="SCORE DE MIGRABILITÉ"/>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock FontSize="38" FontWeight="Bold"
+                                               Text="{Binding Score}"
+                                               Classes.success="{Binding ScoreBand, Converter={x:Static StringConverters.IsNotNullOrEmpty}, ConverterParameter='Bon'}"
+                                               Foreground="{StaticResource TextStrong}"/>
+                                    <TextBlock Text="/100" FontSize="18"
+                                               Foreground="{StaticResource Text3}"
+                                               VerticalAlignment="Bottom" Margin="0,0,0,6"/>
                                 </StackPanel>
-                            </Border>
-                            <Border Grid.Column="1" Classes="card card-pad" Margin="8,0">
-                                <StackPanel>
-                                    <TextBlock Classes="eyebrow" Text="VOLUMÉTRIE"/>
-                                    <TextBlock Text="12 410" FontSize="38" FontWeight="Bold" Foreground="{StaticResource TextStrong}"/>
-                                    <TextBlock Classes="muted" FontSize="12" Text="items · 9 listes · 3,2 Go"/>
-                                </StackPanel>
-                            </Border>
-                            <Border Grid.Column="2" Classes="card card-pad" Margin="8,0,0,0">
-                                <StackPanel>
-                                    <TextBlock Classes="eyebrow" Text="POINTS D'ATTENTION"/>
-                                    <TextBlock Text="5" FontSize="38" FontWeight="Bold" Foreground="{StaticResource WarnFg}"/>
-                                    <TextBlock Classes="muted" FontSize="12" Text="dont 1 bloquant"/>
-                                </StackPanel>
-                            </Border>
-                        </Grid>
-                        <Border Classes="card">
+                                <TextBlock Classes="muted" FontSize="12" Text="{Binding ScoreBand}"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- volumétrie card -->
+                        <Border Grid.Column="1" Classes="card card-pad" Margin="8,0">
+                            <StackPanel>
+                                <TextBlock Classes="eyebrow" Text="VOLUMÉTRIE"/>
+                                <TextBlock FontSize="24" FontWeight="Bold"
+                                           Foreground="{StaticResource TextStrong}"
+                                           Text="{Binding VolumetrieLine}"
+                                           TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- points d'attention card -->
+                        <Border Grid.Column="2" Classes="card card-pad" Margin="8,0,0,0">
+                            <StackPanel>
+                                <TextBlock Classes="eyebrow" Text="POINTS D'ATTENTION"/>
+                                <TextBlock FontSize="24" FontWeight="Bold"
+                                           Foreground="{StaticResource WarnFg}"
+                                           Text="{Binding AttentionLine}"
+                                           TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <!-- findings list -->
+                    <Border Classes="card-flat" Padding="0">
+                        <DockPanel>
+                            <Grid DockPanel.Dock="Top"
+                                  ColumnDefinitions="80,120,2*,3*,2*"
+                                  Margin="14,10"
+                                  Background="Transparent">
+                                <TextBlock Grid.Column="0" Text="Sévérité" Classes="label"/>
+                                <TextBlock Grid.Column="1" Text="Catégorie" Classes="label"/>
+                                <TextBlock Grid.Column="2" Text="Liste" Classes="label"/>
+                                <TextBlock Grid.Column="3" Text="Détail" Classes="label"/>
+                                <TextBlock Grid.Column="4" Text="Recommandation" Classes="label"/>
+                            </Grid>
+                            <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource BorderSoft}"/>
                             <ItemsControl ItemsSource="{Binding Findings}">
                                 <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:AuditFinding">
-                                        <Border Classes="row">
-                                            <Grid ColumnDefinitions="Auto,*,Auto">
-                                                <Border Grid.Column="0" Classes="pill" Classes.danger="{Binding IsBlocking}" Classes.warn="{Binding !IsBlocking}" Margin="0,0,14,0">
-                                                    <TextBlock Text="{Binding Severity}"/>
+                                    <DataTemplate x:DataType="assess:AssessmentFinding">
+                                        <Border BorderThickness="0,0,0,1"
+                                                BorderBrush="{StaticResource BorderSoft}"
+                                                Padding="14,10">
+                                            <Grid ColumnDefinitions="80,120,2*,3*,2*">
+                                                <Border Grid.Column="0"
+                                                        Classes="pill neutral"
+                                                        Classes.danger="{Binding Severity, Converter={x:Static StringConverters.IsNotNullOrEmpty}, ConverterParameter='Error'}"
+                                                        Classes.warn="{Binding Severity, Converter={x:Static StringConverters.IsNotNullOrEmpty}, ConverterParameter='Warning'}"
+                                                        HorizontalAlignment="Left">
+                                                    <TextBlock Text="{Binding Severity}"
+                                                               FontWeight="SemiBold" FontSize="11"/>
                                                 </Border>
-                                                <TextBlock Grid.Column="1" Text="{Binding Text}" FontSize="13" VerticalAlignment="Center" Foreground="{StaticResource TextDefault}"/>
-                                                <Path Grid.Column="2" Classes="icon" Data="{StaticResource IconChevR}" Width="16" Height="16" Stroke="{StaticResource TextFaint}"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding Category}" Classes="muted" FontSize="12"/>
+                                                <TextBlock Grid.Column="2" Text="{Binding ListTitle}" Classes="body" TextTrimming="CharacterEllipsis"/>
+                                                <StackPanel Grid.Column="3" Spacing="2">
+                                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" Classes="body"/>
+                                                    <TextBlock Text="{Binding Detail}" Classes="muted" TextWrapping="Wrap" FontSize="12"/>
+                                                </StackPanel>
+                                                <TextBlock Grid.Column="4" Text="{Binding Hint}" Classes="faint" TextWrapping="Wrap"/>
                                             </Grid>
                                         </Border>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                        </Border>
-                    </StackPanel>
-
-                    <!-- soon overlay -->
-                    <Border Classes="card-hero" MaxWidth="420" Padding="32" VerticalAlignment="Center" HorizontalAlignment="Center">
-                        <StackPanel HorizontalAlignment="Center">
-                            <Border Width="64" Height="64" CornerRadius="16" Background="{StaticResource AccentSoft}" HorizontalAlignment="Center" Margin="0,0,0,16">
-                                <Path Classes="icon" Data="{StaticResource IconShield}" Width="28" Height="28" Stroke="{StaticResource Accent}"/>
-                            </Border>
-                            <TextBlock Text="Module Audit en préparation" FontSize="18" FontWeight="Bold" Foreground="{StaticResource TextStrong}" HorizontalAlignment="Center"/>
-                            <TextBlock Classes="muted" FontSize="13" TextAlignment="Center" Margin="0,8,0,18" LineHeight="20" MaxWidth="340"
-                                       Text="Voici un aperçu du futur tableau de bord d'audit. Il s'intégrera ici, dans le groupe « Pilotage »."/>
-                            <Button Classes="primary" HorizontalAlignment="Center">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Path Classes="icon" Data="{StaticResource IconSparkles}" Width="15" Height="15" Stroke="White"/>
-                                    <TextBlock Text="M'avertir au lancement"/>
-                                </StackPanel>
-                            </Button>
-                        </StackPanel>
+                        </DockPanel>
                     </Border>
-                </Panel>
+                </StackPanel>
+
             </StackPanel>
         </Border>
     </ScrollViewer>
