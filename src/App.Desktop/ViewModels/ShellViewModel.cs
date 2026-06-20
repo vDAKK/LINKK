@@ -24,6 +24,7 @@ public partial class ShellViewModel : ViewModelBase
     private readonly AuditViewModel _audit;
     private readonly AuditTrailViewModel _auditTrail;
     private readonly IndustrialisationViewModel _industrialisation;
+    private readonly GovernanceViewModel _governance;
     private readonly SettingsViewModel _settings;
 
     /// <summary>
@@ -159,6 +160,7 @@ public partial class ShellViewModel : ViewModelBase
         AuditViewModel audit,
         AuditTrailViewModel auditTrail,
         IndustrialisationViewModel industrialisation,
+        GovernanceViewModel governance,
         SettingsViewModel settings)
     {
         _home = home;
@@ -170,6 +172,7 @@ public partial class ShellViewModel : ViewModelBase
         _audit = audit;
         _auditTrail = auditTrail;
         _industrialisation = industrialisation;
+        _governance = governance;
         _settings = settings;
 
         // Dashboard quick actions route through the shell.
@@ -260,6 +263,7 @@ public partial class ShellViewModel : ViewModelBase
             case NavTab.Industrialisation: GoIndustrialisation(); break;
             case NavTab.Audit: GoAudit(); break;
             case NavTab.AuditTrail: GoAuditTrail(); break;
+            case NavTab.Governance: GoGovernance(); break;
             case NavTab.Settings: GoSettings(); break;
         }
     }
@@ -277,6 +281,8 @@ public partial class ShellViewModel : ViewModelBase
         _migration.UpdateConnections(_connection.Source, _connection.Target);
         GoMigrationCommand.NotifyCanExecuteChanged();
         RecomputeConnectionStatus();
+        // Keep governance VM in sync so its last-scan displays the right tenant.
+        _governance.UpdateConnections(_connection.Source, _connection.Target);
     }
 
     private void RecomputeConnectionStatus()
@@ -411,6 +417,14 @@ public partial class ShellViewModel : ViewModelBase
     }
 
     [RelayCommand]
+    private void GoGovernance()
+    {
+        _governance.UpdateConnections(_connection.Source, _connection.Target);
+        SetContext(NavTab.Governance, "Gouvernance", "Tenant");
+        CurrentPage = _governance;
+    }
+
+    [RelayCommand]
     private void GoSettings()
     {
         SetContext(NavTab.Settings, "Configuration", "Paramètres");
@@ -455,4 +469,6 @@ public enum NavTab
     Industrialisation,
     /// <summary>Paramètres screen (density, accent, migration toggles).</summary>
     Settings,
+    /// <summary>Gouvernance — tenant scan screen (sites + groups snapshot).</summary>
+    Governance,
 }

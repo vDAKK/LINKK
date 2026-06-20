@@ -189,6 +189,16 @@
                                     <TextBlock Grid.Column="1" Text="Journal d'audit" VerticalAlignment="Center" IsVisible="{Binding !IsSidebarCollapsed}"/>
                                 </Grid>
                             </Button>
+
+                            <!-- GOUVERNANCE -->
+                            <TextBlock Classes="sb-group" Text="GOUVERNANCE" IsVisible="{Binding !IsSidebarCollapsed}"/>
+                            <Button Classes="sb-item" Command="{Binding GoGovernanceCommand}"
+                                    Classes.active="{Binding ActiveTab, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Governance}">
+                                <Grid ColumnDefinitions="Auto,*,Auto">
+                                    <Path Grid.Column="0" Classes="icon" Data="{StaticResource IconGlobe}" Width="18" Height="18" Margin="0,0,11,0"/>
+                                    <TextBlock Grid.Column="1" Text="Tenant" VerticalAlignment="Center" IsVisible="{Binding !IsSidebarCollapsed}"/>
+                                </Grid>
+                            </Button>
                         </StackPanel>
                     </ScrollViewer>
 

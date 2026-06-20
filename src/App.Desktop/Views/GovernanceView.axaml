@@ -1,0 +1,84 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:LINKK.Desktop.ViewModels"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="1000" d:DesignHeight="700"
+             x:Class="LINKK.Desktop.Views.GovernanceView"
+             x:DataType="vm:GovernanceViewModel">
+    <ScrollViewer>
+        <Border Padding="34,30,34,80">
+            <StackPanel MaxWidth="1280">
+
+                <!-- page head -->
+                <StackPanel Margin="0,0,0,24" Spacing="6">
+                    <TextBlock Classes="page-title" Text="Gouvernance — Tenant"/>
+                    <TextBlock Classes="page-sub" MaxWidth="720"
+                               Text="Scannez votre tenant SharePoint pour obtenir un instantané de ses sites et groupes Microsoft 365. Utilisé comme référentiel de gouvernance."/>
+                </StackPanel>
+
+                <!-- source-required hint -->
+                <TextBlock Classes="muted" Margin="0,0,0,16"
+                           IsVisible="{Binding !HasSource}"
+                           Text="Connectez d'abord une source dans « Connexions » pour activer le scan de tenant."/>
+
+                <!-- run button (always visible so its disabled state is visible) -->
+                <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,16">
+                    <Button Classes="primary-solid"
+                            Command="{Binding RunScanCommand}">
+                        Scanner le tenant
+                    </Button>
+                </StackPanel>
+
+                <!-- progress: shown while scanning -->
+                <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,20"
+                            IsVisible="{Binding IsWorking}">
+                    <ProgressBar Width="280"
+                                 Value="{Binding PercentComplete}"
+                                 IsIndeterminate="{Binding IsWorking}"
+                                 VerticalAlignment="Center"/>
+                    <TextBlock Classes="muted" VerticalAlignment="Center" Text="{Binding CurrentPhase}"/>
+                </StackPanel>
+
+                <!-- result cards: visible once HasResult is true -->
+                <StackPanel IsVisible="{Binding HasResult}">
+
+                    <!-- last-scan timestamp/status -->
+                    <TextBlock Classes="muted" FontSize="12" Margin="0,0,0,12"
+                               Text="{Binding LastScanLine}"/>
+
+                    <!-- count cards -->
+                    <Grid ColumnDefinitions="*,*" Margin="0,0,0,16">
+                        <!-- sites card -->
+                        <Border Grid.Column="0" Classes="card card-pad" Margin="0,0,8,0">
+                            <StackPanel>
+                                <TextBlock Classes="eyebrow" Text="SITES SHAREPOINT"/>
+                                <TextBlock FontSize="38" FontWeight="Bold"
+                                           Foreground="{StaticResource TextStrong}"
+                                           Text="{Binding SiteCount}"/>
+                                <TextBlock Classes="muted" FontSize="12" Text="sites découverts"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- groups card -->
+                        <Border Grid.Column="1" Classes="card card-pad" Margin="8,0,0,0">
+                            <StackPanel>
+                                <TextBlock Classes="eyebrow" Text="GROUPES M365"/>
+                                <TextBlock FontSize="38" FontWeight="Bold"
+                                           Foreground="{StaticResource TextStrong}"
+                                           Text="{Binding GroupCount}"/>
+                                <TextBlock Classes="muted" FontSize="12" Text="groupes découverts"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </StackPanel>
+
+                <!-- no-scan-yet hint: source connected but no result loaded yet -->
+                <TextBlock Classes="muted" FontSize="12"
+                           IsVisible="{Binding !HasResult}"
+                           Text="{Binding LastScanLine}"/>
+
+            </StackPanel>
+        </Border>
+    </ScrollViewer>
+</UserControl>

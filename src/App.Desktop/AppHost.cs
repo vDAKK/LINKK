@@ -137,6 +137,8 @@ internal static class AppHost
         // wizard, but has its own pickers so users don't have to set up
         // tenant connections to migrate a single form.
         builder.Services.AddSingleton<CustomFormMigrationViewModel>();
+        // Gouvernance: tenant-scan screen (sites + groups snapshot).
+        builder.Services.AddSingleton<GovernanceViewModel>();
 
         // Window factory
         builder.Services.AddSingleton<MainWindow>();
