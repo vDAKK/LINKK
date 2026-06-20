@@ -99,4 +99,24 @@ public sealed class JobOrchestratorAuditTests
         recorded.Select(e => e.Type).Should().NotContain(AuditEventType.ArtifactMigrated);
         recorded.Select(e => e.Type).Should().NotContain(AuditEventType.PhaseSummary);
     }
+
+    [Fact]
+    public async Task ErrorsOnly_still_records_job_lifecycle_events()
+    {
+        var art = new Artifact
+        {
+            Id = Guid.NewGuid(),
+            JobId = Guid.NewGuid(),
+            Kind = ArtifactKind.File,
+            SourceId = "1",
+            SourcePath = "/a",
+            TargetPath = "/b",
+            IdempotencyKey = new IdempotencyKey("k"),
+        };
+        var (orch, recorded) = Build([art]);
+        await orch.StartJobAsync(MakeJob(AuditLevel.ErrorsOnly), default);
+
+        recorded.Select(e => e.Type).Should().Contain(AuditEventType.JobStarted);
+        recorded.Select(e => e.Type).Should().Contain(AuditEventType.JobCompleted);
+    }
 }
