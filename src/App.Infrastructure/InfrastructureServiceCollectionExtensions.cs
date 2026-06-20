@@ -1,3 +1,4 @@
+using LINKK.Application.Audit;
 using LINKK.Application.Jobs;
 using LINKK.Application.Throttling;
 using LINKK.Infrastructure.Auth;
@@ -18,6 +19,7 @@ public static class InfrastructureServiceCollectionExtensions
                 sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SqliteConnectionFactory>>()));
 
         services.AddSingleton<IJobStore, SqliteJobStore>();
+        services.AddSingleton<IAuditTrail, SqliteAuditTrail>();
         services.AddSingleton<IConnectionStore, JsonConnectionStore>();
         services.AddSingleton<IAuthProvider, MsalAuthProvider>();
         services.AddSingleton<IThrottlingGovernor>(_ => new ThrottlingGovernor(initialRequestsPerSecond: 10));
