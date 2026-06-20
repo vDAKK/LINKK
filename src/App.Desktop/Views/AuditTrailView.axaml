@@ -4,147 +4,354 @@
              xmlns:v="using:LINKK.Desktop.Views"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-             mc:Ignorable="d" d:DesignWidth="1200" d:DesignHeight="800"
+             mc:Ignorable="d" d:DesignWidth="1280" d:DesignHeight="860"
+             x:Name="Root"
              x:Class="LINKK.Desktop.Views.AuditTrailView"
              x:DataType="vm:AuditTrailViewModel">
 
-    <DockPanel Margin="34,30,34,40">
+    <UserControl.Styles>
+        <!-- KPI tile -->
+        <Style Selector="Border.kpi">
+            <Setter Property="Background" Value="{StaticResource CardBg}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderSoft}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="Padding" Value="16,14"/>
+            <Setter Property="BoxShadow" Value="0 1 2 0 #0D181828"/>
+        </Style>
 
-        <!-- ===== PAGE HEADER ===== -->
-        <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="0,0,0,18">
-            <StackPanel Orientation="Horizontal" Spacing="10">
-                <TextBlock Classes="page-title" Text="Journal d'audit"/>
-            </StackPanel>
-            <TextBlock Classes="page-sub" MaxWidth="760"
-                       Text="Trace immuable de tous les événements de migration. Vérifiez l'intégrité de la chaîne de hachage et exportez le journal en CSV ou JSON."/>
+        <!-- timeline day header -->
+        <Style Selector="Border.day-head">
+            <Setter Property="Padding" Value="2,14,0,8"/>
+        </Style>
 
-            <!-- integrity badge + action buttons -->
-            <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,10,0,0">
-                <!-- chain-integrity pill -->
-                <Border Grid.Column="0" Classes="pill"
-                        Classes.success="{Binding ChainIntact}"
-                        Classes.danger="{Binding !ChainIntact}"
-                        VerticalAlignment="Center" Padding="10,4">
-                    <TextBlock Text="{Binding ChainStatus}" FontSize="12" FontWeight="SemiBold"/>
+        <!-- timeline row (selectable button) -->
+        <Style Selector="Button.row-item">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderSofter}"/>
+            <Setter Property="BorderThickness" Value="0,0,0,1"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="12,11"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style Selector="Button.row-item /template/ ContentPresenter"><Setter Property="CornerRadius" Value="8"/></Style>
+        <Style Selector="Button.row-item:pointerover /template/ ContentPresenter"><Setter Property="Background" Value="{StaticResource Surface2}"/></Style>
+        <Style Selector="Button.row-item.selected /template/ ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource AccentSoft}"/>
+        </Style>
+        <Style Selector="Button.row-item.selected"><Setter Property="BorderBrush" Value="Transparent"/></Style>
+
+        <!-- left accent rail per outcome -->
+        <Style Selector="Border.rail"><Setter Property="Width" Value="3"/><Setter Property="CornerRadius" Value="999"/><Setter Property="Background" Value="{StaticResource TextFaint}"/></Style>
+        <Style Selector="Border.rail.success"><Setter Property="Background" Value="{StaticResource SuccessFg}"/></Style>
+        <Style Selector="Border.rail.danger"><Setter Property="Background" Value="{StaticResource DangerFg}"/></Style>
+        <Style Selector="Border.rail.skip"><Setter Property="Background" Value="{StaticResource WarnFg}"/></Style>
+        <Style Selector="Border.rail.info"><Setter Property="Background" Value="{StaticResource Accent}"/></Style>
+
+        <!-- detail key/value row -->
+        <Style Selector="TextBlock.dk">
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Foreground" Value="{StaticResource Text3}"/>
+            <Setter Property="LetterSpacing" Value="0.6"/>
+            <Setter Property="Margin" Value="0,0,0,3"/>
+        </Style>
+    </UserControl.Styles>
+
+    <DockPanel Margin="30,26,30,28">
+
+        <!-- ===== HEADER ===== -->
+        <StackPanel DockPanel.Dock="Top" Spacing="5" Margin="0,0,0,16">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+                <Border Width="38" Height="38" CornerRadius="10"
+                        Background="{StaticResource AccentSoft}" VerticalAlignment="Center">
+                    <Path Classes="icon" Data="{StaticResource IconShield}" Width="20" Height="20" Stroke="{StaticResource Accent}"/>
                 </Border>
-
-                <!-- filter search box -->
-                <TextBox Grid.Column="1"
-                         Text="{Binding FilterText}"
-                         PlaceholderText="Filtrer par type, résultat ou message…"
-                         Margin="16,0,16,0" MaxWidth="380" HorizontalAlignment="Left"
-                         VerticalAlignment="Center"/>
-
-                <!-- action buttons -->
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
-                    <Button Command="{Binding VerifyCommand}" Classes="ghost btn-sm">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <Path Classes="icon" Data="{StaticResource IconShield}" Width="14" Height="14"/>
-                            <TextBlock Text="Vérifier l'intégrité"/>
-                        </StackPanel>
-                    </Button>
-                    <Button Command="{Binding ExportCsvCommand}" Classes="ghost btn-sm">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <Path Classes="icon" Data="{StaticResource IconDownload}" Width="14" Height="14"/>
-                            <TextBlock Text="Export CSV"/>
-                        </StackPanel>
-                    </Button>
-                    <Button Command="{Binding ExportJsonCommand}" Classes="ghost btn-sm">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <Path Classes="icon" Data="{StaticResource IconDownload}" Width="14" Height="14"/>
-                            <TextBlock Text="Export JSON"/>
-                        </StackPanel>
-                    </Button>
-                    <Button Command="{Binding ExportSignedCommand}" Classes="soft btn-sm">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <Path Classes="icon" Data="{StaticResource IconShield}" Width="14" Height="14" Stroke="{StaticResource AccentText}"/>
-                            <TextBlock Text="Export JSON signé"/>
-                        </StackPanel>
-                    </Button>
-                    <ProgressBar IsIndeterminate="True" Width="80" VerticalAlignment="Center"
-                                 IsVisible="{Binding IsLoading}"/>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Classes="page-title" Text="Journal d'audit"/>
+                    <TextBlock Classes="page-sub" MaxWidth="780"
+                               Text="Trace immuable et chaînée par hachage de chaque migration. Filtrez, inspectez le détail d'un événement, vérifiez l'intégrité et exportez."/>
                 </StackPanel>
-            </Grid>
+            </StackPanel>
         </StackPanel>
 
-        <!-- ===== EVENT LIST ===== -->
-        <Border Classes="card">
-            <DockPanel>
-                <!-- column headers -->
-                <Grid DockPanel.Dock="Top" ColumnDefinitions="70,170,130,110,*" Margin="20,12,20,10">
-                    <TextBlock Grid.Column="0" Text="#" Classes="eyebrow"/>
-                    <TextBlock Grid.Column="1" Text="HORODATAGE" Classes="eyebrow"/>
-                    <TextBlock Grid.Column="2" Text="TYPE" Classes="eyebrow"/>
-                    <TextBlock Grid.Column="3" Text="RÉSULTAT" Classes="eyebrow"/>
-                    <TextBlock Grid.Column="4" Text="MESSAGE" Classes="eyebrow"/>
-                </Grid>
-                <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource BorderSofter}"/>
-
-                <!-- empty state -->
-                <Border DockPanel.Dock="Top" Padding="48,40"
-                        IsVisible="{Binding Events.Count, Converter={x:Static v:CountToBoolConverter.IsZero}}">
-                    <StackPanel Spacing="14" HorizontalAlignment="Center" MaxWidth="420">
-                        <Border Width="56" Height="56" CornerRadius="14"
-                                Background="{StaticResource AccentSoft}" HorizontalAlignment="Center">
-                            <Path Classes="icon" Data="{StaticResource IconShield}"
-                                  Width="28" Height="28" Stroke="{StaticResource Accent}"/>
-                        </Border>
-                        <TextBlock Text="Aucun événement à afficher"
-                                   FontSize="16" FontWeight="SemiBold"
+        <!-- ===== KPI STRIP ===== -->
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,*,*,*,1.6*" Margin="0,0,0,14">
+            <Border Grid.Column="0" Classes="kpi" Margin="0,0,10,0">
+                <StackPanel Spacing="4">
+                    <TextBlock Classes="eyebrow" Text="ÉVÉNEMENTS"/>
+                    <TextBlock Classes="stat-value" Text="{Binding TotalEvents}"/>
+                </StackPanel>
+            </Border>
+            <Border Grid.Column="1" Classes="kpi" Margin="0,0,10,0">
+                <StackPanel Spacing="4">
+                    <TextBlock Classes="eyebrow" Text="SUCCÈS"/>
+                    <TextBlock Classes="stat-value success" Text="{Binding SuccessCount}"/>
+                </StackPanel>
+            </Border>
+            <Border Grid.Column="2" Classes="kpi" Margin="0,0,10,0">
+                <StackPanel Spacing="4">
+                    <TextBlock Classes="eyebrow" Text="ÉCHECS"/>
+                    <TextBlock Classes="stat-value danger" Text="{Binding FailureCount}"/>
+                </StackPanel>
+            </Border>
+            <Border Grid.Column="3" Classes="kpi" Margin="0,0,10,0">
+                <StackPanel Spacing="4">
+                    <TextBlock Classes="eyebrow" Text="IGNORÉS"/>
+                    <TextBlock Classes="stat-value warn" Text="{Binding SkippedCount}"/>
+                </StackPanel>
+            </Border>
+            <!-- integrity tile -->
+            <Border Grid.Column="4" Classes="kpi">
+                <Grid ColumnDefinitions="Auto,*,Auto">
+                    <Border Grid.Column="0" Width="40" Height="40" CornerRadius="10" VerticalAlignment="Center"
+                            Background="{StaticResource SuccessBg}"
+                            Classes.danger-bg="{Binding !ChainIntact}">
+                        <Path Classes="icon" Data="{StaticResource IconShield}" Width="20" Height="20"
+                              Stroke="{StaticResource SuccessFg}"/>
+                    </Border>
+                    <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" Spacing="2">
+                        <TextBlock Classes="eyebrow" Text="INTÉGRITÉ DE LA CHAÎNE"/>
+                        <TextBlock Text="{Binding ChainStatus}" FontSize="13" FontWeight="SemiBold"
                                    Foreground="{StaticResource TextStrong}"
-                                   HorizontalAlignment="Center"/>
-                        <TextBlock FontSize="13" TextWrapping="Wrap"
-                                   Foreground="{StaticResource TextMuted}"
-                                   HorizontalAlignment="Center" TextAlignment="Center"
-                                   Text="Le journal d'audit se remplit automatiquement lors des migrations. Lancez une migration depuis Sites &amp; Listes pour voir apparaître les événements ici."/>
+                                   Classes.danger="{Binding !ChainIntact}"/>
+                        <TextBlock Text="{Binding LastActivity, StringFormat='Dernière activité : {0}'}"
+                                   Classes="faint" FontSize="11"/>
                     </StackPanel>
-                </Border>
+                    <Button Grid.Column="2" Command="{Binding VerifyCommand}" Classes="ghost btn-sm" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Path Classes="icon" Data="{StaticResource IconRefresh}" Width="13" Height="13"/>
+                            <TextBlock Text="Vérifier"/>
+                        </StackPanel>
+                    </Button>
+                </Grid>
+            </Border>
+        </Grid>
 
-                <!-- event rows -->
-                <ScrollViewer IsVisible="{Binding Events.Count, Converter={x:Static v:CountToBoolConverter.IsNonZero}}">
-                    <ItemsControl ItemsSource="{Binding Events}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="vm:AuditEventRow">
-                                <Border Classes="row" BorderThickness="0,0,0,1"
-                                        BorderBrush="{StaticResource BorderSofter}">
-                                    <Grid ColumnDefinitions="70,170,130,110,*">
-                                        <TextBlock Grid.Column="0"
-                                                   Text="{Binding Seq}"
-                                                   FontFamily="{StaticResource MonoFont}"
-                                                   FontSize="11.5"
-                                                   Foreground="{StaticResource TextMuted}"
-                                                   VerticalAlignment="Center"/>
-                                        <TextBlock Grid.Column="1"
-                                                   Text="{Binding Timestamp, StringFormat=\{0:yyyy-MM-dd HH:mm:ss\}}"
-                                                   FontFamily="{StaticResource MonoFont}"
-                                                   FontSize="11.5"
-                                                   Foreground="{StaticResource Text3}"
-                                                   VerticalAlignment="Center"/>
-                                        <Border Grid.Column="2" Classes="pill" HorizontalAlignment="Left"
-                                                VerticalAlignment="Center" Margin="0,0,8,0">
-                                            <TextBlock Text="{Binding Type}" FontSize="11" FontWeight="SemiBold"/>
-                                        </Border>
-                                        <Border Grid.Column="3" Classes="pill" HorizontalAlignment="Left"
-                                                Classes.success="{Binding Outcome, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Success}"
-                                                Classes.danger="{Binding Outcome, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=Failure}"
-                                                VerticalAlignment="Center" Margin="0,0,8,0">
-                                            <TextBlock Text="{Binding Outcome}" FontSize="11" FontWeight="SemiBold"/>
-                                        </Border>
-                                        <TextBlock Grid.Column="4"
-                                                   Text="{Binding Message}"
-                                                   FontSize="12.5"
-                                                   Foreground="{StaticResource TextDefault}"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   VerticalAlignment="Center"
-                                                   ToolTip.Tip="{Binding Message}"/>
-                                    </Grid>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </ScrollViewer>
-            </DockPanel>
-        </Border>
+        <!-- ===== FILTER TOOLBAR ===== -->
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,Auto,Auto,*,Auto" Margin="0,0,0,12">
+            <!-- search -->
+            <Border Grid.Column="0" Background="{StaticResource Surface}" BorderBrush="{StaticResource BorderStrong}"
+                    BorderThickness="1" CornerRadius="7" Padding="10,0" Height="38" Width="300" Margin="0,0,8,0">
+                <Grid ColumnDefinitions="Auto,*">
+                    <Path Grid.Column="0" Classes="icon" Data="{StaticResource IconSearch}" Width="15" Height="15" Margin="0,0,8,0"/>
+                    <TextBox Grid.Column="1" Text="{Binding FilterText}" BorderThickness="0" Background="Transparent"
+                             MinHeight="0" VerticalAlignment="Center" Padding="0"
+                             PlaceholderText="Rechercher type, message, chemin…"/>
+                </Grid>
+            </Border>
+            <!-- type filter -->
+            <ComboBox Grid.Column="1" Width="180" Height="38" Margin="0,0,8,0"
+                      ItemsSource="{Binding TypeFilters}"
+                      SelectedItem="{Binding SelectedTypeFilter}"/>
+            <!-- outcome filter -->
+            <ComboBox Grid.Column="2" Width="140" Height="38"
+                      ItemsSource="{Binding OutcomeFilters}"
+                      SelectedItem="{Binding SelectedOutcomeFilter}"/>
+            <!-- exports -->
+            <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="8">
+                <ProgressBar IsIndeterminate="True" Width="70" VerticalAlignment="Center" IsVisible="{Binding IsLoading}"/>
+                <Button Command="{Binding ExportCsvCommand}" Classes="ghost btn-sm">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Path Classes="icon" Data="{StaticResource IconDownload}" Width="13" Height="13"/>
+                        <TextBlock Text="CSV"/>
+                    </StackPanel>
+                </Button>
+                <Button Command="{Binding ExportJsonCommand}" Classes="ghost btn-sm">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Path Classes="icon" Data="{StaticResource IconDownload}" Width="13" Height="13"/>
+                        <TextBlock Text="JSON"/>
+                    </StackPanel>
+                </Button>
+                <Button Command="{Binding ExportSignedCommand}" Classes="soft btn-sm">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Path Classes="icon" Data="{StaticResource IconShield}" Width="13" Height="13" Stroke="{StaticResource AccentText}"/>
+                        <TextBlock Text="JSON signé"/>
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+        </Grid>
 
+        <!-- ===== BODY: timeline + detail ===== -->
+        <Grid ColumnDefinitions="*,366">
+
+            <!-- timeline -->
+            <Border Grid.Column="0" Classes="card" Padding="0">
+                <Grid>
+                    <!-- list -->
+                    <ScrollViewer IsVisible="{Binding !IsTrailEmpty}" Padding="14,6,14,14">
+                        <ItemsControl ItemsSource="{Binding Groups}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:AuditDayGroup">
+                                    <StackPanel>
+                                        <Border Classes="day-head">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <TextBlock Text="{Binding DateLabel}" Classes="h3"/>
+                                                <Border Classes="pill neutral" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Count}"/>
+                                                </Border>
+                                            </StackPanel>
+                                        </Border>
+                                        <ItemsControl ItemsSource="{Binding Rows}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:AuditEventRow">
+                                                    <Button Classes="row-item"
+                                                            Classes.selected="{Binding IsSelected}"
+                                                            Command="{Binding #Root.((vm:AuditTrailViewModel)DataContext).SelectEventCommand}"
+                                                            CommandParameter="{Binding}">
+                                                        <Grid ColumnDefinitions="3,64,150,Auto,*">
+                                                            <Border Grid.Column="0" Classes="rail"
+                                                                    Classes.success="{Binding IsSuccess}"
+                                                                    Classes.danger="{Binding IsFailure}"
+                                                                    Classes.skip="{Binding IsSkipped}"
+                                                                    Classes.info="{Binding IsInfo}"/>
+                                                            <TextBlock Grid.Column="1" Text="{Binding TimeShort}"
+                                                                       FontFamily="{StaticResource MonoFont}" FontSize="11.5"
+                                                                       Foreground="{StaticResource Text3}" VerticalAlignment="Center"
+                                                                       Margin="10,0,0,0"/>
+                                                            <Border Grid.Column="2" Classes="pill" HorizontalAlignment="Left"
+                                                                    VerticalAlignment="Center" Margin="0,0,10,0">
+                                                                <TextBlock Text="{Binding TypeLabel}"/>
+                                                            </Border>
+                                                            <Border Grid.Column="3" Classes="pill" HorizontalAlignment="Left"
+                                                                    Classes.success="{Binding IsSuccess}"
+                                                                    Classes.danger="{Binding IsFailure}"
+                                                                    Classes.warn="{Binding IsSkipped}"
+                                                                    VerticalAlignment="Center" Margin="0,0,12,0">
+                                                                <TextBlock Text="{Binding Outcome}"/>
+                                                            </Border>
+                                                            <TextBlock Grid.Column="4" Text="{Binding Message}"
+                                                                       FontSize="12.5" Foreground="{StaticResource TextDefault}"
+                                                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                        </Grid>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+
+                    <!-- no-match state -->
+                    <StackPanel IsVisible="{Binding HasNoMatches}" Spacing="12"
+                                HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="360">
+                        <Border Width="52" Height="52" CornerRadius="13" Background="{StaticResource Surface3}" HorizontalAlignment="Center">
+                            <Path Classes="icon" Data="{StaticResource IconFilter}" Width="24" Height="24"/>
+                        </Border>
+                        <TextBlock Text="Aucun événement pour ce filtre" FontSize="15" FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextStrong}" HorizontalAlignment="Center"/>
+                        <Button Classes="soft btn-sm" Command="{Binding ClearFiltersCommand}"
+                                HorizontalAlignment="Center" Content="Réinitialiser les filtres"/>
+                    </StackPanel>
+
+                    <!-- empty trail state -->
+                    <StackPanel IsVisible="{Binding IsTrailEmpty}" Spacing="14"
+                                HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="440">
+                        <Border Width="58" Height="58" CornerRadius="15" Background="{StaticResource AccentSoft}" HorizontalAlignment="Center">
+                            <Path Classes="icon" Data="{StaticResource IconShield}" Width="28" Height="28" Stroke="{StaticResource Accent}"/>
+                        </Border>
+                        <TextBlock Text="Aucun événement à afficher" FontSize="16" FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextStrong}" HorizontalAlignment="Center"/>
+                        <TextBlock FontSize="13" TextWrapping="Wrap" Foreground="{StaticResource TextMuted}"
+                                   HorizontalAlignment="Center" TextAlignment="Center"
+                                   Text="Le journal se remplit automatiquement à chaque migration. Lancez une migration depuis « Sites &amp; Listes » pour voir apparaître les événements ici."/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- detail panel -->
+            <Border Grid.Column="1" Classes="card" Margin="14,0,0,0" Padding="0">
+                <Grid>
+                    <!-- placeholder -->
+                    <StackPanel IsVisible="{Binding !HasSelection}" Spacing="10"
+                                HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="240">
+                        <Border Width="48" Height="48" CornerRadius="12" Background="{StaticResource Surface3}" HorizontalAlignment="Center">
+                            <Path Classes="icon" Data="{StaticResource IconFileText}" Width="22" Height="22"/>
+                        </Border>
+                        <TextBlock Text="Sélectionnez un événement" FontSize="13.5" FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextMuted}" HorizontalAlignment="Center" TextAlignment="Center"/>
+                        <TextBlock Text="Le détail, les chemins et le chaînage de hachage s'affichent ici."
+                                   Classes="faint" HorizontalAlignment="Center" TextAlignment="Center"/>
+                    </StackPanel>
+
+                    <!-- detail content -->
+                    <ScrollViewer IsVisible="{Binding HasSelection}">
+                        <StackPanel DataContext="{Binding SelectedEvent}" x:DataType="vm:AuditEventRow" Spacing="0">
+                            <!-- head -->
+                            <Border Classes="card-head">
+                                <StackPanel Spacing="8">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Border Classes="pill"
+                                                Classes.success="{Binding IsSuccess}"
+                                                Classes.danger="{Binding IsFailure}"
+                                                Classes.warn="{Binding IsSkipped}">
+                                            <TextBlock Text="{Binding Outcome}"/>
+                                        </Border>
+                                        <TextBlock Text="{Binding Seq, StringFormat='#{0}'}"
+                                                   FontFamily="{StaticResource MonoFont}" FontSize="12"
+                                                   Foreground="{StaticResource Text3}" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                    <TextBlock Text="{Binding TypeLabel}" Classes="h2"/>
+                                    <TextBlock Text="{Binding Message}" Classes="muted"/>
+                                </StackPanel>
+                            </Border>
+
+                            <StackPanel Margin="20,16" Spacing="14">
+                                <StackPanel Spacing="0">
+                                    <TextBlock Classes="dk" Text="HORODATAGE"/>
+                                    <TextBlock Text="{Binding TimestampFull}" Classes="mono"/>
+                                </StackPanel>
+
+                                <StackPanel Spacing="0" IsVisible="{Binding HasJob}">
+                                    <TextBlock Classes="dk" Text="JOB"/>
+                                    <TextBlock Text="{Binding JobShort}" Classes="mono"/>
+                                </StackPanel>
+
+                                <StackPanel Spacing="0" IsVisible="{Binding HasSource}">
+                                    <TextBlock Classes="dk" Text="SOURCE"/>
+                                    <SelectableTextBlock Text="{Binding SourcePath}" Classes="mono"/>
+                                </StackPanel>
+
+                                <StackPanel Spacing="0" IsVisible="{Binding HasTarget}">
+                                    <TextBlock Classes="dk" Text="CIBLE"/>
+                                    <SelectableTextBlock Text="{Binding TargetPath}" Classes="mono"/>
+                                </StackPanel>
+
+                                <StackPanel Spacing="0" IsVisible="{Binding HasCounts}">
+                                    <TextBlock Classes="dk" Text="COMPTEURS"/>
+                                    <Border Background="{StaticResource Surface3}" CornerRadius="7" Padding="10">
+                                        <SelectableTextBlock Text="{Binding CountsJson}" Classes="mono" TextWrapping="Wrap"/>
+                                    </Border>
+                                </StackPanel>
+
+                                <StackPanel Spacing="0" IsVisible="{Binding HasException}">
+                                    <TextBlock Classes="dk" Text="EXCEPTION"/>
+                                    <Border Background="{StaticResource DangerBg}" BorderBrush="{StaticResource DangerBorder}"
+                                            BorderThickness="1" CornerRadius="7" Padding="10">
+                                        <SelectableTextBlock Text="{Binding Exception}" FontSize="12"
+                                                             Foreground="{StaticResource DangerFg}" TextWrapping="Wrap"/>
+                                    </Border>
+                                </StackPanel>
+
+                                <Border Height="1" Background="{StaticResource BorderSofter}"/>
+
+                                <StackPanel Spacing="0">
+                                    <TextBlock Classes="dk" Text="HASH"/>
+                                    <SelectableTextBlock Text="{Binding Hash}" Classes="mono" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <StackPanel Spacing="0">
+                                    <TextBlock Classes="dk" Text="HASH PRÉCÉDENT"/>
+                                    <SelectableTextBlock Text="{Binding PrevHash}" Classes="mono" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+        </Grid>
     </DockPanel>
 </UserControl>

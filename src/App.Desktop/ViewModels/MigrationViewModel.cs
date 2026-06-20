@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using LINKK.Application.Audit;
 using LINKK.Application.Jobs;
 using LINKK.Domain;
 using LINKK.Workers.Discovery;
@@ -29,6 +30,7 @@ public partial class MigrationViewModel : ViewModelBase
     private readonly IPowerPlatformDiscoveryService _ppDiscovery;
     private readonly AssessmentViewModel _assessment;
     private readonly MappingsViewModel _mappingsVm;
+    private readonly IAuditTrail _audit;
     private readonly ILogger<MigrationViewModel> _logger;
 
     private TenantConnection? _source;
@@ -257,6 +259,7 @@ public partial class MigrationViewModel : ViewModelBase
         IPowerPlatformDiscoveryService ppDiscovery,
         AssessmentViewModel assessment,
         MappingsViewModel mappings,
+        IAuditTrail audit,
         ILogger<MigrationViewModel> logger)
     {
         _discovery = discovery;
@@ -273,6 +276,7 @@ public partial class MigrationViewModel : ViewModelBase
         _ppDiscovery = ppDiscovery;
         _assessment = assessment;
         _mappingsVm = mappings;
+        _audit = audit;
         _logger = logger;
 
         LoadPersistedToggles();
@@ -2011,6 +2015,12 @@ public partial class MigrationViewModel : ViewModelBase
     /// </summary>
     private async Task WriteJobReportAsync(Job job, IReadOnlyList<NamedListCopyResult> results)
     {
+        // Record the run into the immutable audit trail FIRST — this is what
+        // populates the "Journal d'audit" screen. Migrations drive the copy
+        // services directly (not JobOrchestrator), so without this the trail
+        // would never receive a single event. Audit must never break a run.
+        await RecordMigrationAuditAsync(job, results).ConfigureAwait(true);
+
         if (results.Count == 0)
         {
             return;
@@ -2052,6 +2062,80 @@ public partial class MigrationViewModel : ViewModelBase
         {
             _logger.LogWarning(ex, "Failed to write migration report CSV");
             AppendLog($"⚠ Rapport CSV non écrit : {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Writes one immutable audit chain entry per migration run: a JobStarted
+    /// marker, one ArtifactMigrated / ArtifactFailed per list, and a JobCompleted
+    /// summary. This is the sole writer feeding the "Journal d'audit" screen.
+    /// Failures here are logged and swallowed — the trail must never abort a run.
+    /// </summary>
+    private async Task RecordMigrationAuditAsync(Job job, IReadOnlyList<NamedListCopyResult> results)
+    {
+        var actor = job.Source.TenantDomain;
+        try
+        {
+            await _audit.RecordAsync(new AuditEvent
+            {
+                Timestamp = DateTimeOffset.UtcNow,
+                JobId = job.Id,
+                Type = AuditEventType.JobStarted,
+                Outcome = AuditOutcome.Info,
+                Message = $"Migration « {job.Name} » — {results.Count} liste(s) sélectionnée(s).",
+                Actor = actor,
+            }, CancellationToken.None).ConfigureAwait(true);
+
+            var migrated = 0;
+            var withErrors = 0;
+            foreach (var r in results)
+            {
+                var ok = r.Result.ItemsFailed == 0 && r.Result.FieldsFailed == 0 && r.Result.Errors.Count == 0;
+                if (ok) migrated++; else withErrors++;
+
+                var countsJson = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    itemsCopied = r.Result.ItemsCopied,
+                    itemsSkipped = r.Result.ItemsSkipped,
+                    itemsFailed = r.Result.ItemsFailed,
+                    viewsCopied = r.Result.ViewsCopied,
+                    fieldsFailed = r.Result.FieldsFailed,
+                    errorCount = r.Result.Errors.Count,
+                });
+
+                var detail = $"{r.Result.ItemsCopied} copiés · {r.Result.ItemsSkipped} ignorés · {r.Result.ItemsFailed} en échec";
+                await _audit.RecordAsync(new AuditEvent
+                {
+                    Timestamp = DateTimeOffset.UtcNow,
+                    JobId = job.Id,
+                    Type = ok ? AuditEventType.ArtifactMigrated : AuditEventType.ArtifactFailed,
+                    Outcome = ok ? AuditOutcome.Success : AuditOutcome.Failure,
+                    Kind = ArtifactKind.List,
+                    SourcePath = r.Title,
+                    TargetPath = r.Result.TargetListUrl,
+                    Message = ok
+                        ? $"Liste « {r.Title} » migrée — {detail}."
+                        : $"Liste « {r.Title} » migrée avec erreurs — {detail}.",
+                    Exception = r.Result.Errors.Count > 0 ? r.Result.Errors[0] : null,
+                    CountsJson = countsJson,
+                    Actor = actor,
+                }, CancellationToken.None).ConfigureAwait(true);
+            }
+
+            await _audit.RecordAsync(new AuditEvent
+            {
+                Timestamp = DateTimeOffset.UtcNow,
+                JobId = job.Id,
+                Type = AuditEventType.JobCompleted,
+                Outcome = withErrors > 0 ? AuditOutcome.Failure : AuditOutcome.Info,
+                Message = $"Migration « {job.Name} » terminée — {migrated} liste(s) OK, {withErrors} avec erreurs.",
+                Actor = actor,
+            }, CancellationToken.None).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to record migration audit trail for job {JobId}", job.Id);
+            AppendLog($"⚠ Journal d'audit non écrit : {ex.Message}");
         }
     }
 
