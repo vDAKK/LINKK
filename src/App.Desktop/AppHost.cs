@@ -1,8 +1,12 @@
 using LINKK.Desktop.ViewModels;
 using LINKK.Desktop.Views;
 using LINKK.Infrastructure;
+using LINKK.Infrastructure.Governance;
 using LINKK.Workers.Discovery;
 using LINKK.Workers.Discovery.Assessment;
+using LINKK.Workers.Governance.Crawl;
+using LINKK.Workers.Governance.Scan;
+using LINKK.Workers.Governance.Store;
 using LINKK.Workers.Identity;
 using LINKK.Workers.MigrationApi.ListCopy;
 using LINKK.Workers.MigrationApi.SiteSchema;
@@ -44,6 +48,7 @@ internal static class AppHost
         builder.Logging.AddSerilog(Log.Logger, dispose: true);
 
         builder.Services.AddLinkkInfrastructure();
+        builder.Services.AddLinkkGovernance();
 
         // Delegated SharePoint auth — "ShareGate without the broker". One
         // multi-tenant public-client app reg (no secret/cert), created once.
@@ -56,6 +61,23 @@ internal static class AppHost
             new LINKK.Infrastructure.SharePoint.DelegatedSharePointTokenProvider(
                 DelegatedClientId,
                 sp.GetRequiredService<ILogger<LINKK.Infrastructure.SharePoint.DelegatedSharePointTokenProvider>>()));
+
+        // Governance: audit store + per-scan service factory.
+        // IAuditScanService is not a singleton because it needs a TenantConnection
+        // at call time. Instead it is built transiently via a factory delegate that
+        // resolves gateways from a per-scan GraphServiceClient.
+        builder.Services.AddSingleton<IAuditStore, AuditStore>();
+        builder.Services.AddTransient<IAuditScanService>(sp =>
+        {
+            var clientFactory = sp.GetRequiredService<IGraphClientFactory>();
+            var store = sp.GetRequiredService<IAuditStore>();
+            var crawlerLogger = sp.GetRequiredService<ILogger<TenantCrawler>>();
+            var scanLogger = sp.GetRequiredService<ILogger<AuditScanService>>();
+
+            // The gateways and crawler are built lazily at first RunScanAsync call
+            // by the factory-backed IAuditScanService wrapper below.
+            return new FactoryAuditScanService(clientFactory, store, crawlerLogger, scanLogger);
+        });
 
         // ListCopyService falls back to direct REST POST against
         // AddValidateUpdateItemUsingPath when PnP.Core's dictionary-add
@@ -146,5 +168,45 @@ internal static class AppHost
         _host.Dispose();
         await Log.CloseAndFlushAsync().ConfigureAwait(false);
         _host = null;
+    }
+}
+
+/// <summary>
+/// Wraps <see cref="AuditScanService"/> with late-bound gateway construction:
+/// a <see cref="Microsoft.Graph.GraphServiceClient"/> (and its gateways) is built per scan
+/// from the <see cref="IGraphClientFactory"/> using the connection supplied at
+/// call time. This avoids holding a single long-lived Graph client for all tenants.
+/// </summary>
+internal sealed class FactoryAuditScanService : IAuditScanService
+{
+    private readonly IGraphClientFactory _clientFactory;
+    private readonly IAuditStore _store;
+    private readonly ILogger<TenantCrawler> _crawlerLogger;
+    private readonly ILogger<AuditScanService> _scanLogger;
+
+    public FactoryAuditScanService(
+        IGraphClientFactory clientFactory,
+        IAuditStore store,
+        ILogger<TenantCrawler> crawlerLogger,
+        ILogger<AuditScanService> scanLogger)
+    {
+        _clientFactory = clientFactory;
+        _store = store;
+        _crawlerLogger = crawlerLogger;
+        _scanLogger = scanLogger;
+    }
+
+    public async Task<Guid> RunScanAsync(
+        LINKK.Domain.TenantConnection connection,
+        AuditScanScope scope,
+        IProgress<CrawlProgress>? progress,
+        CancellationToken ct)
+    {
+        var graphClient = await _clientFactory.CreateAsync(connection, ct).ConfigureAwait(false);
+        var sitesGateway = new GraphSitesGateway(graphClient);
+        var groupsGateway = new GraphGroupsGateway(graphClient);
+        var crawler = new TenantCrawler(sitesGateway, groupsGateway, _crawlerLogger);
+        var service = new AuditScanService(crawler, _store, _scanLogger);
+        return await service.RunScanAsync(connection, scope, progress, ct).ConfigureAwait(false);
     }
 }

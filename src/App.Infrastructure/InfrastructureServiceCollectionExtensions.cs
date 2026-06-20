@@ -2,9 +2,11 @@ using LINKK.Application.Audit;
 using LINKK.Application.Jobs;
 using LINKK.Application.Throttling;
 using LINKK.Infrastructure.Auth;
+using LINKK.Infrastructure.Governance;
 using LINKK.Infrastructure.Persistence;
 using LINKK.Infrastructure.SharePoint;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using PnP.Core.Auth;
 using PnP.Core.Services.Builder.Configuration;
 
@@ -63,6 +65,18 @@ public static class InfrastructureServiceCollectionExtensions
 
         services.AddSingleton<LINKK.Application.Audit.IAuditSigner,
             LINKK.Infrastructure.Audit.BrokerAuditSigner>();
+
+        return services;
+    }
+
+    public static IServiceCollection AddLinkkGovernance(this IServiceCollection services)
+    {
+        services.AddSingleton<IAuditSqliteConnectionFactory>(sp =>
+            new AuditSqliteConnectionFactory(
+                sp.GetRequiredService<ILogger<AuditSqliteConnectionFactory>>()));
+
+        services.AddSingleton<IGraphTokenProvider, BrokerGraphTokenProvider>();
+        services.AddSingleton<IGraphClientFactory, GraphClientFactory>();
 
         return services;
     }

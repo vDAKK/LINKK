@@ -30,6 +30,22 @@ public sealed class BrokerClient : IBrokerClient
         return body;
     }
 
+    public async Task<BrokerTokenResponse> GetGraphTokenAsync(string apiKey, Guid tenantId, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(_options.BaseUrl, "token"))
+        {
+            Content = JsonContent.Create(new { tenantId, resource = "https://graph.microsoft.com" }),
+        };
+        req.Headers.Add("X-Api-Key", apiKey);
+
+        using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        ThrowOnError(resp);
+
+        var body = await resp.Content.ReadFromJsonAsync<BrokerTokenResponse>(ct).ConfigureAwait(false)
+            ?? throw new BrokerException("Empty graph token response.");
+        return body;
+    }
+
     public async Task<IReadOnlyList<BrokerTenant>> ListTenantsAsync(string apiKey, CancellationToken ct)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, new Uri(_options.BaseUrl, "tenants"));
