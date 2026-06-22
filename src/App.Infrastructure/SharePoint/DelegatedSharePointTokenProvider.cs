@@ -24,34 +24,46 @@ namespace LINKK.Infrastructure.SharePoint;
 public sealed class DelegatedSharePointTokenProvider : ISharePointTokenProvider
 {
     /// <summary>
-    /// Default delegated public-client app registration: the "Azure PowerShell"
-    /// first-party clientId. Ships with a broad first-party consent set so the
-    /// operator hits fewer "admin consent required" prompts. Kept in sync with
-    /// ConnectionViewModel.DefaultClientId / PowerPlatformAuth.DefaultClientId.
+    /// Fallback delegated public-client app registration, used only when a
+    /// connection doesn't carry its own <c>AppClientId</c>. LINKK's own
+    /// multi-tenant Entra app, consented for SharePoint + Graph delegated
+    /// scopes. Kept in sync with ConnectionViewModel.DefaultClientId /
+    /// PowerPlatformAuth.DefaultClientId.
     /// </summary>
-    public const string AppClientId = "1950a258-227b-4e31-a9cf-717495945fc2";
+    public const string AppClientId = "40aa2512-d55d-41ec-87da-c3634d81f19c";
 
-    private readonly string _clientId;
+    private readonly string _defaultClientId;
     private readonly ILogger<DelegatedSharePointTokenProvider> _logger;
-    private readonly ConcurrentDictionary<Guid, IPublicClientApplication> _apps = new();
+
+    // One MSAL public client per (clientId, tenant). The clientId is part of
+    // the key because the operator can connect source and target with DIFFERENT
+    // app registrations, and the app reg drives which delegated SharePoint
+    // permissions the minted token carries — keying on tenant alone would reuse
+    // the wrong app reg's client and SharePoint would reject the token (401).
+    private readonly ConcurrentDictionary<(string ClientId, Guid TenantId), IPublicClientApplication> _apps = new();
 
     public DelegatedSharePointTokenProvider(string clientId, ILogger<DelegatedSharePointTokenProvider> logger)
     {
-        _clientId = clientId;
+        _defaultClientId = clientId;
         _logger = logger;
     }
 
-    public Task<string> GetSharePointTokenAsync(string spHost, Guid tenantId, CancellationToken cancellationToken)
+    public Task<string> GetSharePointTokenAsync(string spHost, Guid tenantId, Guid appClientId, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(spHost))
             throw new ArgumentException("spHost required", nameof(spHost));
 
-        var app = _apps.GetOrAdd(tenantId, BuildApp);
+        // Honour the connection's app registration. The operator registers ONE
+        // multi-tenant app with SharePoint delegated permissions and consents it
+        // per tenant; that app reg id arrives here as appClientId. Falling back
+        // to the built-in default only when the connection didn't specify one.
+        var clientId = appClientId == Guid.Empty ? _defaultClientId : appClientId.ToString("D");
+        var app = _apps.GetOrAdd((clientId, tenantId), key => BuildApp(key.ClientId, key.TenantId));
         var scope = spHost.TrimEnd('/') + "/.default";
         return AcquireAsync(app, new[] { scope }, cancellationToken);
     }
 
-    private IPublicClientApplication BuildApp(Guid tenantId)
+    private IPublicClientApplication BuildApp(string clientId, Guid tenantId)
     {
         // Empty tenant id → "organizations" lets the user sign in to whatever
         // tenant their account belongs to (works for any single tenant); a
@@ -60,9 +72,9 @@ public sealed class DelegatedSharePointTokenProvider : ISharePointTokenProvider
         var authorityTenant = tenantId == Guid.Empty ? "organizations" : tenantId.ToString("D");
         _logger.LogInformation(
             "Building delegated SP MSAL client for tenant {Tenant} (clientId {ClientId}).",
-            authorityTenant, _clientId);
+            authorityTenant, clientId);
         return PublicClientApplicationBuilder
-            .Create(_clientId)
+            .Create(clientId)
             .WithAuthority($"https://login.microsoftonline.com/{authorityTenant}")
             .WithRedirectUri("http://localhost")
             .Build();

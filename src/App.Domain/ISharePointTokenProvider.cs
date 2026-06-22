@@ -22,5 +22,13 @@ public interface ISharePointTokenProvider
     /// </summary>
     /// <param name="spHost">Bare SP host — scheme + host, no path.</param>
     /// <param name="tenantId">Client tenant the token is minted for.</param>
-    Task<string> GetSharePointTokenAsync(string spHost, Guid tenantId, CancellationToken cancellationToken);
+    /// <param name="appClientId">
+    /// The app registration to mint the token with. In delegated mode this
+    /// selects the public-client used for sign-in/consent — it MUST be the
+    /// app reg the operator consented SharePoint delegated permissions to
+    /// (passing <see cref="Guid.Empty"/> falls back to the provider's default
+    /// client). Ignored by app-only (broker) implementations, where the
+    /// minting credential is server-side.
+    /// </param>
+    Task<string> GetSharePointTokenAsync(string spHost, Guid tenantId, Guid appClientId, CancellationToken cancellationToken);
 }

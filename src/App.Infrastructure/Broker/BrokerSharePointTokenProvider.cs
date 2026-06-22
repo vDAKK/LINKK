@@ -19,7 +19,9 @@ public sealed class BrokerSharePointTokenProvider : ISharePointTokenProvider
         _apiKeyName = apiKeyName;
     }
 
-    public async Task<string> GetSharePointTokenAsync(string spHost, Guid tenantId, CancellationToken ct)
+    // appClientId is ignored: the broker mints an app-only token with its own
+    // server-side credential, so the desktop's per-connection client id is moot.
+    public async Task<string> GetSharePointTokenAsync(string spHost, Guid tenantId, Guid appClientId, CancellationToken ct)
     {
         var key = $"{tenantId:D}|{spHost.TrimEnd('/')}";
         if (_cache.TryGetValue(key, out var hit) && hit.ExpiresOn - RefreshSkew > DateTimeOffset.UtcNow)

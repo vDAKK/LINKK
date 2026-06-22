@@ -21,7 +21,7 @@ public sealed class BrokerSharePointTokenProviderTests
             .Returns(new BrokerTokenResponse("tok", DateTimeOffset.UtcNow.AddHours(1)));
 
         var sut = new BrokerSharePointTokenProvider(client, KeyStore("api-key"));
-        var token = await sut.GetSharePointTokenAsync("https://c.sharepoint.com", tenant, default);
+        var token = await sut.GetSharePointTokenAsync("https://c.sharepoint.com", tenant, Guid.Empty, default);
 
         token.Should().Be("tok");
     }
@@ -35,8 +35,8 @@ public sealed class BrokerSharePointTokenProviderTests
             .Returns(new BrokerTokenResponse("tok", DateTimeOffset.UtcNow.AddHours(1)));
 
         var sut = new BrokerSharePointTokenProvider(client, KeyStore("k"));
-        await sut.GetSharePointTokenAsync("https://c.sharepoint.com", tenant, default);
-        await sut.GetSharePointTokenAsync("https://c.sharepoint.com", tenant, default);
+        await sut.GetSharePointTokenAsync("https://c.sharepoint.com", tenant, Guid.Empty, default);
+        await sut.GetSharePointTokenAsync("https://c.sharepoint.com", tenant, Guid.Empty, default);
 
         await client.Received(1).GetTokenAsync(
             Arg.Any<string>(), tenant, "https://c.sharepoint.com", Arg.Any<CancellationToken>());
@@ -46,7 +46,7 @@ public sealed class BrokerSharePointTokenProviderTests
     public async Task Throws_when_no_api_key_configured()
     {
         var sut = new BrokerSharePointTokenProvider(Substitute.For<IBrokerClient>(), KeyStore(null));
-        var act = () => sut.GetSharePointTokenAsync("https://c.sharepoint.com", Guid.NewGuid(), default);
+        var act = () => sut.GetSharePointTokenAsync("https://c.sharepoint.com", Guid.NewGuid(), Guid.Empty, default);
         await act.Should().ThrowAsync<InvalidOperationException>();
     }
 }

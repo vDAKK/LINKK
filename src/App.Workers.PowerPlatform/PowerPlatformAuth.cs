@@ -17,13 +17,14 @@ namespace LINKK.Workers.PowerPlatform;
 /// </summary>
 public sealed class PowerPlatformAuth : IPowerPlatformAuth
 {
-    /// <summary>Microsoft Azure PowerShell first-party client id — used as
-    /// the fallback when no app registration has been configured by the
-    /// Connexions tab yet. Works for control-plane reads in most tenants
-    /// because the first-party app is broadly pre-consented, but FAILS
-    /// for SharePoint REST in tenants that require explicit delegated
-    /// consent — which is why we let the user override via Configure().</summary>
-    private const string DefaultClientId = "1950a258-227b-4e31-a9cf-717495945fc2";
+    /// <summary>LINKK's own multi-tenant Entra app registration — the fixed
+    /// app reg used across the whole tool (SharePoint + Graph + Dataverse + BAP
+    /// delegated scopes). Configure() can still override it per session. Kept in
+    /// sync with ConnectionViewModel.DefaultClientId /
+    /// DelegatedSharePointTokenProvider.AppClientId. The previous Azure PowerShell
+    /// first-party id (1950a258-…) lacked SharePoint delegated consent on customer
+    /// tenants and returned 401 on REST calls.</summary>
+    private const string DefaultClientId = "40aa2512-d55d-41ec-87da-c3634d81f19c";
 
     /// <summary>BAP API resource — environments list, governance, …</summary>
     private const string BapResource = "https://api.bap.microsoft.com/";
@@ -83,13 +84,13 @@ public sealed class PowerPlatformAuth : IPowerPlatformAuth
     public Task<string> GetGraphTokenAsync(CancellationToken cancellationToken) =>
         AcquireTokenAsync(new[] { GraphResource + ".default" }, cancellationToken);
 
-    public Task<string> GetSharePointTokenAsync(string spHost, Guid tenantId, CancellationToken cancellationToken)
+    public Task<string> GetSharePointTokenAsync(string spHost, Guid tenantId, Guid appClientId, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(spHost))
             throw new ArgumentException("spHost required", nameof(spHost));
-        // Delegated PP path: tenant is selected by the configured authority,
-        // so tenantId is informational here. Broker mode uses
-        // BrokerSharePointTokenProvider instead of this implementation.
+        // Delegated PP path: the active clientId + authority are set globally via
+        // Configure(), so both tenantId and appClientId are informational here.
+        // Broker mode uses BrokerSharePointTokenProvider instead of this impl.
         var trimmed = spHost.TrimEnd('/');
         var resource = trimmed + "/.default";
         return AcquireTokenAsync(new[] { resource }, cancellationToken);

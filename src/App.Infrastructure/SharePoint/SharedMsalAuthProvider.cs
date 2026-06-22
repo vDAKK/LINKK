@@ -25,11 +25,13 @@ public sealed class SharedMsalAuthProvider : IAuthenticationProvider
 {
     private readonly ISharePointTokenProvider _tokens;
     private readonly Guid _tenantId;
+    private readonly Guid _appClientId;
 
-    public SharedMsalAuthProvider(ISharePointTokenProvider tokens, Guid tenantId)
+    public SharedMsalAuthProvider(ISharePointTokenProvider tokens, Guid tenantId, Guid appClientId = default)
     {
         _tokens = tokens;
         _tenantId = tenantId;
+        _appClientId = appClientId;
     }
 
     public async Task AuthenticateRequestAsync(Uri resource, HttpRequestMessage request)
@@ -43,6 +45,6 @@ public sealed class SharedMsalAuthProvider : IAuthenticationProvider
     public Task<string> GetAccessTokenAsync(Uri resource)
     {
         var spHost = $"{resource.Scheme}://{resource.Host}";
-        return _tokens.GetSharePointTokenAsync(spHost, _tenantId, CancellationToken.None);
+        return _tokens.GetSharePointTokenAsync(spHost, _tenantId, _appClientId, CancellationToken.None);
     }
 }

@@ -56,9 +56,9 @@ public sealed class PnPContextProvider : IPnPContextProvider, IAsyncDisposable
                     "No interactive fallback is available.");
 
             _logger.LogInformation(
-                "Using broker SP token provider for {SiteUrl} (tenant {TenantId}).",
-                connection.SiteUrl, connection.TenantId);
-            return new SharedMsalAuthProvider(_sharedTokens, connection.TenantId);
+                "Using delegated SP token provider for {SiteUrl} (tenant {TenantId}, clientId {ClientId}).",
+                connection.SiteUrl, connection.TenantId, connection.AppClientId);
+            return new SharedMsalAuthProvider(_sharedTokens, connection.TenantId, connection.AppClientId);
         });
 
         _logger.LogInformation("Creating PnP context for {SiteUrl}", connection.SiteUrl);
