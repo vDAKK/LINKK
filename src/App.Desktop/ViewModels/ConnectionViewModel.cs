@@ -13,11 +13,14 @@ namespace LINKK.Desktop.ViewModels;
 
 public partial class ConnectionViewModel : ViewModelBase
 {
-    // Azure PowerShell first-party app — multi-tenant, broadly pre-consented
-    // for SharePoint + Dataverse + BAP. Unified across LINKK's auth surface
-    // so users see one consent flow instead of one per worker. See
-    // PnPContextProvider.DefaultClientId for the same value + history.
-    private const string DefaultClientId = "1950a258-227b-4e31-a9cf-717495945fc2";
+    // LINKK's own multi-tenant Entra app registration — consented (delegated)
+    // for SharePoint + Graph + Dataverse + BAP. Hard-wired here (no UI field):
+    // the Connexions tab no longer exposes Client ID since the app reg is fixed.
+    // The previous Azure PowerShell first-party id (1950a258-…) lacked SharePoint
+    // delegated permissions on customer tenants and returned 401 on REST calls.
+    // Kept in sync with DelegatedSharePointTokenProvider.AppClientId /
+    // PowerPlatformAuth.DefaultClientId.
+    private const string DefaultClientId = "40aa2512-d55d-41ec-87da-c3634d81f19c";
 
     private readonly IDiscoveryService _discovery;
     private readonly IConnectionStore _store;
