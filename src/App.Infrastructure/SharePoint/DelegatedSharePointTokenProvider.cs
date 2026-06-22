@@ -23,6 +23,14 @@ namespace LINKK.Infrastructure.SharePoint;
 /// </summary>
 public sealed class DelegatedSharePointTokenProvider : ISharePointTokenProvider
 {
+    /// <summary>
+    /// Default delegated public-client app registration: the "Azure PowerShell"
+    /// first-party clientId. Ships with a broad first-party consent set so the
+    /// operator hits fewer "admin consent required" prompts. Kept in sync with
+    /// ConnectionViewModel.DefaultClientId / PowerPlatformAuth.DefaultClientId.
+    /// </summary>
+    public const string AppClientId = "1950a258-227b-4e31-a9cf-717495945fc2";
+
     private readonly string _clientId;
     private readonly ILogger<DelegatedSharePointTokenProvider> _logger;
     private readonly ConcurrentDictionary<Guid, IPublicClientApplication> _apps = new();
