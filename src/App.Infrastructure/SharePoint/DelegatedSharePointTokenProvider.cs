@@ -32,6 +32,30 @@ public sealed class DelegatedSharePointTokenProvider : ISharePointTokenProvider
     /// </summary>
     public const string AppClientId = "40aa2512-d55d-41ec-87da-c3634d81f19c";
 
+    /// <summary>
+    /// Specific SharePoint DELEGATED permission scopes requested at sign-in.
+    /// We deliberately do NOT use "{spHost}/.default": ".default" forces
+    /// consent to EVERY permission the app registration declares — including
+    /// the Power Platform (BAP / PowerApps / Environment Service) delegated
+    /// permissions bundled into the same unified app reg. On a tenant where
+    /// Power Platform isn't provisioned (no Environment-Service service
+    /// principal) that whole-app consent fails with AADSTS650052 and blocks
+    /// even a SharePoint-only sign-in. Requesting resource-specific scopes
+    /// triggers INCREMENTAL consent limited to SharePoint, so an operator who
+    /// only does SharePoint migration can connect without Power Platform.
+    ///
+    /// These are the SharePoint delegated permissions the unified app reg
+    /// declares (full-control of sites for list/item/page/permission copy, and
+    /// user-directory read for identity resolution / EnsureUser). If the app
+    /// reg is re-provisioned with a different SharePoint permission set, adjust
+    /// this list — an undeclared scope surfaces as AADSTS65005/70011 at sign-in.
+    /// </summary>
+    private static readonly string[] SharePointDelegatedScopes =
+    {
+        "AllSites.FullControl",
+        "User.Read.All",
+    };
+
     private readonly string _defaultClientId;
     private readonly ILogger<DelegatedSharePointTokenProvider> _logger;
 
@@ -59,8 +83,12 @@ public sealed class DelegatedSharePointTokenProvider : ISharePointTokenProvider
         // to the built-in default only when the connection didn't specify one.
         var clientId = appClientId == Guid.Empty ? _defaultClientId : appClientId.ToString("D");
         var app = _apps.GetOrAdd((clientId, tenantId), key => BuildApp(key.ClientId, key.TenantId));
-        var scope = spHost.TrimEnd('/') + "/.default";
-        return AcquireAsync(app, new[] { scope }, cancellationToken);
+        // Resource-qualified, SharePoint-only scopes (see SharePointDelegatedScopes)
+        // — NOT "{host}/.default" — so consent stays limited to SharePoint and a
+        // Power-Platform-less tenant doesn't fail the sign-in with AADSTS650052.
+        var host = spHost.TrimEnd('/');
+        var scopes = Array.ConvertAll(SharePointDelegatedScopes, s => $"{host}/{s}");
+        return AcquireAsync(app, scopes, cancellationToken);
     }
 
     private IPublicClientApplication BuildApp(string clientId, Guid tenantId)
