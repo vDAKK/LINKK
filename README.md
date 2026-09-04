@@ -31,24 +31,3 @@ Workers (MigrationApi, Provisioning, Permissions, Identity, Discovery, Pages)
    │
 Infrastructure (SQLite, MSAL, Serilog, Polly)
 ```
-
-## Statut
-
-Phase 0 — Fondations : scaffolding solution.
-
-## Prérequis dev
-
-- .NET 10 SDK
-- (Optionnel) deux tenants M365 dev pour tests d'intégration
-
-## Build
-
-```pwsh
-dotnet build
-dotnet test
-```
-
-## Plan complet
-
-Voir `docs/architecture.md` pour le plan d'architecture détaillé et les
-phases de livraison.
