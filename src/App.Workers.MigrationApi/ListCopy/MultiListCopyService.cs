@@ -60,29 +60,9 @@ public sealed class MultiListCopyService : IMultiListCopyService
             // Layer the per-list override on top of the bulk options. The override
             // is optional and may fill only a subset of fields — anything left null
             // inherits from the bulk options for this list.
-            var perListOptions = options;
-            if (overrides is not null && overrides.TryGetValue(dep.SourceListId, out var ov))
-            {
-                perListOptions = options with
-                {
-                    OverrideTargetTitle = ov.TargetTitle ?? options.OverrideTargetTitle,
-                    CopyItems = ov.CopyItems ?? options.CopyItems,
-                    MaxItems = ov.MaxItems ?? options.MaxItems,
-                    Mode = ov.Mode ?? options.Mode,
-                    TargetListId = ov.TargetListId ?? options.TargetListId,
-                    ItemFilterCaml = ov.ItemFilterCaml ?? options.ItemFilterCaml,
-                    ItemIds = ov.ItemIds ?? options.ItemIds,
-                    // Form-related overrides: passing None as override leaves
-                    // the bulk default in place, anything else (Migrate/Strip)
-                    // wins for this specific list. The form-app id + env id
-                    // are only meaningful for Migrate; we still propagate them
-                    // unconditionally to keep the diff small.
-                    FormAction = ov.FormAction ?? options.FormAction,
-                    SourceFormAppId = ov.SourceFormAppId ?? options.SourceFormAppId,
-                    SourceFormEnvironmentId = ov.SourceFormEnvironmentId ?? options.SourceFormEnvironmentId,
-                    TargetFormEnvironmentId = ov.TargetFormEnvironmentId ?? options.TargetFormEnvironmentId,
-                };
-            }
+            PerListOverride? ov = null;
+            overrides?.TryGetValue(dep.SourceListId, out ov);
+            var perListOptions = ApplyOverride(options, ov);
 
             try
             {
@@ -130,6 +110,44 @@ public sealed class MultiListCopyService : IMultiListCopyService
             ResolvedOrder = ordered.Select(d => d.SourceListId).ToList(),
             TotalDuration = stopwatch.Elapsed,
             Errors = errors,
+        };
+    }
+
+    /// <summary>
+    /// Layers a per-list override on top of the bulk options. The override is
+    /// optional and may fill only a subset of fields; anything left null
+    /// inherits from the bulk options for that list.
+    ///
+    /// Public and static because the migration engine builds ONE step per list
+    /// and therefore has to resolve the same per-list options outside this
+    /// service's own loop. Keeping a single implementation is what stops the
+    /// engine path and the batch path from drifting apart.
+    /// </summary>
+    public static ListCopyOptions ApplyOverride(ListCopyOptions options, PerListOverride? ov)
+    {
+        if (ov is null)
+        {
+            return options;
+        }
+
+        return options with
+        {
+            OverrideTargetTitle = ov.TargetTitle ?? options.OverrideTargetTitle,
+            CopyItems = ov.CopyItems ?? options.CopyItems,
+            MaxItems = ov.MaxItems ?? options.MaxItems,
+            Mode = ov.Mode ?? options.Mode,
+            TargetListId = ov.TargetListId ?? options.TargetListId,
+            ItemFilterCaml = ov.ItemFilterCaml ?? options.ItemFilterCaml,
+            ItemIds = ov.ItemIds ?? options.ItemIds,
+            // Form-related overrides: passing None as override leaves the bulk
+            // default in place, anything else (Migrate/Strip) wins for this
+            // specific list. The form-app id + env id are only meaningful for
+            // Migrate; we still propagate them unconditionally to keep the diff
+            // small.
+            FormAction = ov.FormAction ?? options.FormAction,
+            SourceFormAppId = ov.SourceFormAppId ?? options.SourceFormAppId,
+            SourceFormEnvironmentId = ov.SourceFormEnvironmentId ?? options.SourceFormEnvironmentId,
+            TargetFormEnvironmentId = ov.TargetFormEnvironmentId ?? options.TargetFormEnvironmentId,
         };
     }
 

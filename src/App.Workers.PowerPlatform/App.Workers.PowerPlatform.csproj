@@ -21,6 +21,9 @@
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
     <PackageReference Include="Microsoft.Identity.Client" />
     <PackageReference Include="PnP.Core" />
+    <!-- CSOM: the list RootFolder property bag is writable through
+         Folder.Properties + Update(); the REST Properties endpoint is read-only. -->
+    <PackageReference Include="Microsoft.SharePointOnline.CSOM" />
     <PackageReference Include="Microsoft.PowerPlatform.Formulas.Tools" />
   </ItemGroup>
 

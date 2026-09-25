@@ -19,8 +19,11 @@ public sealed class SqliteAuditSchemaTests
         cols.Should().Contain(["Type", "Outcome", "Kind", "SourcePath",
             "TargetPath", "CountsJson", "Actor", "PrevHash", "Hash"]);
 
+        // Not pinned to a literal: this test is about migration 2 having been
+        // applied, not about which migration happens to be the newest. Pinning
+        // it made every later migration fail this test for no real reason.
         var version = await conn.ExecuteScalarAsync<long>(
             "SELECT MAX(Version) FROM __SchemaVersion");
-        version.Should().Be(2);
+        version.Should().BeGreaterThanOrEqualTo(2);
     }
 }

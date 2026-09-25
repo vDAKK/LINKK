@@ -25,4 +25,11 @@
     <PackageReference Include="Microsoft.SharePointOnline.CSOM" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The resume guard's id probe is an implementation detail of the copy
+         loop, but it is exactly the kind of parsing that deserves tests.
+         Exposed to the test assembly rather than made public. -->
+    <InternalsVisibleTo Include="LINKK.Workers.MigrationApi.Tests" />
+  </ItemGroup>
+
 </Project>

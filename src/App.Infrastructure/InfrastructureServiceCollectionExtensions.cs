@@ -21,6 +21,14 @@ public static class InfrastructureServiceCollectionExtensions
                 sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<SqliteConnectionFactory>>()));
 
         services.AddSingleton<IJobStore, SqliteJobStore>();
+
+        // Resumable migration plan. The engine is a singleton because it holds
+        // the in-memory pause requests keyed by job id — a scoped instance would
+        // lose a pause the moment the ViewModel resolved a new one.
+        services.AddSingleton<LINKK.Application.Jobs.Engine.IMigrationStepStore, SqliteMigrationStepStore>();
+        services.AddSingleton<LINKK.Application.Jobs.Engine.IMigrationEngine,
+            LINKK.Application.Jobs.Engine.MigrationEngine>();
+
         services.AddSingleton<IAuditTrail>(sp =>
             new SqliteAuditTrail(
                 sp.GetRequiredService<ISqliteConnectionFactory>(),

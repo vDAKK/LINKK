@@ -31,20 +31,6 @@
                 <TextBlock Classes="eyebrow" Text="APPARENCE" Margin="0,0,0,10"/>
                 <Border Classes="card" Margin="0,0,0,24">
                     <StackPanel>
-                        <Border Classes="row" Padding="20,16">
-                            <Grid ColumnDefinitions="*,Auto">
-                                <StackPanel Grid.Column="0">
-                                    <TextBlock Text="Densité de l'interface" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextStrong}"/>
-                                    <TextBlock Classes="muted" FontSize="12" Margin="0,2,0,0" Text="Compacte pour les experts, confortable pour les profils moins techniques."/>
-                                </StackPanel>
-                                <Border Grid.Column="1" Classes="segmented">
-                                    <StackPanel Orientation="Horizontal" Spacing="2">
-                                        <Button Classes="seg" Classes.active="{Binding IsCozy}" Command="{Binding SetCozyCommand}" Content="Confortable"/>
-                                        <Button Classes="seg" Classes.active="{Binding IsCompact}" Command="{Binding SetCompactCommand}" Content="Compacte"/>
-                                    </StackPanel>
-                                </Border>
-                            </Grid>
-                        </Border>
                         <Border Padding="20,16">
                             <Grid ColumnDefinitions="*,Auto">
                                 <StackPanel Grid.Column="0">

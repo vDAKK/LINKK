@@ -63,6 +63,25 @@ public sealed record ListCopyOptions
     public bool CopyItems { get; init; } = true;
     public bool PreserveVersions { get; init; } = true;
     public bool PreserveAuthorEditor { get; init; } = false;
+
+    /// <summary>
+    /// Resume guard. When true, a source item that already has an ItemId
+    /// mapping for this job is skipped instead of being copied again — the
+    /// mapping is written right after each successful create, so its presence
+    /// means "this exact item already landed on target during this job".
+    ///
+    /// OFF by default so a first run behaves exactly as before. The engine
+    /// turns it on only when a list step is RETRIED (attempt &gt; 1), which is
+    /// what makes resuming a half-copied list cheap: the 4 311 items that
+    /// already made it through are skipped before they cost a throttling slot,
+    /// and the run picks up at 4 312.
+    ///
+    /// Note this is independent of <see cref="OnConflict"/>: the Skip policy
+    /// matches an EXISTING TARGET item by Title (a heuristic, and only for
+    /// Skip), whereas this matches the source item by identity and therefore
+    /// prevents duplicates under Overwrite/Rename too.
+    /// </summary>
+    public bool SkipItemsAlreadyCopied { get; init; }
     public ConflictPolicy OnConflict { get; init; } = ConflictPolicy.Skip;
     public int MaxItems { get; init; } = int.MaxValue;
     public string? OverrideTargetTitle { get; init; }

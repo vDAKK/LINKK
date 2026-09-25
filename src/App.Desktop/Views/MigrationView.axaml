@@ -14,6 +14,7 @@
     <UserControl.KeyBindings>
         <KeyBinding Gesture="Cmd+Enter" Command="{Binding RunMigrationCommand}"/>
         <KeyBinding Gesture="Ctrl+Enter" Command="{Binding RunMigrationCommand}"/>
+        <KeyBinding Gesture="Escape" Command="{Binding CloseOptionsPanelCommand}"/>
         <KeyBinding Gesture="Cmd+R" Command="{Binding LoadSourceListsCommand}"/>
         <KeyBinding Gesture="Ctrl+R" Command="{Binding LoadSourceListsCommand}"/>
     </UserControl.KeyBindings>
@@ -99,6 +100,21 @@
         <Style Selector="Border.outcome-cancelled Border">
             <Setter Property="Background" Value="{StaticResource TextMuted}"/>
         </Style>
+
+        <!-- Destination pane rows. Colour carries the verdict so the pane reads
+             without being parsed: green-tinted = will be created, amber-tinted =
+             exists already and will receive content, plain = untouched. -->
+        <Style Selector="Border.tgt-new">
+            <Setter Property="Background" Value="{StaticResource SuccessBg}"/>
+        </Style>
+        <Style Selector="Border.tgt-merge">
+            <Setter Property="Background" Value="{StaticResource WarnBg}"/>
+        </Style>
+        <!-- Rows this run will not touch recede, so the eye lands on the ones it will. -->
+        <Style Selector="TextBlock.dim">
+            <Setter Property="Foreground" Value="{StaticResource TextFaint}"/>
+        </Style>
+
     </UserControl.Styles>
 
     <!-- Two-column layout. Left = stacked form sections, scrolls
@@ -136,196 +152,71 @@
                     </Grid>
                 </StackPanel>
 
-                <!-- Step indicator: 3 pills "1 Type — 2 Listes — 3 Options". The current
-                     step's pill is filled in brand colour, the others are muted. Subtle
-                     enough not to compete with the body, loud enough to ground the user. -->
-                <StackPanel Orientation="Horizontal" Spacing="10">
-                    <!-- Pill 1 — active when IsOnModeStep -->
-                    <Border CornerRadius="999" Padding="10,4" BorderThickness="1"
-                            Background="{StaticResource BrandSubtle}"
-                            BorderBrush="{StaticResource BrandSubtleBorder}"
-                            IsVisible="{Binding IsOnModeStep}">
-                        <TextBlock Text="1  Type de migration" FontSize="12" FontWeight="SemiBold"
-                                   Foreground="{StaticResource TopbarActiveText}"/>
-                    </Border>
-                    <Border CornerRadius="999" Padding="10,4" BorderThickness="1"
-                            Background="{StaticResource SubtleSurface}"
-                            BorderBrush="{StaticResource BorderSoft}"
-                            IsVisible="{Binding !IsOnModeStep}">
-                        <TextBlock Text="1  Type" FontSize="12" FontWeight="SemiBold"
-                                   Foreground="{StaticResource TextMuted}"/>
-                    </Border>
-                    <Border Width="24" Height="1" VerticalAlignment="Center"
-                            Background="{StaticResource BorderSoft}"/>
-                    <!-- Pill 2 -->
-                    <Border CornerRadius="999" Padding="10,4" BorderThickness="1"
-                            Background="{StaticResource BrandSubtle}"
-                            BorderBrush="{StaticResource BrandSubtleBorder}"
-                            IsVisible="{Binding IsOnSelectionStep}">
-                        <TextBlock Text="2  Sélection des listes" FontSize="12" FontWeight="SemiBold"
-                                   Foreground="{StaticResource TopbarActiveText}"/>
-                    </Border>
-                    <Border CornerRadius="999" Padding="10,4" BorderThickness="1"
-                            Background="{StaticResource SubtleSurface}"
-                            BorderBrush="{StaticResource BorderSoft}"
-                            IsVisible="{Binding !IsOnSelectionStep}">
-                        <TextBlock Text="2  Listes" FontSize="12" FontWeight="SemiBold"
-                                   Foreground="{StaticResource TextMuted}"/>
-                    </Border>
-                    <Border Width="24" Height="1" VerticalAlignment="Center"
-                            Background="{StaticResource BorderSoft}"/>
-                    <!-- Pill 3 (ItemsOnly mode only) — Cartographie des items.
-                         Hidden entirely in Structure+Content flow so the wizard
-                         feels like 3 steps there, 4 in ItemsOnly. -->
-                    <Border CornerRadius="999" Padding="10,4" BorderThickness="1"
-                            Background="{StaticResource BrandSubtle}"
-                            BorderBrush="{StaticResource BrandSubtleBorder}"
-                            IsVisible="{Binding IsOnItemsMappingStep}">
-                        <TextBlock Text="3  Cartographie des items" FontSize="12" FontWeight="SemiBold"
-                                   Foreground="{StaticResource TopbarActiveText}"/>
-                    </Border>
-                    <Border CornerRadius="999" Padding="10,4" BorderThickness="1"
-                            Background="{StaticResource SubtleSurface}"
-                            BorderBrush="{StaticResource BorderSoft}">
-                        <Border.IsVisible>
-                            <MultiBinding Converter="{x:Static BoolConverters.And}">
-                                <Binding Path="IsItemsOnlyMode"/>
-                                <Binding Path="!IsOnItemsMappingStep"/>
-                            </MultiBinding>
-                        </Border.IsVisible>
-                        <TextBlock Text="3  Items" FontSize="12" FontWeight="SemiBold"
-                                   Foreground="{StaticResource TextMuted}"/>
-                    </Border>
-                    <Border Width="24" Height="1" VerticalAlignment="Center"
-                            Background="{StaticResource BorderSoft}"
-                            IsVisible="{Binding IsItemsOnlyMode}"/>
-                    <!-- Pill 4 — Options. Labelled "3" or "4" based on mode (no
-                         dynamic numbering — we just hide the ItemsOnly-only
-                         version of the pill via IsVisible). -->
-                    <Border CornerRadius="999" Padding="10,4" BorderThickness="1"
-                            Background="{StaticResource BrandSubtle}"
-                            BorderBrush="{StaticResource BrandSubtleBorder}"
-                            IsVisible="{Binding IsOnOptionsStep}">
-                        <TextBlock FontSize="12" FontWeight="SemiBold"
-                                   Foreground="{StaticResource TopbarActiveText}">
-                            <Run Text="{Binding IsItemsOnlyMode, Converter={x:Static v:OptionsStepLabelConverter.Instance}}"/>
-                            <Run Text="  Options"/>
-                        </TextBlock>
-                    </Border>
-                    <Border CornerRadius="999" Padding="10,4" BorderThickness="1"
-                            Background="{StaticResource SubtleSurface}"
-                            BorderBrush="{StaticResource BorderSoft}"
-                            IsVisible="{Binding !IsOnOptionsStep}">
-                        <TextBlock FontSize="12" FontWeight="SemiBold"
-                                   Foreground="{StaticResource TextMuted}">
-                            <Run Text="{Binding IsItemsOnlyMode, Converter={x:Static v:OptionsStepLabelConverter.Instance}}"/>
-                            <Run Text="  Options"/>
-                        </TextBlock>
-                    </Border>
-
-                    <!-- Dynamic FormsMapping pill — only present in the wizard
-                         when at least one selected source list has a detected
-                         Power Apps custom form. Bordered + brand colour when
-                         active so it reads as "we found something extra to
-                         handle on this run". -->
-                    <Border Width="24" Height="1" VerticalAlignment="Center"
-                            Background="{StaticResource BorderSoft}"
-                            IsVisible="{Binding HasSelectedListsWithForms}"/>
-                    <Border CornerRadius="999" Padding="10,4" BorderThickness="1"
-                            Background="{StaticResource BrandSubtle}"
-                            BorderBrush="{StaticResource BrandSubtleBorder}"
-                            IsVisible="{Binding IsOnFormsMappingStep}">
-                        <TextBlock Text="Formulaires Power Apps" FontSize="12" FontWeight="SemiBold"
-                                   Foreground="{StaticResource TopbarActiveText}"/>
-                    </Border>
-                    <Border CornerRadius="999" Padding="10,4" BorderThickness="1"
-                            Background="{StaticResource SubtleSurface}"
-                            BorderBrush="{StaticResource BorderSoft}">
-                        <Border.IsVisible>
-                            <MultiBinding Converter="{x:Static BoolConverters.And}">
-                                <Binding Path="HasSelectedListsWithForms"/>
-                                <Binding Path="!IsOnFormsMappingStep"/>
-                            </MultiBinding>
-                        </Border.IsVisible>
-                        <TextBlock Text="Formulaires Power Apps" FontSize="12" FontWeight="SemiBold"
-                                   Foreground="{StaticResource TextMuted}"/>
-                    </Border>
-                </StackPanel>
             </StackPanel>
 
-            <!-- ===== Bottom band: wizard nav ===== -->
-            <Border DockPanel.Dock="Bottom" Padding="48,16,40,28"
+            <!-- ===== Action bar: always present, always explicit ===== -->
+            <Border DockPanel.Dock="Bottom" Padding="48,14,40,20"
                     BorderBrush="{StaticResource BorderSoft}" BorderThickness="0,1,0,0"
-                    Background="{StaticResource AppBg}">
-                <Grid ColumnDefinitions="Auto,*,Auto">
-                    <Button Grid.Column="0" Content="◀  Précédent" Classes="ghost"
-                            Command="{Binding GoPreviousStepCommand}"
-                            IsVisible="{Binding !IsFirstStep}"/>
-                    <Button Grid.Column="2" Content="Suivant  ▶" Classes="primary-solid"
-                            Command="{Binding GoNextStepCommand}"
-                            IsVisible="{Binding !IsLastStep}"/>
-                    <TextBlock Grid.Column="2" Classes="faint"
-                               Text="Cliquez « Lancer la migration » dans le panneau de droite."
-                               VerticalAlignment="Center"
-                               IsVisible="{Binding IsLastStep}"/>
+                    Background="{StaticResource CardBg}">
+                <Grid ColumnDefinitions="*,Auto,Auto">
+                    <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                        <TextBlock FontSize="13" FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextStrong}">
+                            <Run Text="{Binding SelectedCount}"/><Run Text=" objet(s) · "/><Run Text="{Binding EstimatedItemCount}"/><Run Text=" items"/>
+                        </TextBlock>
+                        <TextBlock Text="{Binding TargetPaneSummary}" Classes="faint" FontSize="11"/>
+                        <!-- A disabled button that does not say why is a dead end. -->
+                        <TextBlock Text="{Binding CopyBlockedReason}" FontSize="11"
+                                   Foreground="{StaticResource WarnFg}"
+                                   IsVisible="{Binding IsCopyBlocked}"/>
+                        <TextBlock Text="{Binding RunConfirmationText}" FontSize="11"
+                                   TextWrapping="Wrap"
+                                   Foreground="{StaticResource TextMuted}"
+                                   IsVisible="{Binding IsConfirmingRun}"/>
+                    </StackPanel>
+
+                    <Button Grid.Column="1" Classes="ghost btn-lg" Margin="0,0,10,0"
+                            Command="{Binding ToggleOptionsPanelCommand}"
+                            ToolTip.Tip="Type de migration, versions, permissions, formulaires Power Apps.">
+                        <StackPanel Orientation="Horizontal" Spacing="7">
+                            <TextBlock Text="Options de copie" VerticalAlignment="Center"/>
+                            <TextBlock Text="▸" FontSize="11" VerticalAlignment="Center"
+                                       IsVisible="{Binding !IsOptionsPanelOpen}"/>
+                            <TextBlock Text="▾" FontSize="11" VerticalAlignment="Center"
+                                       IsVisible="{Binding IsOptionsPanelOpen}"/>
+                        </StackPanel>
+                    </Button>
+
+                    <Button Grid.Column="2" Classes="primary btn-lg"
+                            Classes.danger="{Binding IsConfirmingRun}"
+                            Content="{Binding CopyButtonLabel}"
+                            Command="{Binding RunMigrationCommand}"
+                            IsVisible="{Binding !IsMigrating}"/>
+                    <Button Grid.Column="2" Classes="danger btn-lg"
+                            Content="Annuler"
+                            Command="{Binding CancelCommand}"
+                            IsVisible="{Binding IsMigrating}"/>
                 </Grid>
             </Border>
 
-            <!-- ===== Body: only one step visible at a time ===== -->
-            <ScrollViewer>
-                <Panel Margin="48,8,40,24">
+            <!-- ===== Body: the selection IS the screen; options overlay on top ===== -->
+            <Panel>
+                <Grid Margin="48,8,40,24" RowDefinitions="Auto,*">
 
-                    <!-- ========== STEP 1 — Type de migration ========== -->
-                    <StackPanel Spacing="16" IsVisible="{Binding IsOnModeStep}">
-                        <StackPanel Spacing="4">
-                            <TextBlock Text="Quel type de migration ?" Classes="h2"/>
-                            <TextBlock Classes="muted"
-                                       Text="Choisissez le scénario. Tous les listes sélectionnées à l'étape suivante hériteront de ce choix."/>
+                    <!-- Selection: header docked, panes fill what is left. No
+                         outer scroller - each pane scrolls on its own. -->
+                        <StackPanel Grid.Row="0" Spacing="4" Margin="0,0,0,16">
+                            <TextBlock Text="Que voulez-vous copier ?" Classes="h2"/>
+                            <TextBlock Classes="muted" Text="Cochez à gauche ce qui doit partir ; la colonne de droite montre la destination telle qu'elle sera après la copie."/>
                         </StackPanel>
 
-                        <!-- Two big radio cards. Each card is clickable; the
-                             RadioButton inside drives the binding. Border
-                             classes flip when the card is the current Mode. -->
-                        <Grid ColumnDefinitions="*,16,*">
-                            <Border Grid.Column="0" Classes="card" Padding="20"
-                                    BorderBrush="{StaticResource BorderSoft}"
-                                    Classes.card-selected="{Binding IsStructureAndContentMode}">
-                                <StackPanel Spacing="10">
-                                    <RadioButton GroupName="MigrationMode"
-                                                 IsChecked="{Binding IsStructureAndContentMode, Mode=TwoWay}"
-                                                 Content="Structure + contenu"
-                                                 FontWeight="SemiBold" FontSize="14"/>
-                                    <TextBlock Classes="muted"
-                                               Text="Crée les listes cibles à partir de zéro (schéma, vues, formatters, content types) et copie tous les items."/>
-                                    <TextBlock Classes="faint"
-                                               Text="Scénario type : première migration vers un site vierge."/>
-                                </StackPanel>
-                            </Border>
-                            <Border Grid.Column="2" Classes="card" Padding="20"
-                                    BorderBrush="{StaticResource BorderSoft}"
-                                    Classes.card-selected="{Binding IsItemsOnlyMode}">
-                                <StackPanel Spacing="10">
-                                    <RadioButton GroupName="MigrationMode"
-                                                 IsChecked="{Binding IsItemsOnlyMode, Mode=TwoWay}"
-                                                 Content="Items uniquement"
-                                                 FontWeight="SemiBold" FontSize="14"/>
-                                    <TextBlock Classes="muted"
-                                               Text="Ajoute des items dans des listes cibles déjà existantes. Aucun schéma / vue / content type n'est touché."/>
-                                    <TextBlock Classes="faint"
-                                               Text="Scénario type : injection de données dans un site cible déjà configuré."/>
-                                </StackPanel>
-                            </Border>
-                        </Grid>
-                    </StackPanel>
+                        <!-- Two-pane explorer: source on the left, destination
+                             preview on the right. The destination column is what
+                             the wizard never showed - the user had to imagine the
+                             result of their selection. -->
+                        <Grid Grid.Row="1" ColumnDefinitions="*,Auto,320">
 
-                    <!-- ========== STEP 2 — Sélection des listes ========== -->
-                    <StackPanel Spacing="16" IsVisible="{Binding IsOnSelectionStep}">
-                        <StackPanel Spacing="4">
-                            <TextBlock Text="Quelles listes inclure ?" Classes="h2"/>
-                            <TextBlock Classes="muted" Text="Sélectionnez les listes et bibliothèques à copier. Les dépendances Lookup sont incluses automatiquement au lancement."/>
-                        </StackPanel>
-
-                        <Border Classes="card" Padding="0">
+                        <Border Grid.Column="0" Classes="card" Padding="0">
                             <DockPanel>
                                 <DockPanel DockPanel.Dock="Top" Margin="20,18,20,8">
                                     <TextBlock Text="{Binding SelectionSummary}" Classes="faint" VerticalAlignment="Center"/>
@@ -386,7 +277,7 @@
                                     <TextBlock Grid.Column="4" Text="Source items" Classes="label" HorizontalAlignment="Right"/>
                                 </Grid>
                                 <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource BorderSoft}"/>
-                                <Grid Height="380">
+                                <Grid>
                                     <ScrollViewer>
                                         <ItemsControl ItemsSource="{Binding FilteredSourceLists}">
                                             <ItemsControl.ItemTemplate>
@@ -505,28 +396,392 @@
                             </DockPanel>
                         </Border>
 
-                        <Expander>
-                            <Expander.Header>
-                                <StackPanel Spacing="2">
-                                    <TextBlock Text="Analyse du périmètre" Classes="h3"/>
-                                    <TextBlock Text="Items au-delà du seuil, types non pris en charge, dépendances Lookup hors périmètre." Classes="faint"/>
+                        <!-- Arrow gutter: makes the direction of the copy literal. -->
+                        <Border Grid.Column="1" Width="44" VerticalAlignment="Center">
+                            <Path Data="{StaticResource IconArrowR}" Width="22" Height="22"
+                                  Stroke="{StaticResource TextFaint}" StrokeThickness="1.6"
+                                  Stretch="Uniform"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+
+                        <!-- ===== DESTINATION PANE ===== -->
+                        <Border Grid.Column="2" Classes="card" Padding="0">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Top" Spacing="2" Margin="16,18,16,10">
+                                    <TextBlock Text="DESTINATION" Classes="label"/>
+                                    <TextBlock Text="{Binding TargetSiteLabel}" FontWeight="SemiBold" FontSize="13"
+                                               TextTrimming="CharacterEllipsis"
+                                               Foreground="{StaticResource TextStrong}"/>
+                                    <TextBlock Text="{Binding TargetPaneSummary}" Classes="faint" FontSize="11"
+                                               TextWrapping="Wrap"/>
                                 </StackPanel>
-                            </Expander.Header>
-                            <Border Padding="12,4">
-                                <ContentControl Content="{Binding Assessment}" MinHeight="280"/>
-                            </Border>
-                        </Expander>
-                        <Expander>
-                            <Expander.Header>
-                                <StackPanel Spacing="2">
-                                    <TextBlock Text="Mappings utilisateurs et groupes" Classes="h3"/>
-                                    <TextBlock Text="Correspondance des principals source vers les comptes équivalents sur la cible." Classes="faint"/>
+                                <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource BorderSoft}"/>
+
+                                <Grid>
+                                    <ScrollViewer>
+                                        <ItemsControl ItemsSource="{Binding TargetLists}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:TargetPaneRow">
+                                                    <Border BorderBrush="{StaticResource BorderSoft}" BorderThickness="0,0,0,1"
+                                                            Padding="16,8"
+                                                            Classes.tgt-new="{Binding IsNew}"
+                                                            Classes.tgt-merge="{Binding IsExistingAndTargeted}">
+                                                        <Grid ColumnDefinitions="*,Auto">
+                                                            <StackPanel Grid.Column="0" Spacing="2">
+                                                                <TextBlock Text="{Binding Title}" FontSize="12.5"
+                                                                           TextTrimming="CharacterEllipsis"
+                                                                           ToolTip.Tip="{Binding Title}"
+                                                                           Classes.dim="{Binding IsUntouched}"
+                                                                           Foreground="{StaticResource TextStrong}"/>
+                                                                <TextBlock Text="{Binding StatusText}" FontSize="10.5"
+                                                                           IsVisible="{Binding IsIncoming}"
+                                                                           Foreground="{StaticResource TextMuted}"/>
+                                                            </StackPanel>
+                                                            <TextBlock Grid.Column="1" Text="{Binding ItemCountText}"
+                                                                       VerticalAlignment="Center" Margin="8,0,0,0"
+                                                                       FontSize="11"
+                                                                       Foreground="{StaticResource TextFaint}"/>
+                                                        </Grid>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+
+                                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8"
+                                                MaxWidth="240"
+                                                IsVisible="{Binding !HasTargetLists}">
+                                        <TextBlock Text="Destination non chargée"
+                                                   FontSize="13" FontWeight="SemiBold"
+                                                   HorizontalAlignment="Center"
+                                                   Foreground="{StaticResource TextStrong}"/>
+                                        <TextBlock Text="Connectez la cible dans Connexions pour voir ce qui s y trouve déjà."
+                                                   FontSize="11.5" TextWrapping="Wrap"
+                                                   HorizontalAlignment="Center" TextAlignment="Center"
+                                                   Foreground="{StaticResource TextMuted}"/>
+                                    </StackPanel>
+                                </Grid>
+                            </DockPanel>
+                        </Border>
+
+                        </Grid>
+
+                </Grid>
+
+            </Panel>
+        </DockPanel>
+
+
+        <!-- Drag handle between the form column and the preview rail. -->
+        <GridSplitter Grid.Column="1"
+                      Background="{StaticResource BorderSoft}"
+                      HorizontalAlignment="Stretch"
+                      ResizeDirection="Columns"/>
+
+        <!-- ========== RIGHT COLUMN (sticky preview rail) ========== -->
+        <Border Grid.Column="2"
+                BorderBrush="{StaticResource BorderSoft}"
+                BorderThickness="0"
+                Background="{StaticResource SubtleSurface}">
+            <DockPanel>
+
+                <!-- Header band -->
+                <Border DockPanel.Dock="Top" Padding="28,24,28,18"
+                        BorderBrush="{StaticResource BorderSoft}"
+                        BorderThickness="0,0,0,1">
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="SYNTHÈSE" Classes="label"/>
+                        <TextBlock Text="Aperçu de la migration" FontSize="18" FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextStrong}" LetterSpacing="-0.2"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Sticky CTA at the bottom — always reachable. -->
+                <Border DockPanel.Dock="Bottom" Padding="24,16,24,24"
+                        BorderBrush="{StaticResource BorderSoft}"
+                        BorderThickness="0,1,0,0"
+                        Background="{StaticResource CardBg}">
+                    <StackPanel Spacing="10">
+                        <ProgressBar Value="{Binding PercentComplete}"
+                                     IsIndeterminate="{Binding IsProgressIndeterminate}"
+                                     IsVisible="{Binding IsMigrating}"/>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Button Grid.Column="0"
+                                    Content="{Binding RunButtonLabel}"
+                                    Command="{Binding RunMigrationCommand}"
+                                    Classes="primary btn-lg"
+                                    Classes.danger="{Binding IsConfirmingRun}"
+                                    FontSize="14"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                    IsVisible="{Binding !IsMigrating}"/>
+                            <!-- Resume sits next to Run and only appears when the
+                                 engine reports unfinished steps for this job. -->
+                            <Button Grid.Column="1"
+                                    Content="Reprendre"
+                                    Classes="btn btn-lg"
+                                    Command="{Binding ResumeMigrationCommand}"
+                                    ToolTip.Tip="Reprend le job là où il s'est arrêté : les étapes déjà terminées sont ignorées."
+                                    FontSize="14"
+                                    Margin="10,0,0,0"
+                                    IsVisible="{Binding CanResumeJob}"/>
+                            <Button Grid.Column="0"
+                                    Content="Annuler"
+                                    Command="{Binding CancelCommand}"
+                                    Classes="danger btn-lg"
+                                    FontSize="14"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                    IsVisible="{Binding IsMigrating}"/>
+                            <!-- Pause is the graceful stop: the step in flight
+                                 finishes, so the target is never left half-written. -->
+                            <Button Grid.Column="1"
+                                    Content="Pause"
+                                    Classes="btn btn-lg"
+                                    Command="{Binding PauseMigrationCommand}"
+                                    ToolTip.Tip="Arrête proprement à la fin de l'étape en cours. Le job reste reprenable."
+                                    FontSize="14"
+                                    Margin="10,0,0,0"
+                                    IsVisible="{Binding IsMigrating}"/>
+                        </Grid>
+                        <TextBlock Text="{Binding RunConfirmationText}"
+                                   Classes="muted" FontSize="11.5" TextWrapping="Wrap"
+                                   HorizontalAlignment="Center" TextAlignment="Center"
+                                   IsVisible="{Binding IsConfirmingRun}"/>
+                        <TextBlock Text="{Binding RunEstimate}" Classes="faint"
+                                   HorizontalAlignment="Center"
+                                   IsVisible="{Binding RunEstimate, Converter={x:Static v:BoolToBrushConverter.NotEmptyInstance}}"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Body — three mutually exclusive branches: Idle (pre-run),
+                     Running, and Done. Each branch has at most one nested
+                     ScrollViewer so wheel events route correctly (the previous
+                     layout had two nested ScrollViewers, which made the
+                     journal un-scrollable on Mac). -->
+                <Grid>
+
+                    <!-- === IDLE branch: scrolling summary === -->
+                    <ScrollViewer IsVisible="{Binding !IsMigrating}">
+                        <StackPanel Margin="28,18,28,18" Spacing="20">
+                            <!-- Big counters -->
+                            <Grid ColumnDefinitions="*,*">
+                                <StackPanel Grid.Column="0" Classes="summary-stat" Spacing="2">
+                                    <TextBlock Classes="value" Text="{Binding SelectedCount}"/>
+                                    <TextBlock Classes="label" Text="LISTES"/>
                                 </StackPanel>
-                            </Expander.Header>
-                            <Border Padding="12,4">
-                                <ContentControl Content="{Binding Mappings}" MinHeight="280"/>
+                                <StackPanel Grid.Column="1" Classes="summary-stat" Spacing="2">
+                                    <TextBlock Classes="value" Text="{Binding EstimatedItemCount}"/>
+                                    <TextBlock Classes="label" Text="ITEMS"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <Border Classes="section-divider"/>
+
+                            <!-- Toggles summary as inline chips -->
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="OPTIONS ACTIVES" Classes="label"/>
+                                <ItemsControl ItemsSource="{Binding ActiveOptionTags}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel Orientation="Horizontal" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Classes="pill neutral" Margin="0,0,6,6">
+                                                <TextBlock Text="{Binding}" FontSize="11" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource NeutralFg}"/>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock Text="Aucune option active." Classes="faint"
+                                           IsVisible="{Binding ActiveOptionTags.Count, Converter={x:Static v:CountToBoolConverter.IsZero}}"/>
+                            </StackPanel>
+
+                            <Border Classes="section-divider"/>
+
+                            <!-- Conflict alert -->
+                            <Border Classes="card-flat" Padding="14"
+                                    IsVisible="{Binding HasClashes}">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="{Binding ClashSummary}" FontWeight="SemiBold" FontSize="13"
+                                               Foreground="{StaticResource WarnFg}" TextWrapping="Wrap"/>
+                                    <TextBlock Text="Politique de conflit appliquée :" Classes="faint"/>
+                                    <Border Classes="pill warn" HorizontalAlignment="Left">
+                                        <TextBlock Text="{Binding ConflictPolicy}" FontSize="11" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource WarnFg}"/>
+                                    </Border>
+                                </StackPanel>
                             </Border>
-                        </Expander>
+
+                            <!-- Run order (resolved deps) -->
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="ORDRE D'EXÉCUTION" Classes="label"/>
+                                <TextBlock Text="{Binding ResolvedOrderText}" TextWrapping="Wrap" FontSize="13"
+                                           Foreground="{StaticResource TextDefault}"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- === RUNNING branch: phase line on top, live plan grid below ===
+                         The grid replaces the old raw journal as the primary
+                         surface: one row per engine step, so what is done / in
+                         flight / failed / still coming reads at a glance. The
+                         journal survives inside StepGridView as a collapsible
+                         pane for the detail the grid cannot summarise. -->
+                    <DockPanel IsVisible="{Binding IsMigrating}" Margin="28,18,28,0">
+                        <StackPanel DockPanel.Dock="Top" Spacing="3" Margin="0,0,0,14">
+                            <TextBlock Text="ITEM COURANT" Classes="label"/>
+                            <TextBlock Text="{Binding CurrentItem}" TextTrimming="CharacterEllipsis"
+                                       FontFamily="Cascadia Mono, Consolas, monospace" FontSize="12"
+                                       Foreground="{StaticResource TextDefault}"/>
+                        </StackPanel>
+                        <v:StepGridView/>
+                    </DockPanel>
+
+                    <!-- === DONE branch: outcome banner + the same grid, frozen === -->
+                    <DockPanel IsVisible="{Binding HasResult}" Margin="28,18,28,0">
+
+                        <!-- Outcome banner — colour + icon make success/failure
+                             unmistakable at a glance, instead of relying on the
+                             user to parse "x/y OK" out of the result text. -->
+                        <Border DockPanel.Dock="Top" Padding="18,14" CornerRadius="10" Margin="0,0,0,16"
+                                Classes.outcome-success="{Binding IsOutcomeSuccess}"
+                                Classes.outcome-partial="{Binding IsOutcomePartial}"
+                                Classes.outcome-failure="{Binding IsOutcomeFailure}"
+                                Classes.outcome-cancelled="{Binding IsOutcomeCancelled}">
+                            <Grid ColumnDefinitions="36,*">
+                                <Border Grid.Column="0" Width="32" Height="32" CornerRadius="999"
+                                        VerticalAlignment="Top"
+                                        Classes.outcome-success="{Binding IsOutcomeSuccess}"
+                                        Classes.outcome-partial="{Binding IsOutcomePartial}"
+                                        Classes.outcome-failure="{Binding IsOutcomeFailure}"
+                                        Classes.outcome-cancelled="{Binding IsOutcomeCancelled}">
+                                    <Panel>
+                                        <Path Data="M 8,16 L 13,21 L 24,10" Stroke="White" StrokeThickness="2.5"
+                                              StrokeLineCap="Round" StrokeJoin="Round" Fill="Transparent"
+                                              IsVisible="{Binding IsOutcomeSuccess}"/>
+                                        <Path Data="M 11,11 L 21,21 M 21,11 L 11,21" Stroke="White" StrokeThickness="2.5"
+                                              StrokeLineCap="Round" Fill="Transparent"
+                                              IsVisible="{Binding IsOutcomeFailure}"/>
+                                        <Path Data="M 16,9 L 16,17 M 16,21 L 16,22" Stroke="White" StrokeThickness="2.5"
+                                              StrokeLineCap="Round" Fill="Transparent"
+                                              IsVisible="{Binding IsOutcomePartial}"/>
+                                        <Path Data="M 9,16 L 23,16" Stroke="White" StrokeThickness="2.5"
+                                              StrokeLineCap="Round" Fill="Transparent"
+                                              IsVisible="{Binding IsOutcomeCancelled}"/>
+                                    </Panel>
+                                </Border>
+                                <StackPanel Grid.Column="1" Spacing="2" Margin="12,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding OutcomeTitle}" FontSize="15" FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextStrong}"/>
+                                    <TextBlock Text="{Binding ResultText}" TextWrapping="Wrap" FontSize="12"
+                                               Foreground="{StaticResource TextMuted}"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- "Ouvrir la liste cible" — single-list run only -->
+                        <Button DockPanel.Dock="Top" Content="Ouvrir la liste cible"
+                                Command="{Binding OpenTargetUrlCommand}"
+                                Classes="ghost" Margin="0,0,0,14" HorizontalAlignment="Left"
+                                IsVisible="{Binding LastTargetUrl, Converter={x:Static v:BoolToBrushConverter.NotEmptyInstance}}"/>
+
+                        <v:StepGridView/>
+                    </DockPanel>
+                </Grid>
+            </DockPanel>
+        </Border>
+
+        <!-- ===== COPY OPTIONS DIALOG =====
+             Everything the wizard used to walk you through: migration type,
+             per-item mapping, Power Apps forms, copy options, and the analysis
+             tools. Opened on demand, never blocking the primary action. -->
+        <Border Grid.Column="0" Grid.ColumnSpan="3"
+                Background="#59181828"
+                IsVisible="{Binding IsOptionsPanelOpen}">
+            <!-- Click-outside-to-close: the first thing anyone tries. -->
+            <Button Command="{Binding CloseOptionsPanelCommand}"
+                    Background="Transparent" BorderThickness="0" CornerRadius="0"
+                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+        </Border>
+
+        <Border Grid.Column="0" Grid.ColumnSpan="3"
+                IsVisible="{Binding IsOptionsPanelOpen}"
+                HorizontalAlignment="Center" VerticalAlignment="Center"
+                Width="900" MaxHeight="760" Margin="40,32"
+                Background="{StaticResource CardBg}"
+                BorderBrush="{StaticResource BorderSoft}" BorderThickness="1"
+                CornerRadius="14"
+                BoxShadow="0 18 48 0 #2E181828">
+            <DockPanel>
+
+                <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="32,26,24,18">
+                    <StackPanel Grid.Column="0" Spacing="3">
+                        <TextBlock Text="Options de copie" Classes="h2"/>
+                        <TextBlock Classes="faint"
+                                   Text="S'appliquent à toutes les listes cochées."/>
+                    </StackPanel>
+                    <Button Grid.Column="1" Classes="ghost" Content="Fermer"
+                            VerticalAlignment="Top"
+                            Command="{Binding CloseOptionsPanelCommand}"/>
+                </Grid>
+                <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource BorderSoft}"/>
+
+                <!-- Footer: a modal needs a way out that is not the corner. -->
+                <Border DockPanel.Dock="Bottom" Padding="32,16,32,22"
+                        BorderBrush="{StaticResource BorderSoft}" BorderThickness="0,1,0,0">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Grid.Column="0" Classes="faint" VerticalAlignment="Center"
+                                   Text="Les réglages sont conservés d'une migration à l'autre."/>
+                        <Button Grid.Column="1" Classes="primary btn-lg" Content="Terminé"
+                                Command="{Binding CloseOptionsPanelCommand}"/>
+                    </Grid>
+                </Border>
+
+                <ScrollViewer Padding="32,22,32,26" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="30">
+                    <!-- ========== STEP 1 — Type de migration ========== -->
+                    <StackPanel Spacing="16">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Quel type de migration ?" Classes="h2"/>
+                            <TextBlock Classes="muted"
+                                       Text="Choisissez le scénario. Tous les listes sélectionnées à l'étape suivante hériteront de ce choix."/>
+                        </StackPanel>
+
+                        <!-- Two big radio cards. Each card is clickable; the
+                             RadioButton inside drives the binding. Border
+                             classes flip when the card is the current Mode. -->
+                        <Grid ColumnDefinitions="*,16,*">
+                            <Border Grid.Column="0" Classes="card" Padding="20"
+                                    BorderBrush="{StaticResource BorderSoft}"
+                                    Classes.card-selected="{Binding IsStructureAndContentMode}">
+                                <StackPanel Spacing="10">
+                                    <RadioButton GroupName="MigrationMode"
+                                                 IsChecked="{Binding IsStructureAndContentMode, Mode=TwoWay}"
+                                                 Content="Structure + contenu"
+                                                 FontWeight="SemiBold" FontSize="14"/>
+                                    <TextBlock Classes="muted"
+                                               Text="Crée les listes cibles à partir de zéro (schéma, vues, formatters, content types) et copie tous les items."/>
+                                    <TextBlock Classes="faint"
+                                               Text="Scénario type : première migration vers un site vierge."/>
+                                </StackPanel>
+                            </Border>
+                            <Border Grid.Column="2" Classes="card" Padding="20"
+                                    BorderBrush="{StaticResource BorderSoft}"
+                                    Classes.card-selected="{Binding IsItemsOnlyMode}">
+                                <StackPanel Spacing="10">
+                                    <RadioButton GroupName="MigrationMode"
+                                                 IsChecked="{Binding IsItemsOnlyMode, Mode=TwoWay}"
+                                                 Content="Items uniquement"
+                                                 FontWeight="SemiBold" FontSize="14"/>
+                                    <TextBlock Classes="muted"
+                                               Text="Ajoute des items dans des listes cibles déjà existantes. Aucun schéma / vue / content type n'est touché."/>
+                                    <TextBlock Classes="faint"
+                                               Text="Scénario type : injection de données dans un site cible déjà configuré."/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
                     </StackPanel>
 
                     <!-- ========== STEP 3 (ItemsOnly only) — Cartographie des items ==========
@@ -535,7 +790,7 @@
                          as a dedicated view so the user sees the full source→target
                          mapping at a glance instead of hunting through sub-rows on
                          step 2. Skipped automatically when global Mode == StructureAndContent. -->
-                    <StackPanel Spacing="16" IsVisible="{Binding IsOnItemsMappingStep}">
+                    <StackPanel Spacing="16" IsVisible="{Binding IsItemsOnlyMode}">
                         <StackPanel Spacing="4">
                             <TextBlock Text="Cartographie des items" Classes="h2"/>
                             <TextBlock Classes="muted"
@@ -623,7 +878,7 @@
                          FormApp binding. Lets the user pick per-list action
                          (Conserver / Migrer / Supprimer) + the destination
                          Power Platform environment for the migrated form-app. -->
-                    <StackPanel Spacing="16" IsVisible="{Binding IsOnFormsMappingStep}">
+                    <StackPanel Spacing="16" IsVisible="{Binding HasSelectedListsWithForms}">
                         <StackPanel Spacing="4">
                             <TextBlock Text="Formulaires Power Apps détectés" Classes="h2"/>
                             <TextBlock Classes="muted"
@@ -714,7 +969,7 @@
                     </StackPanel>
 
                     <!-- ========== STEP 4 — Options ========== -->
-                    <StackPanel Spacing="22" IsVisible="{Binding IsOnOptionsStep}"
+                    <StackPanel Spacing="22"
                                 MaxWidth="820" HorizontalAlignment="Left">
                         <StackPanel Spacing="4">
                             <TextBlock Text="Options de migration" Classes="h2"/>
@@ -795,265 +1050,31 @@
                             </Border>
                         </StackPanel>
                     </StackPanel>
-                </Panel>
-            </ScrollViewer>
-        </DockPanel>
 
-
-        <!-- Drag handle between the form column and the preview rail. -->
-        <GridSplitter Grid.Column="1"
-                      Background="{StaticResource BorderSoft}"
-                      HorizontalAlignment="Stretch"
-                      ResizeDirection="Columns"/>
-
-        <!-- ========== RIGHT COLUMN (sticky preview rail) ========== -->
-        <Border Grid.Column="2"
-                BorderBrush="{StaticResource BorderSoft}"
-                BorderThickness="0"
-                Background="{StaticResource SubtleSurface}">
-            <DockPanel>
-
-                <!-- Header band -->
-                <Border DockPanel.Dock="Top" Padding="28,24,28,18"
-                        BorderBrush="{StaticResource BorderSoft}"
-                        BorderThickness="0,0,0,1">
-                    <StackPanel Spacing="2">
-                        <TextBlock Text="SYNTHÈSE" Classes="label"/>
-                        <TextBlock Text="Aperçu de la migration" FontSize="18" FontWeight="SemiBold"
-                                   Foreground="{StaticResource TextStrong}" LetterSpacing="-0.2"/>
-                    </StackPanel>
-                </Border>
-
-                <!-- Sticky CTA at the bottom — always reachable. -->
-                <Border DockPanel.Dock="Bottom" Padding="24,16,24,24"
-                        BorderBrush="{StaticResource BorderSoft}"
-                        BorderThickness="0,1,0,0"
-                        Background="{StaticResource CardBg}">
-                    <StackPanel Spacing="10">
-                        <ProgressBar Value="{Binding PercentComplete}"
-                                     IsIndeterminate="{Binding IsProgressIndeterminate}"
-                                     IsVisible="{Binding IsMigrating}"/>
-                        <Grid ColumnDefinitions="*,Auto">
-                            <Button Grid.Column="0"
-                                    Content="Lancer la migration"
-                                    Command="{Binding RunMigrationCommand}"
-                                    Classes="primary"
-                                    FontSize="14"
-                                    Padding="16,12"
-                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                    IsVisible="{Binding !IsMigrating}"/>
-                            <Button Grid.Column="0"
-                                    Content="Annuler"
-                                    Command="{Binding CancelCommand}"
-                                    Classes="danger"
-                                    FontSize="14"
-                                    Padding="16,12"
-                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                                    IsVisible="{Binding IsMigrating}"/>
-                        </Grid>
-                        <TextBlock Text="{Binding RunEstimate}" Classes="faint"
-                                   HorizontalAlignment="Center"
-                                   IsVisible="{Binding RunEstimate, Converter={x:Static v:BoolToBrushConverter.NotEmptyInstance}}"/>
-                    </StackPanel>
-                </Border>
-
-                <!-- Body — three mutually exclusive branches: Idle (pre-run),
-                     Running, and Done. Each branch has at most one nested
-                     ScrollViewer so wheel events route correctly (the previous
-                     layout had two nested ScrollViewers, which made the
-                     journal un-scrollable on Mac). -->
-                <Grid>
-
-                    <!-- === IDLE branch: scrolling summary === -->
-                    <ScrollViewer IsVisible="{Binding !IsMigrating}">
-                        <StackPanel Margin="28,18,28,18" Spacing="20">
-                            <!-- Big counters -->
-                            <Grid ColumnDefinitions="*,*">
-                                <StackPanel Grid.Column="0" Classes="summary-stat" Spacing="2">
-                                    <TextBlock Classes="value" Text="{Binding SelectedCount}"/>
-                                    <TextBlock Classes="label" Text="LISTES"/>
+                        <Expander>
+                            <Expander.Header>
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="Analyse du périmètre" Classes="h3"/>
+                                    <TextBlock Text="Items au-delà du seuil, types non pris en charge, dépendances Lookup hors périmètre." Classes="faint"/>
                                 </StackPanel>
-                                <StackPanel Grid.Column="1" Classes="summary-stat" Spacing="2">
-                                    <TextBlock Classes="value" Text="{Binding EstimatedItemCount}"/>
-                                    <TextBlock Classes="label" Text="ITEMS"/>
-                                </StackPanel>
-                            </Grid>
-
-                            <Border Classes="section-divider"/>
-
-                            <!-- Toggles summary as inline chips -->
-                            <StackPanel Spacing="8">
-                                <TextBlock Text="OPTIONS ACTIVES" Classes="label"/>
-                                <ItemsControl ItemsSource="{Binding ActiveOptionTags}">
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                            <WrapPanel Orientation="Horizontal" />
-                                        </ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border Classes="pill neutral" Margin="0,0,6,6">
-                                                <TextBlock Text="{Binding}" FontSize="11" FontWeight="SemiBold"
-                                                           Foreground="{StaticResource NeutralFg}"/>
-                                            </Border>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                                <TextBlock Text="Aucune option active." Classes="faint"
-                                           IsVisible="{Binding ActiveOptionTags.Count, Converter={x:Static v:CountToBoolConverter.IsZero}}"/>
-                            </StackPanel>
-
-                            <Border Classes="section-divider"/>
-
-                            <!-- Conflict alert -->
-                            <Border Classes="card-flat" Padding="14"
-                                    IsVisible="{Binding HasClashes}">
-                                <StackPanel Spacing="8">
-                                    <TextBlock Text="{Binding ClashSummary}" FontWeight="SemiBold" FontSize="13"
-                                               Foreground="{StaticResource WarnFg}" TextWrapping="Wrap"/>
-                                    <TextBlock Text="Politique de conflit appliquée :" Classes="faint"/>
-                                    <Border Classes="pill warn" HorizontalAlignment="Left">
-                                        <TextBlock Text="{Binding ConflictPolicy}" FontSize="11" FontWeight="SemiBold"
-                                                   Foreground="{StaticResource WarnFg}"/>
-                                    </Border>
-                                </StackPanel>
+                            </Expander.Header>
+                            <Border Padding="12,4">
+                                <ContentControl Content="{Binding Assessment}" MinHeight="280"/>
                             </Border>
-
-                            <!-- Run order (resolved deps) -->
-                            <StackPanel Spacing="6">
-                                <TextBlock Text="ORDRE D'EXÉCUTION" Classes="label"/>
-                                <TextBlock Text="{Binding ResolvedOrderText}" TextWrapping="Wrap" FontSize="13"
-                                           Foreground="{StaticResource TextDefault}"/>
-                            </StackPanel>
-                        </StackPanel>
-                    </ScrollViewer>
-
-                    <!-- === RUNNING branch: phase top, journal fills remaining ===
-                         The journal ScrollViewer is the *only* scroll container in
-                         this branch — wheel events go to it directly. -->
-                    <DockPanel IsVisible="{Binding IsMigrating}" Margin="28,18,28,0">
-                        <StackPanel DockPanel.Dock="Top" Spacing="16" Margin="0,0,0,16">
-                            <StackPanel Spacing="3">
-                                <TextBlock Text="PHASE" Classes="label"/>
-                                <TextBlock Text="{Binding Phase}" FontWeight="SemiBold"
-                                           TextWrapping="Wrap" FontSize="14"
-                                           Foreground="{StaticResource TextStrong}"/>
-                            </StackPanel>
-                            <StackPanel Spacing="3">
-                                <TextBlock Text="ITEM COURANT" Classes="label"/>
-                                <TextBlock Text="{Binding CurrentItem}" TextTrimming="CharacterEllipsis"
-                                           FontFamily="Cascadia Mono, Consolas, monospace" FontSize="12"
-                                           Foreground="{StaticResource TextDefault}"/>
-                            </StackPanel>
-                        </StackPanel>
-                        <Border Classes="card-flat" Padding="0" Margin="0,0,0,18">
-                            <DockPanel>
-                                <Border DockPanel.Dock="Top" Padding="14,12,14,8"
-                                        BorderBrush="{StaticResource BorderSoft}" BorderThickness="0,0,0,1">
-                                    <TextBlock Text="JOURNAL" Classes="label"/>
-                                </Border>
-                                <ScrollViewer x:Name="JournalRunningScroll"
-                                              Padding="14,8"
-                                              VerticalScrollBarVisibility="Visible"
-                                              HorizontalScrollBarVisibility="Disabled"
-                                              AllowAutoHide="False">
-                                    <ItemsControl ItemsSource="{Binding LogLines}">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <SelectableTextBlock Text="{Binding}"
-                                                                     FontFamily="Cascadia Mono, Consolas, monospace" FontSize="11"
-                                                                     Foreground="{Binding ., Converter={x:Static v:LogLineToBrushConverter.Instance}}"
-                                                                     Margin="0,1" TextWrapping="Wrap"/>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </ScrollViewer>
-                            </DockPanel>
-                        </Border>
-                    </DockPanel>
-
-                    <!-- === DONE branch: outcome banner + result + journal === -->
-                    <DockPanel IsVisible="{Binding HasResult}" Margin="28,18,28,0">
-
-                        <!-- Outcome banner — colour + icon make success/failure
-                             unmistakable at a glance, instead of relying on the
-                             user to parse "x/y OK" out of the result text. -->
-                        <Border DockPanel.Dock="Top" Padding="18,14" CornerRadius="10" Margin="0,0,0,16"
-                                Classes.outcome-success="{Binding IsOutcomeSuccess}"
-                                Classes.outcome-partial="{Binding IsOutcomePartial}"
-                                Classes.outcome-failure="{Binding IsOutcomeFailure}"
-                                Classes.outcome-cancelled="{Binding IsOutcomeCancelled}">
-                            <Grid ColumnDefinitions="36,*">
-                                <!-- Status icon: filled circle with a vector glyph
-                                     (check / cross / dash / pause). Color tracks
-                                     the banner class via the same outcome bind. -->
-                                <Border Grid.Column="0" Width="32" Height="32" CornerRadius="999"
-                                        VerticalAlignment="Top"
-                                        Classes.outcome-success="{Binding IsOutcomeSuccess}"
-                                        Classes.outcome-partial="{Binding IsOutcomePartial}"
-                                        Classes.outcome-failure="{Binding IsOutcomeFailure}"
-                                        Classes.outcome-cancelled="{Binding IsOutcomeCancelled}">
-                                    <Panel>
-                                        <!-- Check (success) -->
-                                        <Path Data="M 8,16 L 13,21 L 24,10" Stroke="White" StrokeThickness="2.5"
-                                              StrokeLineCap="Round" StrokeJoin="Round" Fill="Transparent"
-                                              IsVisible="{Binding IsOutcomeSuccess}"/>
-                                        <!-- Cross (failure) -->
-                                        <Path Data="M 11,11 L 21,21 M 21,11 L 11,21" Stroke="White" StrokeThickness="2.5"
-                                              StrokeLineCap="Round" Fill="Transparent"
-                                              IsVisible="{Binding IsOutcomeFailure}"/>
-                                        <!-- Exclamation (partial) -->
-                                        <Path Data="M 16,9 L 16,17 M 16,21 L 16,22" Stroke="White" StrokeThickness="2.5"
-                                              StrokeLineCap="Round" Fill="Transparent"
-                                              IsVisible="{Binding IsOutcomePartial}"/>
-                                        <!-- Dash (cancelled) -->
-                                        <Path Data="M 9,16 L 23,16" Stroke="White" StrokeThickness="2.5"
-                                              StrokeLineCap="Round" Fill="Transparent"
-                                              IsVisible="{Binding IsOutcomeCancelled}"/>
-                                    </Panel>
-                                </Border>
-                                <StackPanel Grid.Column="1" Spacing="2" Margin="12,0,0,0" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding OutcomeTitle}" FontSize="15" FontWeight="SemiBold"
-                                               Foreground="{StaticResource TextStrong}"/>
-                                    <TextBlock Text="{Binding ResultText}" TextWrapping="Wrap" FontSize="12"
-                                               Foreground="{StaticResource TextMuted}"/>
+                        </Expander>
+                        <Expander>
+                            <Expander.Header>
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="Mappings utilisateurs et groupes" Classes="h3"/>
+                                    <TextBlock Text="Correspondance des principals source vers les comptes équivalents sur la cible." Classes="faint"/>
                                 </StackPanel>
-                            </Grid>
-                        </Border>
-
-                        <!-- "Ouvrir la liste cible" — single-list run only -->
-                        <Button DockPanel.Dock="Top" Content="Ouvrir la liste cible"
-                                Command="{Binding OpenTargetUrlCommand}"
-                                Classes="ghost" Margin="0,0,0,16" HorizontalAlignment="Left"
-                                IsVisible="{Binding LastTargetUrl, Converter={x:Static v:BoolToBrushConverter.NotEmptyInstance}}"/>
-
-                        <!-- Journal fills the rest, no nested scroll -->
-                        <Border Classes="card-flat" Padding="0" Margin="0,0,0,18">
-                            <DockPanel>
-                                <Border DockPanel.Dock="Top" Padding="14,12,14,8"
-                                        BorderBrush="{StaticResource BorderSoft}" BorderThickness="0,0,0,1">
-                                    <TextBlock Text="JOURNAL" Classes="label"/>
-                                </Border>
-                                <ScrollViewer x:Name="JournalDoneScroll"
-                                              Padding="14,8"
-                                              VerticalScrollBarVisibility="Visible"
-                                              HorizontalScrollBarVisibility="Disabled"
-                                              AllowAutoHide="False">
-                                    <ItemsControl ItemsSource="{Binding LogLines}">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <SelectableTextBlock Text="{Binding}"
-                                                                     FontFamily="Cascadia Mono, Consolas, monospace" FontSize="11"
-                                                                     Foreground="{Binding ., Converter={x:Static v:LogLineToBrushConverter.Instance}}"
-                                                                     Margin="0,1" TextWrapping="Wrap"/>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </ScrollViewer>
-                            </DockPanel>
-                        </Border>
-                    </DockPanel>
-                </Grid>
+                            </Expander.Header>
+                            <Border Padding="12,4">
+                                <ContentControl Content="{Binding Mappings}" MinHeight="280"/>
+                            </Border>
+                        </Expander>
+                    </StackPanel>
+                </ScrollViewer>
             </DockPanel>
         </Border>
     </Grid>

@@ -30,8 +30,9 @@ namespace LINKK.Workers.PowerPlatform;
 ///           with the rewritten zip.
 ///       (4) Link the published app id back to the target list via the
 ///           SP REST main-form override.
-///     The current implementation surfaces a NotImplemented result so the
-///     migration flow doesn't break — Phase 3+ commits replace the body.
+///     All four steps are implemented. Step (4) re-binds by replaying the
+///     SOURCE list's own property-bag key and value shape with the new app
+///     id substituted, rather than assuming a key name.
 /// </summary>
 public sealed class CustomFormMigrator : ICustomFormMigrator
 {
@@ -283,6 +284,94 @@ public sealed class CustomFormMigrator : ICustomFormMigrator
     /// any IO failure (in which case the caller surfaces the original
     /// publish error without the manual-fallback hint).
     /// </summary>
+
+    /// <summary>
+    /// Points the target list's form at the freshly imported app by replaying
+    /// the SOURCE list's own property-bag entry with the new app id swapped in.
+    ///
+    /// Deliberately NOT a hard-coded key name. SharePoint has used several
+    /// marker keys for this over the years and the value is sometimes a bare
+    /// GUID, sometimes a URL or JSON wrapper; the detector captured whichever
+    /// key and shape the source list actually carried, so mirroring that is
+    /// exact where inventing a key would be a guess written into a customer's
+    /// tenant.
+    ///
+    /// Returns false — never throws — when the binding carries no marker (the
+    /// form was discovered from the Power Platform side rather than read off
+    /// the list) or when the write fails. A failed re-bind must not undo a
+    /// successful import; the caller degrades to a manual-finish message.
+    /// </summary>
+    private async Task<bool> TryRebindTargetListAsync(
+        TenantConnection targetConnection,
+        CustomFormBinding sourceBinding,
+        Guid targetListId,
+        string newAppId,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(sourceBinding.MarkerKey) || string.IsNullOrEmpty(sourceBinding.MarkerRawValue))
+        {
+            _logger.LogInformation(
+                "No property-bag marker captured on the source list — skipping re-bind of list {ListId}.",
+                targetListId);
+            return false;
+        }
+
+        // Swap the app id inside the source's own value shape. Case-insensitive
+        // because SharePoint is inconsistent about GUID casing in these values.
+        var newValue = System.Text.RegularExpressions.Regex.Replace(
+            sourceBinding.MarkerRawValue,
+            System.Text.RegularExpressions.Regex.Escape(sourceBinding.AppId),
+            newAppId.Replace("$", "$$"),
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        if (string.Equals(newValue, sourceBinding.MarkerRawValue, StringComparison.Ordinal))
+        {
+            // The source app id wasn't in its own marker value — the shape is
+            // not what we assumed, so writing it back would bind the target to
+            // the SOURCE app. Bail out rather than create a cross-tenant link.
+            _logger.LogWarning(
+                "Source app id {AppId} not found inside marker value for key {Key}; skipping re-bind.",
+                sourceBinding.AppId, sourceBinding.MarkerKey);
+            return false;
+        }
+
+        try
+        {
+            var ctx = await _contexts.GetOrCreateAsync(targetConnection, cancellationToken).ConfigureAwait(false);
+            var accessToken = await ctx.AuthenticationProvider.GetAccessTokenAsync(ctx.Uri).ConfigureAwait(false);
+
+            // CSOM rather than REST: the property bag is writable through
+            // Folder.Properties + Update(), whereas the REST Properties
+            // endpoint is read-only. Same bearer as every other call.
+            using var clientContext = new Microsoft.SharePoint.Client.ClientContext(ctx.Uri.ToString());
+            clientContext.ExecutingWebRequest += (_, e) =>
+            {
+                e.WebRequestExecutor.RequestHeaders["Authorization"] = "Bearer " + accessToken;
+            };
+
+            var list = clientContext.Web.Lists.GetById(targetListId);
+            var folder = list.RootFolder;
+            clientContext.Load(folder, f => f.Properties);
+            await clientContext.ExecuteQueryAsync().ConfigureAwait(false);
+
+            folder.Properties[sourceBinding.MarkerKey] = newValue;
+            folder.Update();
+            await clientContext.ExecuteQueryAsync().ConfigureAwait(false);
+
+            _logger.LogInformation(
+                "Re-bound list {ListId} form to app {AppId} via property {Key}.",
+                targetListId, newAppId, sourceBinding.MarkerKey);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex,
+                "Could not re-bind list {ListId} to app {AppId} via property {Key}.",
+                targetListId, newAppId, sourceBinding.MarkerKey);
+            return false;
+        }
+    }
+
     private string? TrySaveMsappToDisk(byte[] msappBytes, string listName, string sourceAppId)
     {
         try
@@ -438,15 +527,24 @@ public sealed class CustomFormMigrator : ICustomFormMigrator
                     var newAppId = await _discovery.ImportCanvasAppPackageAsync(
                         targetEnv, rewrittenPayload, $"{targetListName} — Form", cancellationToken).ConfigureAwait(false);
                     _logger.LogInformation("Imported form-app on target env: new id={Id}", newAppId);
-                    // TODO: re-link the new app to the target SP list once
-                    // we have a stable endpoint for that. For now SP picks
-                    // up the new app via the customized form binding when
-                    // the user navigates to the list.
+
+                    // --- Step 5: re-bind the target list to the new app ---
+                    // Importing the app is not enough: SharePoint decides which
+                    // app renders a list's form from a RootFolder property-bag
+                    // entry. Without this write the target list keeps its stock
+                    // form and the migrated app sits unused in the env.
+                    var rebound = await TryRebindTargetListAsync(
+                        targetConnection, sourceBinding, targetListId, newAppId, cancellationToken)
+                        .ConfigureAwait(false);
+
                     return CustomFormMigrationResult.Ok(
                         "import-success",
                         newAppId: newAppId,
-                        message: $"Formulaire migré automatiquement sur l'environnement cible (app {newAppId}). " +
-                                 "Va vérifier sur la liste cible — SharePoint devrait afficher le formulaire migré.");
+                        message: rebound
+                            ? $"Formulaire migré et rattaché à la liste cible (app {newAppId})."
+                            : $"Formulaire migré sur l'environnement cible (app {newAppId}), mais le rattachement " +
+                              "automatique à la liste cible n'a pas pu être fait. Ouvre la liste cible → " +
+                              "Intégrer → Power Apps → Personnaliser les formulaires pour finir la liaison.");
                 }
                 catch (Exception importEx)
                 {

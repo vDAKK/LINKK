@@ -4,7 +4,7 @@ namespace LINKK.Infrastructure.Persistence;
 
 internal static class SqliteSchema
 {
-    private const int CurrentVersion = 2;
+    private const int CurrentVersion = 3;
 
     public static async Task EnsureLatestAsync(SqliteConnection connection, CancellationToken cancellationToken)
     {
@@ -32,6 +32,11 @@ internal static class SqliteSchema
         if (current < 2)
         {
             await ApplyMigration2Async(connection, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (current < 3)
+        {
+            await ApplyMigration3Async(connection, cancellationToken).ConfigureAwait(false);
         }
 
         await using (var setVersion = connection.CreateCommand())
@@ -127,6 +132,41 @@ internal static class SqliteSchema
             ALTER TABLE AuditEvents ADD COLUMN Hash        TEXT NOT NULL DEFAULT '';
             CREATE INDEX IF NOT EXISTS IX_AuditEvents_Type ON AuditEvents(Type);
             CREATE INDEX IF NOT EXISTS IX_AuditEvents_Timestamp ON AuditEvents(Timestamp);
+            """;
+        await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Resumable migration plan (MigrationEngine). Separate from Artifacts on
+    /// purpose: Artifacts model migrated OBJECTS for the artifact-level DAG,
+    /// MigrationSteps model PHASES of a run.
+    ///
+    /// The UNIQUE index on (JobId, Kind, StepKey) is the load-bearing part — it
+    /// is the identity a rebuilt plan re-attaches to after a restart, and what
+    /// makes SaveStep an idempotent upsert rather than an append.
+    /// </summary>
+    private static async Task ApplyMigration3Async(SqliteConnection connection, CancellationToken cancellationToken)
+    {
+        await using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            CREATE TABLE IF NOT EXISTS MigrationSteps (
+                Id              TEXT PRIMARY KEY,
+                JobId           TEXT NOT NULL REFERENCES Jobs(Id) ON DELETE CASCADE,
+                Kind            TEXT NOT NULL,
+                StepKey         TEXT NOT NULL DEFAULT '',
+                Title           TEXT NOT NULL,
+                StepOrder       INTEGER NOT NULL,
+                State           TEXT NOT NULL,
+                Attempts        INTEGER NOT NULL DEFAULT 0,
+                LastError       TEXT NULL,
+                SummaryJson     TEXT NULL,
+                PayloadJson     TEXT NULL,
+                StartedAt       TEXT NULL,
+                CompletedAt     TEXT NULL
+            );
+            CREATE INDEX IF NOT EXISTS IX_MigrationSteps_JobId ON MigrationSteps(JobId);
+            CREATE UNIQUE INDEX IF NOT EXISTS IX_MigrationSteps_Identity
+                ON MigrationSteps(JobId, Kind, StepKey);
             """;
         await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }

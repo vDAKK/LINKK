@@ -1945,6 +1945,36 @@ public sealed class ListCopyService : IListCopyService
                         string.Join(",", keys));
                 }
 
+                // Resume guard — checked BEFORE taking a throttling slot, so
+                // re-running a list that died at item 4 312 of 9 000 doesn't
+                // pay the rate limit for the 4 311 items already on target.
+                // The ItemId mapping is written right after each successful
+                // create, so its presence is an exact "already copied in this
+                // job" signal — unlike the Title-based Skip policy below, it
+                // holds under Overwrite/Rename too, where a second copy would
+                // otherwise duplicate the row.
+                if (options.SkipItemsAlreadyCopied
+                    && TryReadSourceItemId(itemEl, out var probeItemId))
+                {
+                    var alreadyCopied = await _mappings.ResolveAsync(
+                        job.Id, MappingType.ItemId, $"{sourceListId:D}:{probeItemId}", cancellationToken)
+                        .ConfigureAwait(false);
+
+                    if (alreadyCopied is { Status: MappingStatus.Resolved }
+                        && !string.IsNullOrEmpty(alreadyCopied.TargetKey))
+                    {
+                        skipped++;
+                        progress?.Report(new ListCopyProgress
+                        {
+                            Phase = "Copying items (reprise)",
+                            Processed = copied + failed + skipped,
+                            Total = totalItems,
+                            CurrentItem = $"Item #{probeItemId} déjà migré",
+                        });
+                        continue;
+                    }
+                }
+
                 await _throttling.WaitForSlotAsync(tenantKey, cancellationToken).ConfigureAwait(false);
 
                 // Collect source data for the CSOM-based create. We keep
@@ -3583,6 +3613,27 @@ public sealed class ListCopyService : IListCopyService
         {
             _logger.LogWarning(ex, "Failed to apply metadata to {File}", fileLeafRef);
         }
+    }
+
+    /// <summary>
+    /// Cheap Id probe on a raw source item, used by the resume guard before any
+    /// other work on that item. Deliberately does not reuse the main extraction
+    /// loop: the whole point is to decide "skip or not" without paying for
+    /// field conversion, user resolution or a throttling slot.
+    /// SharePoint REST returns the key as "Id" or "ID" depending on the surface.
+    /// </summary>
+    internal static bool TryReadSourceItemId(System.Text.Json.JsonElement itemEl, out int sourceItemId)
+    {
+        sourceItemId = 0;
+        if ((itemEl.TryGetProperty("Id", out var idEl) || itemEl.TryGetProperty("ID", out idEl))
+            && idEl.ValueKind == System.Text.Json.JsonValueKind.Number
+            && idEl.TryGetInt32(out var parsed)
+            && parsed > 0)
+        {
+            sourceItemId = parsed;
+            return true;
+        }
+        return false;
     }
 
     private async Task PersistItemIdMappingAsync(

@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LINKK.Application.Audit;
 using LINKK.Application.Jobs;
+using LINKK.Application.Jobs.Engine;
 using LINKK.Domain;
 using LINKK.Workers.Discovery;
 using LINKK.Workers.MigrationApi.ListCopy;
@@ -25,11 +26,13 @@ public partial class MigrationViewModel : ViewModelBase
     private readonly ISitePagesCopyService _sitePages;
     private readonly ISourceItemBrowser _itemBrowser;
     private readonly IJobStore _jobStore;
+    private readonly IMigrationEngine _engine;
     private readonly ICustomFormDetector _formDetector;
     private readonly ICustomFormMigrator _formMigrator;
     private readonly IPowerPlatformDiscoveryService _ppDiscovery;
     private readonly AssessmentViewModel _assessment;
     private readonly MappingsViewModel _mappingsVm;
+    private readonly SettingsViewModel _settings;
     private readonly IAuditTrail _audit;
     private readonly ILogger<MigrationViewModel> _logger;
 
@@ -254,11 +257,13 @@ public partial class MigrationViewModel : ViewModelBase
         ISitePagesCopyService sitePages,
         ISourceItemBrowser itemBrowser,
         IJobStore jobStore,
+        IMigrationEngine engine,
         ICustomFormDetector formDetector,
         ICustomFormMigrator formMigrator,
         IPowerPlatformDiscoveryService ppDiscovery,
         AssessmentViewModel assessment,
         MappingsViewModel mappings,
+        SettingsViewModel settings,
         IAuditTrail audit,
         ILogger<MigrationViewModel> logger)
     {
@@ -271,11 +276,13 @@ public partial class MigrationViewModel : ViewModelBase
         _sitePages = sitePages;
         _itemBrowser = itemBrowser;
         _jobStore = jobStore;
+        _engine = engine;
         _formDetector = formDetector;
         _formMigrator = formMigrator;
         _ppDiscovery = ppDiscovery;
         _assessment = assessment;
         _mappingsVm = mappings;
+        _settings = settings;
         _audit = audit;
         _logger = logger;
 
@@ -648,6 +655,7 @@ public partial class MigrationViewModel : ViewModelBase
     private async Task LoadTargetTitlesAsync()
     {
         _targetListTitles.Clear();
+        _targetItems.Clear();
         AvailableTargetLists.Clear();
         if (_target is null)
         {
@@ -656,8 +664,10 @@ public partial class MigrationViewModel : ViewModelBase
         try
         {
             var targetItems = await _discovery.EnumerateListsAsync(_target, CancellationToken.None).ConfigureAwait(true);
+            _targetItems.Clear();
             foreach (var t in targetItems.OrderBy(t => t.Title, StringComparer.OrdinalIgnoreCase))
             {
+                _targetItems.Add(t);
                 _targetListTitles.Add(t.Title);
                 if (t.ListId is { } guid && guid != Guid.Empty)
                 {
@@ -669,6 +679,8 @@ public partial class MigrationViewModel : ViewModelBase
         {
             _logger.LogDebug(ex, "Could not enumerate target lists for clash detection — clash hints disabled.");
         }
+
+        RebuildTargetPane();
     }
 
     /// <summary>
@@ -760,6 +772,12 @@ public partial class MigrationViewModel : ViewModelBase
             _ => $"{n} sélectionnées",
         };
         RunEstimate = ComputeRunEstimate(selected);
+
+        // Action bar and destination pane are both functions of the selection,
+        // so they are rebuilt from the same snapshot rather than kept in sync
+        // incrementally.
+        RefreshActionBar();
+        RebuildTargetPane();
 
         // Preview-rail counters — kept in sync with the same selection snapshot.
         SelectedCount = n;
@@ -1085,9 +1103,16 @@ public partial class MigrationViewModel : ViewModelBase
 
         if (_source is not null && _target is not null && firstSelected is not null)
         {
+            // Job identity survives the app closing: on the first selection of a
+            // session we look for an unfinished job on the same source/target
+            // pair and adopt its id, so the engine's persisted plan is still
+            // reachable and "Reprendre" works after a crash — not just after a
+            // pause within the same session.
+            var adoptedId = _activeJob?.Id ?? await FindResumableJobIdAsync().ConfigureAwait(true);
+
             _activeJob = new Job
             {
-                Id = _activeJob?.Id ?? Guid.NewGuid(),
+                Id = adoptedId ?? Guid.NewGuid(),
                 Name = selected.Count == 1
                     ? $"Migrate {firstSelected.Title}"
                     : $"Migrate {selected.Count} lists",
@@ -1102,6 +1127,7 @@ public partial class MigrationViewModel : ViewModelBase
             var scope = selected.Select(s => s.Item).ToList();
             _assessment.SetScope(scope);
             _mappingsVm.SetScope(_activeJob, scope);
+            await RefreshResumeStateAsync(_activeJob.Id).ConfigureAwait(true);
         }
         else
         {
@@ -1137,8 +1163,76 @@ public partial class MigrationViewModel : ViewModelBase
         }
     }
 
+    /// <summary>
+    /// Starts a FRESH run: any plan left over from a previous attempt on this
+    /// job is cleared first, so "Lancer la migration" always means what it says.
+    /// Resuming is the separate <see cref="ResumeMigrationCommand"/>.
+    /// </summary>
     [RelayCommand(CanExecute = nameof(CanRun))]
-    public async Task RunMigrationAsync()
+    public Task RunMigrationAsync()
+    {
+        // Two-step confirm, matching the delete affordance in the history view:
+        // the first click arms the button and shows what is about to be written,
+        // a second click within the window runs. Chosen over a modal because it
+        // keeps the recap next to the button that triggers it — and because a
+        // dialog here would be the only modal in the whole migration flow.
+        if (_settings.ConfirmBeforeRun && !IsConfirmingRun)
+        {
+            ArmRunConfirmation();
+            return Task.CompletedTask;
+        }
+
+        CancelRunConfirmation();
+        return RunMigrationCoreAsync(resume: false);
+    }
+
+    /// <summary>True while the Run button is armed and waiting for a second click.</summary>
+    [ObservableProperty] private bool _isConfirmingRun;
+
+    /// <summary>Recap shown next to the armed button: what this run will touch.</summary>
+    [ObservableProperty] private string _runConfirmationText = "";
+
+    private CancellationTokenSource? _confirmTimeout;
+
+    public string RunButtonLabel => IsConfirmingRun ? "Confirmer le lancement" : "Lancer la migration";
+
+    partial void OnIsConfirmingRunChanged(bool value) => OnPropertyChanged(nameof(RunButtonLabel));
+
+    private void ArmRunConfirmation()
+    {
+        var selected = SelectedItems;
+        var lists = selected.Count;
+        var target = _target?.SiteUrl.ToString() ?? "la cible";
+        RunConfirmationText =
+            $"{lists} liste(s) vont être écrites sur {target} (conflits : {ConflictPolicy}). Cliquez à nouveau pour confirmer.";
+        IsConfirmingRun = true;
+
+        // Auto-disarm so a stray click doesn't leave the button primed
+        // indefinitely — the next click would then start a run the user
+        // no longer expects.
+        _confirmTimeout?.Cancel();
+        _confirmTimeout = new CancellationTokenSource();
+        var token = _confirmTimeout.Token;
+        _ = Task.Delay(TimeSpan.FromSeconds(6), token).ContinueWith(
+            t =>
+            {
+                if (!t.IsCanceled)
+                {
+                    CancelRunConfirmation();
+                }
+            },
+            TaskScheduler.FromCurrentSynchronizationContext());
+    }
+
+    private void CancelRunConfirmation()
+    {
+        _confirmTimeout?.Cancel();
+        _confirmTimeout = null;
+        IsConfirmingRun = false;
+        RunConfirmationText = "";
+    }
+
+    private async Task RunMigrationCoreAsync(bool resume)
     {
         var selected = SelectedItems;
         if (_source is null || _target is null || selected.Count == 0 || _activeJob is null)
@@ -1160,177 +1254,20 @@ public partial class MigrationViewModel : ViewModelBase
         // mapping to translate the LookupList GUID), and (b) the Lookup values dropped
         // on items. Walking the deps once before the run gives the user the same
         // result as if they had checked the dep boxes themselves.
-        await ExpandSelectionWithDependenciesAsync(_cts.Token).ConfigureAwait(true);
-        selected = SelectedItems;
+        if (_settings.AutoLookup)
+        {
+            await ExpandSelectionWithDependenciesAsync(_cts.Token).ConfigureAwait(true);
+            selected = SelectedItems;
+        }
+        else
+        {
+            AppendLog("Auto-inclusion des dépendances Lookup désactivée dans les Paramètres — " +
+                      "les colonnes Lookup pointant hors périmètre seront ignorées.");
+        }
 
-        // Site-level information architecture step: replicate the user's custom
-        // site columns onto the target web BEFORE starting list copies. Lists
-        // that reuse those columns (via SchemaXml replay) will then bind to the
-        // matching target site column instead of creating a list-local copy.
-        // Toggle behaviour:
-        //   ON  → replicate ALL custom site columns (full copy).
-        //   OFF → still replicate the columns the SELECTED lists actually
-        //         depend on (auto-include). Without this, list field /
-        //         content type creation would fail downstream when a list
-        //         field references a site column that's missing on target.
         var selectedListIds = selected.Where(s => s.Item.ListId is not null)
             .Select(s => s.Item.ListId!.Value)
             .ToList();
-        try
-        {
-            var siteResult = CopySiteColumns
-                ? await _siteSchema.CopySiteColumnsAsync(_source, _target, _cts.Token).ConfigureAwait(true)
-                : await _siteSchema.CopyReferencedSiteColumnsAsync(_source, _target, selectedListIds, _cts.Token).ConfigureAwait(true);
-            var label = CopySiteColumns ? "Colonnes du site" : "Colonnes du site (auto-incluses)";
-            AppendLog($"{label} : {siteResult.FieldsCreated} créées, {siteResult.FieldsAlreadyPresent} déjà présentes, {siteResult.FieldsSkippedOob} OOB ignorées, {siteResult.FieldsFailed} échec(s).");
-            foreach (var err in siteResult.Errors.Take(3))
-            {
-                AppendLog($"  ! {err}");
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Site column copy failed — continuing with list-level columns only.");
-            AppendLog($"⚠ Copie des colonnes de site échouée : {ex.Message} — on continue avec les colonnes locales aux listes.");
-        }
-
-        // Web-level content types — must come AFTER site columns so the field
-        // links can resolve. Same toggle semantics as columns: OFF still
-        // copies the CTs that the selected lists derive from (prefix-match
-        // on the hierarchical StringId).
-        try
-        {
-            var ctResult = CopySiteContentTypes
-                ? await _siteSchema.CopySiteContentTypesAsync(_source, _target, _cts.Token).ConfigureAwait(true)
-                : await _siteSchema.CopyReferencedSiteContentTypesAsync(_source, _target, selectedListIds, _cts.Token).ConfigureAwait(true);
-            var label = CopySiteContentTypes ? "Content types du site" : "Content types du site (auto-inclus)";
-            AppendLog($"{label} : {ctResult.ContentTypesCreated} créés, {ctResult.ContentTypesAlreadyPresent} déjà présents, {ctResult.ContentTypesSkippedOob} OOB ignorés, {ctResult.ContentTypesFailed} échec(s) — {ctResult.FieldLinksApplied} liens de champs appliqués.");
-            foreach (var err in ctResult.Errors.Take(3))
-            {
-                AppendLog($"  ! {err}");
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Site content-types copy failed — continuing without web-level CTs.");
-            AppendLog($"⚠ Copie des content types de site échouée : {ex.Message} — on continue avec les CTs locaux aux listes.");
-        }
-
-        // Site navigation — disabled by default in this version. PnP.Core 1.13's
-        // Web.Navigation LoadAsync emits an unresolved {Id} token that poisons
-        // the shared context. The service itself is a no-op stub for now; user
-        // toggle stays available so when the API is fixed in Phase 7.4 we just
-        // flip the default back on.
-        if (CopySiteNavigation)
-        {
-            AppendLog("⚠ Copie de navigation activée mais désactivée dans cette version (limitation PnP.Core 1.13). À ré-activer en Phase 7.4.");
-        }
-
-        // Site groups — replicates custom SP groups to target. OOB groups
-        // (Owners/Members/Visitors and the publishing/approval/etc. groups)
-        // are skipped. Membership is NOT copied here — the existing user-
-        // mapping flow handles that via the role-assignment copy step.
-        if (CopySiteGroups)
-        {
-            try
-            {
-                var groupResult = await _siteSchema.CopySiteGroupsAsync(_source, _target, _cts.Token).ConfigureAwait(true);
-                AppendLog($"Site groups: {groupResult.GroupsCreated} créés, {groupResult.GroupsAlreadyPresent} déjà présents, {groupResult.GroupsSkippedOob} OOB ignorés, {groupResult.GroupsFailed} échec(s).");
-                foreach (var err in groupResult.Errors.Take(3))
-                {
-                    AppendLog($"  ! {err}");
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Site groups copy failed — continuing without them.");
-                AppendLog($"⚠ Copie des groupes de site échouée : {ex.Message}");
-            }
-        }
-
-        // Modern client-side pages — Phase 7.7. OFF by default because the
-        // current implementation only carries Text web parts faithfully; non-text
-        // web parts (Hero, News, Image, custom SPFx) are dropped with a placeholder
-        // and the user might prefer to keep their target pages untouched until
-        // we close that gap.
-        if (CopyModernPages)
-        {
-            try
-            {
-                var pageResult = await _sitePages.CopyModernPagesAsync(_source, _target, _cts.Token).ConfigureAwait(true);
-                AppendLog($"Pages modernes : {pageResult.PagesCreated} créées, {pageResult.PagesAlreadyPresent} déjà présentes, {pageResult.PagesFailed} échec(s) — {pageResult.TextBlocksCopied} bloc(s) texte, {pageResult.WebPartsCopied} web part(s) copié(s), {pageResult.WebPartsSkipped} skippé(s).");
-                if (pageResult.WebPartsSkipped > 0)
-                {
-                    AppendLog($"  ↳ Web parts skippés : composant non disponible sur le tenant cible (typique : SPFx custom non déployé). Un placeholder textuel est posé à leur emplacement.");
-                }
-                foreach (var err in pageResult.Errors.Take(3))
-                {
-                    AppendLog($"  ! {err}");
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Modern page copy failed.");
-                AppendLog($"⚠ Copie des pages modernes échouée : {ex.Message}");
-            }
-        }
-
-        // Sub-sites — Phase 7.8 opt-in. Creates empty shells (Title/URL/template)
-        // matching the source's sub-webs. Their CONTENT is not recursively copied
-        // here; the user gets the URL list to re-run a migration against each.
-        if (CopySubSites)
-        {
-            try
-            {
-                var subResult = await _siteSchema.CopySubSitesAsync(_source, _target, _cts.Token).ConfigureAwait(true);
-                AppendLog($"Sous-sites : {subResult.SubSitesCreated} créés, {subResult.SubSitesAlreadyPresent} déjà présents, {subResult.SubSitesFailed} échec(s).");
-                if (subResult.ContentToMigrateSeparately.Count > 0)
-                {
-                    AppendLog($"  ↳ Pour migrer le contenu de chaque sous-site, lance une migration séparée avec la source pointant sur :");
-                    foreach (var url in subResult.ContentToMigrateSeparately.Take(10))
-                    {
-                        AppendLog($"      • {url}");
-                    }
-                    if (subResult.ContentToMigrateSeparately.Count > 10)
-                    {
-                        AppendLog($"      … {subResult.ContentToMigrateSeparately.Count - 10} autre(s) — tous listés dans le rapport CSV.");
-                    }
-                }
-                foreach (var err in subResult.Errors.Take(3))
-                {
-                    AppendLog($"  ! {err}");
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Sub-sites copy failed.");
-                AppendLog($"⚠ Copie des sous-sites échouée : {ex.Message}");
-            }
-        }
-
-        // Site branding — header layout, header emphasis, site logo, megamenu /
-        // quick-launch toggles. Pure cosmetic but key for "site identique" feel.
-        // Tenant custom themes are NOT copied (would need SP admin API).
-        if (CopySiteBranding)
-        {
-            try
-            {
-                var brandResult = await _siteSchema.CopySiteBrandingAsync(_source, _target, _cts.Token).ConfigureAwait(true);
-                if (brandResult.AppliedProperties.Count > 0)
-                {
-                    AppendLog($"Branding du site : {brandResult.AppliedProperties.Count} propriété(s) appliquée(s) ({string.Join(", ", brandResult.AppliedProperties)}).");
-                }
-                if (brandResult.SkippedProperties.Count > 0)
-                {
-                    AppendLog($"  ↳ skippées (non-chargées côté source) : {string.Join(", ", brandResult.SkippedProperties)}");
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Site branding copy failed — target keeps its visual defaults.");
-                AppendLog($"⚠ Copie du branding échouée : {ex.Message}");
-            }
-        }
 
         var policy = ConflictPolicy switch
         {
@@ -1355,66 +1292,80 @@ public partial class MigrationViewModel : ViewModelBase
                 PreserveVersions = options.PreserveVersions,
                 OnConflict = options.OnConflict,
             },
-            State = JobState.Running,
-            StartedAt = DateTimeOffset.UtcNow,
         };
-        // SQLite OpenAsync respects the CT and throws TaskCanceledException
-        // if the user clicks Cancel between Run and the first SaveJob — that
-        // exception escapes the outer try/catch (it's still inside RunAsync's
-        // setup phase) and surfaces as an unhandled crash. CancellationToken.None
-        // here is the right call: this initial Save is just persisting the
-        // job's "Running" snapshot for audit, and we don't want the cancel
-        // path to leave the DB in a stale state with no record of the run.
-        await _jobStore.SaveJobAsync(jobToRun, CancellationToken.None).ConfigureAwait(true);
-        AppendLog($"Job {jobToRun.Id} running with {selected.Count} list(s).");
 
+        // Dependency ordering is resolved ONCE, up front, and baked into the
+        // plan. It cannot be decided inside the run: a resumed plan has to
+        // produce the same steps in the same order, otherwise the persisted
+        // rows no longer line up and resume silently degrades into a re-run.
+        IReadOnlyList<Guid> orderedListIds = selectedListIds;
         try
         {
-            if (selected.Count == 1)
-            {
-                await RunSingleAsync(jobToRun, selected[0], options).ConfigureAwait(true);
-            }
-            else
-            {
-                await RunMultiAsync(jobToRun, selected, options).ConfigureAwait(true);
-            }
-
-            await _jobStore.SaveJobAsync(jobToRun with
-            {
-                State = JobState.Completed,
-                CompletedAt = DateTimeOffset.UtcNow,
-            }, CancellationToken.None).ConfigureAwait(true);
-        }
-        catch (OperationCanceledException)
-        {
-            ResultText = "Migration annulée par l'utilisateur.";
-            Phase = "Cancelled";
-            Outcome = MigrationOutcome.Cancelled;
-            await _jobStore.SaveJobAsync(jobToRun with
-            {
-                State = JobState.Cancelled,
-                CompletedAt = DateTimeOffset.UtcNow,
-            }, CancellationToken.None).ConfigureAwait(true);
+            var ordered = await _multiListCopy
+                .PreviewOrderAsync(jobToRun, selectedListIds, _cts.Token).ConfigureAwait(true);
+            orderedListIds = ordered.Select(d => d.SourceListId).ToList();
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Migration failed");
-            ResultText = $"Échec de la migration : {ex.Message}";
+            _logger.LogWarning(ex, "Dependency ordering failed — falling back to selection order.");
+            AppendLog($"⚠ Ordre de dépendance indisponible ({ex.Message}) — ordre de sélection conservé.");
+        }
+
+        // Per-list results accumulate here as the list steps run. Steps skipped
+        // by resume contribute nothing, which is why the final outcome is
+        // computed from the engine report rather than from this list alone.
+        var listResults = new List<NamedListCopyResult>();
+        var plan = BuildPlan(jobToRun, selected, orderedListIds, options, listResults);
+
+        if (resume)
+        {
+            AppendLog("Reprise : les étapes déjà terminées lors d'un run précédent seront ignorées.");
+        }
+        else
+        {
+            // Fresh run — drop the previous plan so nothing is skipped. Without
+            // this, re-running a job after a partial failure would silently
+            // resume instead, which is not what the button says.
+            await _engine.ResetAsync(jobToRun.Id, CancellationToken.None).ConfigureAwait(true);
+        }
+
+        // Seed the grid from the plan BEFORE the run so the user sees every
+        // step that is going to happen, not just the one in flight.
+        SeedPlanRows(plan);
+        StartRunClock();
+
+        var progress = new Progress<EngineProgress>(OnEngineProgress);
+
+        AppendLog($"Job {jobToRun.Id} : {plan.Count} étape(s) planifiée(s) pour {selected.Count} liste(s).");
+
+        try
+        {
+            var report = await _engine
+                .RunAsync(jobToRun, plan, progress, AppendLog, _cts.Token)
+                .ConfigureAwait(true);
+
+            await WriteJobReportAsync(jobToRun, listResults).ConfigureAwait(true);
+            ApplyRunReport(report, listResults, orderedListIds.Count);
+        }
+        catch (Exception ex)
+        {
+            // The engine turns step failures into report entries and never
+            // rethrows them, so reaching here means the engine itself broke
+            // (step store unavailable, malformed plan) — fatal for the run.
+            _logger.LogError(ex, "Migration engine failed");
+            ResultText = $"Échec du moteur de migration : {ex.Message}";
             Phase = "Failed";
             Outcome = MigrationOutcome.Failure;
             AppendLog($"FATAL: {ex.Message}");
-            await _jobStore.SaveJobAsync(jobToRun with
-            {
-                State = JobState.Failed,
-                CompletedAt = DateTimeOffset.UtcNow,
-                FailureReason = ex.Message,
-            }, CancellationToken.None).ConfigureAwait(true);
         }
         finally
         {
+            StopRunClock();
+            FinalizePlanRows();
             IsMigrating = false;
             _cts?.Dispose();
             _cts = null;
+            await RefreshResumeStateAsync(jobToRun.Id).ConfigureAwait(true);
             // Notify the shell so it can refresh the history view (which
             // already-mounted in the background tab) without the user having
             // to click "Rafraîchir" themselves.
@@ -1425,218 +1376,6 @@ public partial class MigrationViewModel : ViewModelBase
     /// <summary>Raised after each migration run finishes (success / failure
     /// / cancelled). ShellViewModel listens to refresh the History tab.</summary>
     public event EventHandler? MigrationCompleted;
-
-    private async Task RunSingleAsync(Job job, SelectableListItemViewModel selectable, ListCopyOptions options)
-    {
-        var progress = new Progress<ListCopyProgress>(p =>
-        {
-            Phase = p.Phase ?? "";
-            CurrentItem = p.CurrentItem ?? "";
-            PercentComplete = p.PercentComplete * 100.0;
-        });
-
-        // Apply per-row overrides (target rename + per-list copy-items) on top of the
-        // bulk options. The global checkboxes still act as defaults; rows leave them
-        // alone unless the user touched the per-row controls.
-        var perListOptions = options with
-        {
-            OverrideTargetTitle = selectable.EffectiveTargetTitleOverride,
-            CopyItems = selectable.CopyItems && options.CopyItems,
-        };
-
-        var displayName = selectable.EffectiveTargetTitleOverride is { } over
-            ? $"{selectable.Title} → {over}"
-            : selectable.Title;
-        AppendLog($"Migrating '{displayName}' …");
-        var result = await _listCopy.CopyListAsync(
-            job, selectable.Item.ListId!.Value, perListOptions, progress, _cts!.Token).ConfigureAwait(true);
-
-        // Persist a single-list run report so it shows up in the audit folder
-        // alongside multi-list runs, with a uniform schema.
-        await WriteJobReportAsync(job, [new NamedListCopyResult(selectable.Item.ListId!.Value, selectable.Title, result)]).ConfigureAwait(true);
-        AppendLog($"Items copied: {result.ItemsCopied}, failed: {result.ItemsFailed}, skipped: {result.ItemsSkipped}, duration: {result.Duration:g}");
-        if (result.FieldsCreated > 0 || result.FieldsFailed > 0 || result.FieldsSkipped > 0)
-        {
-            AppendLog($"Schéma : {result.FieldsCreated} colonne(s) créée(s), {result.FieldsSkipped} skippée(s), {result.FieldsFailed} échec(s).");
-        }
-        if (result.ColumnFormattersCopied > 0 || result.ViewsCopied > 0)
-        {
-            AppendLog($"Schema extras: {result.ColumnFormattersCopied} column formatter(s), {result.ViewsCopied} view(s) replayed.");
-        }
-        if (!string.IsNullOrEmpty(result.PowerAppsNote))
-        {
-            AppendLog($"⚠ Power Apps : {result.PowerAppsNote}");
-        }
-        foreach (var err in result.Errors.Take(10))
-        {
-            AppendLog($"  ! {err}");
-        }
-        if (result.Errors.Count > 10)
-        {
-            AppendLog($"  … {result.Errors.Count - 10} more errors omitted.");
-        }
-
-        await ApplyOptionalPermissionsAsync(job, [selectable], options, _cts.Token).ConfigureAwait(true);
-
-        LastTargetUrl = result.TargetListUrl;
-
-        // Single-list outcome: any item-level failure or list-level error is
-        // a partial; otherwise success.
-        var hasFailures = result.ItemsFailed > 0 || result.Errors.Count > 0 || result.FieldsFailed > 0;
-        Outcome = hasFailures ? MigrationOutcome.PartialFailure : MigrationOutcome.Success;
-        ResultText = hasFailures
-            ? $"Liste copiée avec {result.ItemsFailed} item(s) en échec et {result.Errors.Count} erreur(s) — voir le journal."
-            : (result.TargetListUrl is null
-                ? "Liste copiée avec succès."
-                : $"Liste copiée avec succès vers {result.TargetListUrl}.");
-        Phase = "Done";
-    }
-
-    private async Task RunMultiAsync(Job job, IReadOnlyList<SelectableListItemViewModel> selected, ListCopyOptions options)
-    {
-        var progress = new Progress<MultiListCopyProgress>(p =>
-        {
-            Phase = $"[{p.CurrentListIndex + 1}/{p.TotalLists}] {p.CurrentListTitle} — {p.CurrentListProgress?.Phase}";
-            CurrentItem = p.CurrentListProgress?.CurrentItem ?? "";
-            PercentComplete = p.CurrentListProgress?.PercentComplete * 100.0 ?? 0;
-        });
-
-        var ids = selected.Select(s => s.Item.ListId!.Value).ToList();
-
-        // Build the per-list override map only for rows that actually changed
-        // something (rename or per-list "items"). Rows that match the source title
-        // and the global flag don't need an entry.
-        var overrides = new Dictionary<Guid, PerListOverride>();
-        foreach (var s in selected)
-        {
-            if (s.Item.ListId is not Guid id)
-            {
-                continue;
-            }
-            var renamed = s.EffectiveTargetTitleOverride;
-            // Per-list copy-items only matters as an override when it differs
-            // from the bulk default (true → omit, false → suppress for this list).
-            // Exception: auto-included Lookup-target lists ALWAYS force items=true,
-            // because the user-selected list's Lookup values would resolve to nothing
-            // if the dep list were schema-only.
-            bool? perListCopyItems = s.IsAutoIncluded
-                ? true
-                : (s.CopyItems ? null : false);
-            // Same reasoning for MaxItems: the global cap (default 1000) is
-            // a "test" knob, but on a Lookup-target list the cap silently
-            // breaks every dependent Lookup value pointing past the cap.
-            // Lift the cap on auto-included lists so the ItemId mapping
-            // table covers everything the parent list might reference.
-            int? perListMaxItems = s.IsAutoIncluded ? int.MaxValue : (int?)null;
-
-            // ItemsOnly mode: pass the user-chosen target list id, the
-            // optional OData filter, and any explicit item-id selection.
-            // Mode is set explicitly only when the row is in ItemsOnly,
-            // so the default (StructureAndContent) inherits from bulk
-            // options for everything else.
-            ListCopyMode? perListMode = s.IsItemsOnly ? ListCopyMode.ItemsOnly : null;
-            Guid? perListTargetId = s.IsItemsOnly ? s.SelectedTargetList?.Id : null;
-            string? perListFilter = s.IsItemsOnly ? (string.IsNullOrWhiteSpace(s.ItemFilter) ? null : s.ItemFilter) : null;
-            IReadOnlyList<int>? perListItemIds = s.IsItemsOnly ? s.SelectedItemIds : null;
-
-            // Form-action override: only emitted when a binding was detected
-            // AND the user picked a non-default action in the FormsMapping
-            // step. The form-app GUID + env id are propagated so the
-            // downstream worker has everything it needs to export/republish.
-            CustomFormAction? perListFormAction = s.HasCustomForm && s.FormAction != CustomFormAction.None
-                ? s.FormAction
-                : null;
-            string? perListSrcFormAppId = perListFormAction is not null ? s.CustomForm?.AppId : null;
-            string? perListSrcFormEnvId = perListFormAction is not null ? s.CustomForm?.EnvironmentId : null;
-            string? perListTgtFormEnvId = perListFormAction == CustomFormAction.Migrate
-                ? SelectedTargetFormEnvironment?.Id
-                : null;
-
-            if (renamed is not null || perListCopyItems is not null || perListMaxItems is not null
-                || perListMode is not null || perListTargetId is not null
-                || perListFilter is not null || perListItemIds is not null
-                || perListFormAction is not null)
-            {
-                overrides[id] = new PerListOverride
-                {
-                    TargetTitle = renamed,
-                    CopyItems = perListCopyItems,
-                    MaxItems = perListMaxItems,
-                    Mode = perListMode,
-                    TargetListId = perListTargetId,
-                    ItemFilterCaml = perListFilter,
-                    ItemIds = perListItemIds,
-                    FormAction = perListFormAction,
-                    SourceFormAppId = perListSrcFormAppId,
-                    SourceFormEnvironmentId = perListSrcFormEnvId,
-                    TargetFormEnvironmentId = perListTgtFormEnvId,
-                };
-            }
-        }
-
-        AppendLog($"Migrating {ids.Count} lists in dependency order …{(overrides.Count > 0 ? $" ({overrides.Count} override(s) per list)" : "")}");
-
-        var result = await _multiListCopy.CopySelectionAsync(job, ids, options, overrides, progress, _cts!.Token).ConfigureAwait(true);
-
-        await WriteJobReportAsync(job, result.ListResults).ConfigureAwait(true);
-
-        AppendLog($"Order: {string.Join(" → ", result.ResolvedOrder.Select(g => result.ListResults.FirstOrDefault(r => r.SourceListId == g)?.Title ?? g.ToString("N")))}");
-        foreach (var lr in result.ListResults)
-        {
-            AppendLog($"  • {lr.Title}: copied={lr.Result.ItemsCopied} failed={lr.Result.ItemsFailed} duration={lr.Result.Duration:g}");
-            if (lr.Result.FieldsCreated > 0 || lr.Result.FieldsFailed > 0)
-            {
-                AppendLog($"      schéma: {lr.Result.FieldsCreated} colonne(s) créée(s), {lr.Result.FieldsFailed} échec(s)");
-            }
-            if (lr.Result.ViewsCopied > 0 || lr.Result.ColumnFormattersCopied > 0)
-            {
-                AppendLog($"      extras: {lr.Result.ViewsCopied} vue(s), {lr.Result.ColumnFormattersCopied} formatter(s)");
-            }
-            foreach (var err in lr.Result.Errors.Take(3))
-            {
-                AppendLog($"      ! {err}");
-            }
-        }
-        foreach (var err in result.Errors)
-        {
-            AppendLog($"  X {err}");
-        }
-
-        await ApplyOptionalPermissionsAsync(job, selected, options, _cts.Token).ConfigureAwait(true);
-
-        // Post-copy: per-list custom Power Apps form handling. Runs after
-        // every list has been provisioned + copied so we know the target
-        // list exists; the per-row FormAction comes from the FormsMapping
-        // wizard step. Walks only the subset that chose Migrate/Strip.
-        await ApplyCustomFormActionsAsync(job, selected, result, _cts.Token).ConfigureAwait(true);
-
-        // Multi-list outcome:
-        //   - All N lists copied AND no list-level errors AND every per-list
-        //     result has 0 failed items / 0 inner errors → Success
-        //   - At least 1 success but anything went wrong elsewhere → PartialFailure
-        //   - 0 successful list copies → Failure
-        var totalRequested = ids.Count;
-        var listLevelFailures = result.Errors.Count;
-        var listsWithInnerErrors = result.ListResults.Count(r => r.Result.ItemsFailed > 0 || r.Result.Errors.Count > 0 || r.Result.FieldsFailed > 0);
-        var fullySuccessful = result.ListResults.Count(r => r.Result.ItemsFailed == 0 && r.Result.Errors.Count == 0 && r.Result.FieldsFailed == 0);
-
-        if (fullySuccessful == totalRequested)
-        {
-            Outcome = MigrationOutcome.Success;
-            ResultText = $"{totalRequested} liste(s) migrée(s) avec succès — durée {result.TotalDuration:g}.";
-        }
-        else if (result.ListResults.Count == 0)
-        {
-            Outcome = MigrationOutcome.Failure;
-            ResultText = $"Aucune liste n'a pu être migrée ({listLevelFailures} échec(s) au niveau liste — voir le journal).";
-        }
-        else
-        {
-            Outcome = MigrationOutcome.PartialFailure;
-            ResultText = $"{fullySuccessful}/{totalRequested} liste(s) migrée(s) intégralement, {listsWithInnerErrors} liste(s) avec erreurs partielles, {listLevelFailures} échec(s) liste — durée {result.TotalDuration:g}.";
-        }
-        Phase = "Done";
-    }
 
     /// <summary>
     /// Runs the per-list custom-form action (Migrate / Strip) after the
@@ -1649,7 +1388,6 @@ public partial class MigrationViewModel : ViewModelBase
     private async Task ApplyCustomFormActionsAsync(
         Job job,
         IReadOnlyList<SelectableListItemViewModel> selected,
-        MultiListCopyResult listResult,
         CancellationToken cancellationToken)
     {
         // Filter: rows with a detected form AND a chosen action.
@@ -1728,101 +1466,102 @@ public partial class MigrationViewModel : ViewModelBase
         }
     }
 
-    private async Task ApplyOptionalPermissionsAsync(
-        Job job,
-        IReadOnlyList<SelectableListItemViewModel> selected,
-        ListCopyOptions options,
-        CancellationToken cancellationToken)
-    {
-        if (CopySitePermissions)
-        {
-            AppendLog("Copying site permissions …");
-            try
-            {
-                var sp = await _permissions.CopySitePermissionsAsync(job, cancellationToken).ConfigureAwait(true);
-                AppendLog($"Site role assignments: copied={sp.RoleAssignmentsCopied}, unresolved={sp.PrincipalsUnresolved}, skipped={sp.RoleAssignmentsSkipped}, roleDefsCreated={sp.RoleDefinitionsCreated}");
-            }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Skipping site permissions step");
-                AppendLog($"⚠ Permissions de site skippées : [{ex.GetType().Name}] {ex.Message}");
-            }
-        }
-
-        if (CopyListPermissions || CopyItemPermissions)
-        {
-            // EnumerateListsAsync on the target can throw on PnP.Core 1.13 enum
-            // deserialization quirks (e.g. "FORMS" template). The discovery service
-            // already has a fallback path, but if even that fails we don't want the
-            // permissions step to torch the whole migration as FATAL — log and skip.
-            IReadOnlyList<DiscoveredItem> targetItems;
-            try
-            {
-                targetItems = await _discovery.EnumerateListsAsync(job.Target, cancellationToken).ConfigureAwait(true);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Could not enumerate target lists for permissions step — skipping list/item permissions.");
-                AppendLog($"⚠ Permissions skippées : impossible d'énumérer les listes cible ({ex.Message}).");
-                return;
-            }
-            foreach (var s in selected)
-            {
-                if (s.Item.ListId is not Guid srcId)
-                {
-                    continue;
-                }
-                var targetList = targetItems.FirstOrDefault(t => string.Equals(t.Title, s.Title, StringComparison.OrdinalIgnoreCase));
-                if (targetList?.ListId is not Guid targetId)
-                {
-                    continue;
-                }
-
-                if (CopyListPermissions)
-                {
-                    // Don't gate on s.HasUniqueRoleAssignments here: PnP.Core 1.13 sometimes
-                    // fails to hydrate that flag during discovery, so the gate would silently
-                    // skip lists that actually do have unique permissions. CopyListPermissionsAsync
-                    // re-checks the property server-side per-list and short-circuits when there's
-                    // nothing to copy. Per-list try/catch so a single list throwing on the
-                    // recurring PnP "FORMS" enum bug doesn't take the whole run to FATAL.
-                    try
-                    {
-                        var lp = await _permissions.CopyListPermissionsAsync(job, srcId, targetId, cancellationToken).ConfigureAwait(true);
-                        AppendLog($"List '{s.Title}' role assignments: copied={lp.RoleAssignmentsCopied}, unresolved={lp.PrincipalsUnresolved}, roleDefsCreated={lp.RoleDefinitionsCreated}");
-                    }
-                    catch (OperationCanceledException) { throw; }
-                    catch (Exception ex)
-                    {
-                        _logger.LogWarning(ex, "Skipping list permissions for {Title}", s.Title);
-                        AppendLog($"⚠ Permissions liste '{s.Title}' skippées : [{ex.GetType().Name}] {ex.Message}");
-                    }
-                }
-
-                if (CopyItemPermissions)
-                {
-                    AppendLog($"Scanning '{s.Title}' for per-item unique permissions …");
-                    try
-                    {
-                        var ip = await _permissions.CopyItemLevelPermissionsAsync(job, srcId, targetId, null, cancellationToken).ConfigureAwait(true);
-                        AppendLog($"List '{s.Title}' per-item: copied={ip.RoleAssignmentsCopied}, skipped={ip.RoleAssignmentsSkipped}, unresolved={ip.PrincipalsUnresolved}, roleDefsCreated={ip.RoleDefinitionsCreated}, errors={ip.Errors.Count}");
-                    }
-                    catch (OperationCanceledException) { throw; }
-                    catch (Exception ex)
-                    {
-                        _logger.LogWarning(ex, "Skipping item permissions for {Title}", s.Title);
-                        AppendLog($"⚠ Permissions items '{s.Title}' skippées : [{ex.GetType().Name}] {ex.Message}");
-                    }
-                }
-            }
-        }
-    }
-
     [RelayCommand(CanExecute = nameof(CanCancel))]
     private void Cancel()
     {
         _cts?.Cancel();
+    }
+
+    /// <summary>
+    /// True when the active job has steps done AND steps left — i.e. resuming
+    /// would actually save work. Drives the "Reprendre" button.
+    /// </summary>
+    [ObservableProperty] private bool _canResumeJob;
+
+    /// <summary>
+    /// Asks the engine to stop cleanly at the next step boundary. Unlike Cancel
+    /// this lets the step in flight finish, so the target is never left
+    /// half-written by an abort we chose to trigger.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanCancel))]
+    private void PauseMigration()
+    {
+        if (_activeJob is null)
+        {
+            return;
+        }
+        _engine.RequestPause(_activeJob.Id);
+        AppendLog("Pause demandée — arrêt à la fin de l'étape en cours.");
+    }
+
+    /// <summary>
+    /// Resuming is just running the plan again: the engine skips every step
+    /// already marked Completed, so there is no separate resume path to keep
+    /// in sync with the normal run.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanResumeMigration))]
+    private Task ResumeMigrationAsync() => RunMigrationCoreAsync(resume: true);
+
+    private bool CanResumeMigration() => CanResumeJob && CanRun();
+
+    /// <summary>
+    /// Finds the most recent unfinished job for the current source/target pair,
+    /// if its plan still has work left. Returns null when there is nothing to
+    /// adopt, in which case the caller mints a fresh job id.
+    ///
+    /// Matching is on the two SITE URLs rather than the job name: the name
+    /// changes as the user checks and unchecks lists, the site pair does not.
+    /// </summary>
+    private async Task<Guid?> FindResumableJobIdAsync()
+    {
+        if (_source is null || _target is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var jobs = await _jobStore.GetAllJobsAsync(CancellationToken.None).ConfigureAwait(true);
+            var candidates = jobs
+                .Where(j => j.State is JobState.Paused or JobState.Running or JobState.Failed)
+                .Where(j => j.Source.SiteUrl == _source.SiteUrl && j.Target.SiteUrl == _target.SiteUrl)
+                .OrderByDescending(j => j.StartedAt ?? j.CreatedAt);
+
+            foreach (var candidate in candidates)
+            {
+                if (await _engine.CanResumeAsync(candidate.Id, CancellationToken.None).ConfigureAwait(true))
+                {
+                    _logger.LogInformation("Adopting resumable job {JobId} ({State})", candidate.Id, candidate.State);
+                    AppendLog($"Job inachevé détecté ({candidate.Name}) — « Reprendre » est disponible.");
+                    return candidate.Id;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            // Never block the wizard over a resume hint.
+            _logger.LogWarning(ex, "Could not look for a resumable job.");
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Re-reads the engine's persisted plan to decide whether "Reprendre"
+    /// should light up. Never throws into the run's finally block: a resume
+    /// hint is not worth failing a finished migration over.
+    /// </summary>
+    private async Task RefreshResumeStateAsync(Guid jobId)
+    {
+        try
+        {
+            CanResumeJob = await _engine.CanResumeAsync(jobId, CancellationToken.None).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not read resume state for job {JobId}", jobId);
+            CanResumeJob = false;
+        }
     }
 
     /// <summary>Move to the next wizard step. Bound to "Suivant" buttons.
@@ -2178,7 +1917,14 @@ public partial class MigrationViewModel : ViewModelBase
     {
         RunMigrationCommand.NotifyCanExecuteChanged();
         CancelCommand.NotifyCanExecuteChanged();
+        PauseMigrationCommand.NotifyCanExecuteChanged();
+        ResumeMigrationCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(IsProgressIndeterminate));
+    }
+
+    partial void OnCanResumeJobChanged(bool value)
+    {
+        ResumeMigrationCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnPercentCompleteChanged(double value)

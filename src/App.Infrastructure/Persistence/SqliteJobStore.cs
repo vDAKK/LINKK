@@ -53,6 +53,55 @@ public sealed class SqliteJobStore : IJobStore
         _logger.LogDebug("Persisted job {JobId} state={State}", job.Id, job.State);
     }
 
+    public async Task<JobAggregates> GetAggregatesAsync(CancellationToken cancellationToken)
+    {
+        await using var conn = await _connectionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
+
+        // Timestamps are stored round-trip ("O"), which sorts lexicographically
+        // in UTC — so a string comparison is a correct date comparison here and
+        // needs no SQLite date functions.
+        var now = DateTimeOffset.UtcNow;
+        var monthStart = new DateTimeOffset(now.Year, now.Month, 1, 0, 0, 0, TimeSpan.Zero).ToString("O");
+        var cutoff30 = now.AddDays(-30).ToString("O");
+
+        var row = await conn.QuerySingleAsync<AggregateRow>(
+            """
+            SELECT
+              (SELECT COUNT(*) FROM Jobs)                                            AS TotalJobs,
+              (SELECT COUNT(*) FROM Jobs WHERE CreatedAt >= @MonthStart)             AS JobsThisMonth,
+              (SELECT COUNT(*) FROM Mappings WHERE Type = 'ItemId')                  AS ItemsMigrated,
+              (SELECT COUNT(*) FROM Mappings WHERE Type = 'ListId')                  AS ListsMigrated,
+              (SELECT COUNT(*) FROM Jobs
+                 WHERE CreatedAt >= @Cutoff30
+                   AND State IN ('Completed','Failed','Cancelled'))                  AS FinishedLast30Days,
+              (SELECT COUNT(*) FROM Jobs
+                 WHERE CreatedAt >= @Cutoff30
+                   AND State = 'Completed'
+                   AND (FailureReason IS NULL OR FailureReason = ''))                AS SucceededLast30Days;
+            """,
+            new { MonthStart = monthStart, Cutoff30 = cutoff30 }).ConfigureAwait(false);
+
+        return new JobAggregates
+        {
+            TotalJobs = row.TotalJobs,
+            JobsThisMonth = row.JobsThisMonth,
+            ItemsMigrated = row.ItemsMigrated,
+            ListsMigrated = row.ListsMigrated,
+            FinishedLast30Days = row.FinishedLast30Days,
+            SucceededLast30Days = row.SucceededLast30Days,
+        };
+    }
+
+    private sealed class AggregateRow
+    {
+        public int TotalJobs { get; init; }
+        public int JobsThisMonth { get; init; }
+        public int ItemsMigrated { get; init; }
+        public int ListsMigrated { get; init; }
+        public int FinishedLast30Days { get; init; }
+        public int SucceededLast30Days { get; init; }
+    }
+
     public async Task<IReadOnlyList<Job>> GetActiveJobsAsync(CancellationToken cancellationToken)
     {
         await using var conn = await _connectionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);

@@ -16,7 +16,24 @@ public sealed record CustomFormBinding(
     string DisplayName,
     string SiteUrl,
     Guid? SiteId,
-    string EnvironmentId);
+    string EnvironmentId,
+    /// <summary>
+    /// The exact RootFolder property-bag key SharePoint used on the SOURCE list
+    /// to bind this form, and its raw value.
+    ///
+    /// Both are carried so the migrator can re-bind the target list by MIRRORING
+    /// what the source actually had, instead of guessing a key name and a value
+    /// format. Microsoft has used several key names over the years and the value
+    /// is sometimes a bare GUID, sometimes a URL or JSON wrapper around one —
+    /// replaying the source's own shape with the app id substituted is the only
+    /// form of this write that isn't a guess.
+    ///
+    /// Null when the binding came from the Power Platform side (app enumeration)
+    /// rather than from a property-bag read, in which case re-binding is not
+    /// attempted.
+    /// </summary>
+    string? MarkerKey = null,
+    string? MarkerRawValue = null);
 
 /// <summary>
 /// Discovery surface that maps SharePoint lists to their Power Apps

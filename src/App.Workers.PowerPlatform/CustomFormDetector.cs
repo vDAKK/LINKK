@@ -207,6 +207,7 @@ public sealed class CustomFormDetector : ICustomFormDetector
         // regardless.
         string? appId = null;
         string? markerKey = null;
+        string? markerRaw = null;
         using (var doc = JsonDocument.Parse(body))
         {
             foreach (var prop in doc.RootElement.EnumerateObject())
@@ -218,6 +219,10 @@ public sealed class CustomFormDetector : ICustomFormDetector
                 if (!match.Success) continue;
                 appId = match.Value;
                 markerKey = prop.Name;
+                // Keep the RAW value, not just the extracted GUID: re-binding
+                // the target list replays this exact shape with the new app id
+                // swapped in, so a URL or JSON wrapper survives intact.
+                markerRaw = raw;
                 break;
             }
         }
@@ -247,7 +252,9 @@ public sealed class CustomFormDetector : ICustomFormDetector
             DisplayName: displayName ?? appId!,
             SiteUrl: ctx.Uri.ToString(),
             SiteId: null,
-            EnvironmentId: envId ?? "");
+            EnvironmentId: envId ?? "",
+            MarkerKey: markerKey,
+            MarkerRawValue: markerRaw);
     }
 
     /// <summary>True when a property-bag key name matches one of the known

@@ -1,0 +1,199 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:LINKK.Desktop.ViewModels"
+             xmlns:v="using:LINKK.Desktop.Views"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="420" d:DesignHeight="600"
+             x:Class="LINKK.Desktop.Views.StepGridView"
+             x:DataType="vm:MigrationViewModel">
+
+    <!--
+        Live plan grid: one row per engine step, seeded before the run so the
+        whole plan is visible upfront. Shared by the "running" and "done"
+        branches of MigrationView so both show the same thing — the journal is
+        demoted to a collapsible detail pane underneath.
+    -->
+
+    <UserControl.Styles>
+        <!-- Step state glyph: colour carries the state, so the row reads at a
+             glance without having to parse the detail text. -->
+        <Style Selector="TextBlock.glyph">
+            <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, monospace"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Width" Value="16"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+            <Setter Property="Foreground" Value="{StaticResource TextFaint}"/>
+        </Style>
+        <Style Selector="TextBlock.glyph.done"><Setter Property="Foreground" Value="{StaticResource SuccessFg}"/></Style>
+        <Style Selector="TextBlock.glyph.failed"><Setter Property="Foreground" Value="{StaticResource DangerFg}"/></Style>
+        <Style Selector="TextBlock.glyph.running"><Setter Property="Foreground" Value="{StaticResource Accent}"/></Style>
+        <Style Selector="TextBlock.glyph.skipped"><Setter Property="Foreground" Value="{StaticResource WarnFg}"/></Style>
+
+        <!-- The row in flight gets a tinted band so the eye lands on it. -->
+        <Style Selector="Border.steprow">
+            <Setter Property="Padding" Value="12,7"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0,0,0,1"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderSoft}"/>
+        </Style>
+        <Style Selector="Border.steprow.running"><Setter Property="Background" Value="{StaticResource CardBg}"/></Style>
+        <Style Selector="Border.steprow.failed"><Setter Property="Background" Value="{StaticResource DangerBg}"/></Style>
+
+        <Style Selector="TextBlock.steptitle">
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+            <Setter Property="Foreground" Value="{StaticResource TextStrong}"/>
+        </Style>
+        <Style Selector="TextBlock.steptitle.pending"><Setter Property="Foreground" Value="{StaticResource TextFaint}"/></Style>
+
+        <Style Selector="TextBlock.stepdetail">
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Foreground" Value="{StaticResource TextMuted}"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        </Style>
+
+        <Style Selector="TextBlock.stepmeta">
+            <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, monospace"/>
+            <Setter Property="FontSize" Value="10.5"/>
+            <Setter Property="Foreground" Value="{StaticResource TextFaint}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+    </UserControl.Styles>
+
+    <DockPanel>
+
+        <!-- ===== Counters band ===== -->
+        <Border DockPanel.Dock="Top" Padding="14,10" CornerRadius="10" Margin="0,0,0,12"
+                Background="{StaticResource CardBg}"
+                BorderBrush="{StaticResource BorderSoft}" BorderThickness="1">
+            <Grid ColumnDefinitions="*,*,*,Auto">
+                <StackPanel Grid.Column="0" Spacing="1">
+                    <TextBlock Text="ÉTAPES" Classes="label"/>
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <TextBlock Text="{Binding StepsDone}" FontSize="16" FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextStrong}"/>
+                        <TextBlock Text="/" FontSize="16" Foreground="{StaticResource TextFaint}"/>
+                        <TextBlock Text="{Binding StepsTotal}" FontSize="16"
+                                   Foreground="{StaticResource TextMuted}"/>
+                    </StackPanel>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Spacing="1">
+                    <TextBlock Text="ITEMS COPIÉS" Classes="label"/>
+                    <TextBlock Text="{Binding ItemsCopiedTotal}" FontSize="16" FontWeight="SemiBold"
+                               Foreground="{StaticResource SuccessFg}"/>
+                </StackPanel>
+
+                <StackPanel Grid.Column="2" Spacing="1">
+                    <TextBlock Text="ÉCHECS" Classes="label"/>
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <TextBlock Text="{Binding StepsFailed}" FontSize="16" FontWeight="SemiBold"
+                                   Foreground="{StaticResource DangerFg}"/>
+                        <TextBlock Text="{Binding ItemsFailedTotal, StringFormat='({0} items)'}"
+                                   FontSize="11" VerticalAlignment="Bottom" Margin="0,0,0,3"
+                                   Foreground="{StaticResource TextFaint}"/>
+                    </StackPanel>
+                </StackPanel>
+
+                <StackPanel Grid.Column="3" Spacing="1" HorizontalAlignment="Right">
+                    <TextBlock Text="ÉCOULÉ" Classes="label" HorizontalAlignment="Right"/>
+                    <TextBlock Text="{Binding ElapsedText}" FontSize="16"
+                               FontFamily="Cascadia Mono, Consolas, monospace"
+                               HorizontalAlignment="Right"
+                               Foreground="{StaticResource TextMuted}"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- ===== Journal, demoted to an expandable pane at the bottom ===== -->
+        <Border DockPanel.Dock="Bottom" Classes="card-flat" Padding="0" Margin="0,12,0,18">
+            <DockPanel>
+                <Button DockPanel.Dock="Top" Classes="ghost" Padding="14,10"
+                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                        Command="{Binding ToggleJournalCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="▸" FontSize="11" VerticalAlignment="Center"
+                                   IsVisible="{Binding !IsJournalExpanded}"
+                                   Foreground="{StaticResource TextMuted}"/>
+                        <TextBlock Text="▾" FontSize="11" VerticalAlignment="Center"
+                                   IsVisible="{Binding IsJournalExpanded}"
+                                   Foreground="{StaticResource TextMuted}"/>
+                        <TextBlock Text="JOURNAL DÉTAILLÉ" Classes="label"/>
+                    </StackPanel>
+                </Button>
+                <ScrollViewer x:Name="JournalScroll" MaxHeight="220" Padding="14,8"
+                              IsVisible="{Binding IsJournalExpanded}"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <ItemsControl ItemsSource="{Binding LogLines}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <SelectableTextBlock Text="{Binding}"
+                                                     FontFamily="Cascadia Mono, Consolas, monospace" FontSize="11"
+                                                     Foreground="{Binding ., Converter={x:Static v:LogLineToBrushConverter.Instance}}"
+                                                     Margin="0,1" TextWrapping="Wrap"/>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+
+        <!-- ===== The grid itself ===== -->
+        <Border Classes="card-flat" Padding="0">
+            <DockPanel>
+                <Border DockPanel.Dock="Top" Padding="14,10,10,8"
+                        BorderBrush="{StaticResource BorderSoft}" BorderThickness="0,0,0,1">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Grid.Column="0" Text="PLAN D'EXÉCUTION" Classes="label"
+                                   VerticalAlignment="Center"/>
+                        <CheckBox Grid.Column="1" IsChecked="{Binding ShowOnlyProblems}"
+                                  FontSize="11"
+                                  ToolTip.Tip="N'afficher que les étapes en échec ou avec des items en erreur.">
+                            <TextBlock Text="Problèmes seulement" FontSize="11"
+                                       Foreground="{StaticResource TextMuted}"/>
+                        </CheckBox>
+                    </Grid>
+                </Border>
+
+                <ScrollViewer x:Name="StepsScroll" Padding="0"
+                              VerticalScrollBarVisibility="Visible"
+                              HorizontalScrollBarVisibility="Disabled"
+                              AllowAutoHide="False">
+                    <ItemsControl x:Name="StepsItems" ItemsSource="{Binding VisibleSteps}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:MigrationStepRowViewModel">
+                                <Border Classes="steprow"
+                                        Classes.running="{Binding IsRunning}"
+                                        Classes.failed="{Binding IsFailed}"
+                                        ToolTip.Tip="{Binding Error}">
+                                    <Grid ColumnDefinitions="20,*,Auto,Auto">
+                                        <TextBlock Grid.Column="0" Text="{Binding Glyph}" Classes="glyph"
+                                                   Classes.done="{Binding IsCompleted}"
+                                                   Classes.failed="{Binding IsFailed}"
+                                                   Classes.running="{Binding IsRunning}"
+                                                   Classes.skipped="{Binding IsSkipped}"/>
+
+                                        <StackPanel Grid.Column="1" Spacing="1" Margin="10,0,8,0">
+                                            <TextBlock Text="{Binding Title}" Classes="steptitle"
+                                                       Classes.pending="{Binding IsPending}"/>
+                                            <TextBlock Text="{Binding Detail}" Classes="stepdetail"/>
+                                        </StackPanel>
+
+                                        <TextBlock Grid.Column="2" Text="{Binding AttemptsText}" Classes="stepmeta"
+                                                   Margin="0,0,8,0"
+                                                   ToolTip.Tip="Nombre de tentatives, reprises comprises."/>
+                                        <TextBlock Grid.Column="3" Text="{Binding DurationText}" Classes="stepmeta"/>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+    </DockPanel>
+</UserControl>
