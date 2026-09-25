@@ -99,6 +99,14 @@ internal static class AppHost
         builder.Services.AddSingleton<ISharePointPrincipalEnsurer, SharePointPrincipalEnsurer>();
         builder.Services.AddSingleton<IIdentityResolver, IdentityResolver>();
         builder.Services.AddSingleton<IPermissionsCopyService, PermissionsCopyService>();
+        // Read-only permissions matrix: shares the copy path's PnP query shapes
+        // but needs no target tenant and never writes.
+        builder.Services.AddSingleton<LINKK.Workers.Permissions.Matrix.IPermissionsMatrixService,
+            LINKK.Workers.Permissions.Matrix.PermissionsMatrixService>();
+        // The only service in the app that writes a SharePoint ACL. Everything
+        // it does is planned and confirmed first; see PermissionChangePlanner.
+        builder.Services.AddSingleton<LINKK.Workers.Permissions.Matrix.IPermissionsEditService,
+            LINKK.Workers.Permissions.Matrix.PermissionsEditService>();
         builder.Services.AddSingleton<IMappingService, MappingService>();
         builder.Services.AddSingleton<ISiteProvisioner, SiteProvisioner>();
 
@@ -145,6 +153,7 @@ internal static class AppHost
         builder.Services.AddSingleton<CustomFormMigrationViewModel>();
         // Gouvernance: tenant-scan screen (sites + groups snapshot).
         builder.Services.AddSingleton<GovernanceViewModel>();
+        builder.Services.AddSingleton<PermissionsMatrixViewModel>();
 
         // Window factory
         builder.Services.AddSingleton<MainWindow>();

@@ -112,6 +112,10 @@ public enum AuditEventType
     ArtifactSkipped,
     ArtifactFailed,
     PhaseSummary,
+
+    /// <summary>A SharePoint permission was changed from the permissions
+    /// matrix. Recorded per change so an ACL edit is never untraceable.</summary>
+    PermissionChanged,
 }
 
 public enum AuditOutcome

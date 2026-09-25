@@ -199,6 +199,13 @@
                                     <TextBlock Grid.Column="1" Text="Tenant" VerticalAlignment="Center" IsVisible="{Binding !IsSidebarCollapsed}"/>
                                 </Grid>
                             </Button>
+                            <Button Classes="sb-item" Command="{Binding GoPermissionsMatrixCommand}"
+                                    Classes.active="{Binding ActiveTab, Converter={x:Static v:EnumToBoolConverter.Instance}, ConverterParameter=PermissionsMatrix}">
+                                <Grid ColumnDefinitions="Auto,*,Auto">
+                                    <Path Grid.Column="0" Classes="icon" Data="{StaticResource IconShield}" Width="18" Height="18" Margin="0,0,11,0"/>
+                                    <TextBlock Grid.Column="1" Text="Permissions" VerticalAlignment="Center" IsVisible="{Binding !IsSidebarCollapsed}"/>
+                                </Grid>
+                            </Button>
                         </StackPanel>
                     </ScrollViewer>
 

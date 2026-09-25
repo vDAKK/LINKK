@@ -1,0 +1,448 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:LINKK.Desktop.ViewModels"
+             xmlns:v="using:LINKK.Desktop.Views"
+             xmlns:mx="using:LINKK.Workers.Permissions.Matrix"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="1200" d:DesignHeight="800"
+             x:Class="LINKK.Desktop.Views.PermissionsMatrixView"
+             x:DataType="vm:PermissionsMatrixViewModel">
+
+    <!--
+        Matrice des permissions: principals down, securable objects across.
+        Header and body share one horizontal scroller so the columns can never
+        drift apart, and the principal column is outside it so it stays put.
+    -->
+
+    <UserControl.Styles>
+        <!-- Cell tone carries the verdict: filled = granted here, hollow =
+             inherited from the parent, blank = no access at all. -->
+        <Style Selector="Border.cell">
+            <Setter Property="Width" Value="150"/>
+            <Setter Property="Padding" Value="8,7"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderSoft}"/>
+            <Setter Property="BorderThickness" Value="0,0,1,1"/>
+        </Style>
+        <Style Selector="Border.cell.granted"><Setter Property="Background" Value="{StaticResource SuccessBg}"/></Style>
+        <Style Selector="Border.cell.inherited"><Setter Property="Background" Value="{StaticResource SubtleSurface}"/></Style>
+        <Style Selector="Border.cell.viagroup"><Setter Property="Background" Value="{StaticResource BrandSubtle}"/></Style>
+        <!-- Staged, not applied: visible on the grid so the basket is not the
+             only place an edit shows up. -->
+        <Style Selector="Border.cell.pending">
+            <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
+            <Setter Property="BorderThickness" Value="2"/>
+        </Style>
+
+        <Style Selector="TextBlock.cell-text">
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+            <Setter Property="Foreground" Value="{StaticResource TextStrong}"/>
+        </Style>
+        <Style Selector="TextBlock.cell-text.inherited">
+            <Setter Property="Foreground" Value="{StaticResource TextMuted}"/>
+            <Setter Property="FontStyle" Value="Italic"/>
+        </Style>
+
+        <Style Selector="Border.colhead">
+            <Setter Property="Width" Value="150"/>
+            <Setter Property="Padding" Value="8,10"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderSoft}"/>
+            <Setter Property="BorderThickness" Value="0,0,1,1"/>
+        </Style>
+        <Style Selector="Border.rowhead">
+            <Setter Property="Width" Value="240"/>
+            <Setter Property="Padding" Value="14,7"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BorderSoft}"/>
+            <Setter Property="BorderThickness" Value="0,0,1,1"/>
+            <Setter Property="Background" Value="{StaticResource CardBg}"/>
+        </Style>
+    </UserControl.Styles>
+
+    <ScrollViewer>
+        <StackPanel Margin="40,36,40,32" Spacing="20">
+
+            <!-- ===== Header ===== -->
+            <StackPanel Spacing="6">
+                <TextBlock Text="Matrice des permissions" Classes="h1"/>
+                <TextBlock Classes="muted"
+                           Text="Qui a accès à quoi sur le site source. Clic droit sur une case, une ligne ou un objet pour modifier les permissions."/>
+                <TextBlock Text="{Binding SourceLabel}" Classes="faint" FontSize="12"/>
+            </StackPanel>
+
+            <!-- ===== No source ===== -->
+            <Border Classes="card card-pad" IsVisible="{Binding !HasSource}">
+                <StackPanel Spacing="8" HorizontalAlignment="Center" Margin="0,24">
+                    <TextBlock Text="Aucune source connectée" FontSize="15" FontWeight="SemiBold"
+                               HorizontalAlignment="Center" Foreground="{StaticResource TextStrong}"/>
+                    <TextBlock Text="Connectez un site source dans Connexions pour lancer l'analyse."
+                               Classes="muted" HorizontalAlignment="Center"/>
+                </StackPanel>
+            </Border>
+
+            <!-- ===== Scan options ===== -->
+            <Border Classes="card card-pad" IsVisible="{Binding HasSource}">
+                <StackPanel Spacing="16">
+                    <TextBlock Text="PÉRIMÈTRE DE L'ANALYSE" Classes="label"/>
+
+                    <StackPanel Spacing="10">
+                        <CheckBox IsChecked="{Binding IncludeLists}" Content="Inclure les listes et bibliothèques"/>
+                        <CheckBox IsChecked="{Binding IncludeInherited}">
+                            <StackPanel Spacing="1">
+                                <TextBlock Text="Afficher les accès hérités"/>
+                                <TextBlock Classes="faint" FontSize="11"
+                                           Text="Décoché, la matrice ne montre que les endroits où l'héritage a été rompu."/>
+                            </StackPanel>
+                        </CheckBox>
+                        <CheckBox IsChecked="{Binding ExpandGroups}">
+                            <StackPanel Spacing="1">
+                                <TextBlock Text="Développer les groupes SharePoint"/>
+                                <TextBlock Classes="faint" FontSize="11"
+                                           Text="Ajoute une ligne par membre, en indiquant le groupe qui donne l'accès."/>
+                            </StackPanel>
+                        </CheckBox>
+                        <CheckBox IsChecked="{Binding IncludeItemLevel}">
+                            <StackPanel Spacing="1">
+                                <TextBlock Text="Descendre au niveau des items"/>
+                                <TextBlock Classes="faint" FontSize="11"
+                                           Text="Lent et volumineux : plafonné à 200 items par liste."/>
+                            </StackPanel>
+                        </CheckBox>
+                    </StackPanel>
+
+                    <Grid ColumnDefinitions="Auto,Auto,*">
+                        <Button Grid.Column="0" Classes="primary btn-lg" Content="Analyser les permissions"
+                                Command="{Binding ScanCommand}"
+                                IsVisible="{Binding !IsScanning}"/>
+                        <Button Grid.Column="0" Classes="danger btn-lg" Content="Annuler"
+                                Command="{Binding CancelCommand}"
+                                IsVisible="{Binding IsScanning}"/>
+                        <Button Grid.Column="1" Classes="ghost btn-lg" Content="Exporter en CSV"
+                                Margin="10,0,0,0"
+                                Command="{Binding ExportCsvCommand}"/>
+                    </Grid>
+
+                    <StackPanel Spacing="6" IsVisible="{Binding IsScanning}">
+                        <ProgressBar Value="{Binding PercentComplete}"/>
+                        <TextBlock Text="{Binding CurrentObject}" Classes="faint" FontSize="11"/>
+                    </StackPanel>
+
+                    <StackPanel Spacing="2" IsVisible="{Binding HasResult}">
+                        <TextBlock Text="{Binding SummaryLine}" Classes="muted" FontSize="12"/>
+                        <TextBlock Text="{Binding VisibleRowsLine}" Classes="faint" FontSize="11"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- ===== Warnings ===== -->
+            <Border Classes="card card-pad" IsVisible="{Binding HasWarnings}"
+                    Background="{StaticResource WarnBg}">
+                <StackPanel Spacing="6">
+                    <TextBlock Text="LECTURES INCOMPLÈTES" Classes="label"/>
+                    <ItemsControl ItemsSource="{Binding Warnings}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding}" FontSize="11.5" TextWrapping="Wrap"
+                                           Foreground="{StaticResource WarnFg}" Margin="0,1"/>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
+            <!-- ===== Inline role picker =====
+                 A second input is needed (which level), so this cannot be a
+                 menu item. Scoped to one cell and named explicitly, so there is
+                 no doubt about who is being changed on what. -->
+            <Border Classes="card card-pad" IsVisible="{Binding IsEditing}"
+                    Background="{StaticResource BrandSubtle}">
+                <StackPanel Spacing="12">
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="DÉFINIR LE NIVEAU D'ACCÈS" Classes="label"/>
+                        <TextBlock Text="{Binding EditTarget.CoordinateLabel}"
+                                   FontWeight="SemiBold" FontSize="13"
+                                   Foreground="{StaticResource TextStrong}"/>
+                        <TextBlock Text="{Binding EditTarget.Explanation}" Classes="faint" FontSize="11"/>
+                    </StackPanel>
+                    <Grid ColumnDefinitions="220,Auto,Auto,*">
+                        <ComboBox Grid.Column="0" ItemsSource="{Binding AvailableRoles}"
+                                  SelectedItem="{Binding EditRole}"
+                                  HorizontalAlignment="Stretch"/>
+                        <Button Grid.Column="1" Classes="primary btn-lg" Content="Ajouter au panier"
+                                Margin="10,0,0,0"
+                                Command="{Binding CommitEditCommand}"/>
+                        <Button Grid.Column="2" Classes="ghost btn-lg" Content="Annuler"
+                                Margin="8,0,0,0"
+                                Command="{Binding CancelEditCommand}"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- ===== Pending changes basket =====
+                 Nothing has touched SharePoint yet. This is the review step:
+                 what will run, in what order, including operations the planner
+                 had to insert on its own. -->
+            <Border Classes="card" Padding="0" IsVisible="{Binding HasPendingChanges}">
+                <StackPanel>
+                    <Grid ColumnDefinitions="*,Auto" Margin="20,16,16,12">
+                        <StackPanel Grid.Column="0" Spacing="2">
+                            <TextBlock Text="{Binding PendingLine}" FontWeight="SemiBold" FontSize="14"
+                                       Foreground="{StaticResource TextStrong}"/>
+                            <TextBlock Classes="faint" FontSize="11"
+                                       Text="Rien n'est écrit sur SharePoint tant que vous n'avez pas appliqué."/>
+                        </StackPanel>
+                        <Button Grid.Column="1" Classes="ghost" Content="Tout annuler"
+                                Command="{Binding DiscardAllCommand}"/>
+                    </Grid>
+
+                    <ItemsControl ItemsSource="{Binding PlannedChanges}" Margin="20,0,20,8">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="mx:PermissionChange">
+                                <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,3">
+                                    <Border Grid.Column="0" Classes="pill" Margin="0,0,10,0"
+                                            Classes.danger="{Binding IsDestructive}"
+                                            VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Kind}" FontSize="10"/>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Spacing="1">
+                                        <TextBlock Text="{Binding Description}" FontSize="12"
+                                                   TextWrapping="Wrap"
+                                                   Foreground="{StaticResource TextStrong}"/>
+                                        <TextBlock Classes="faint" FontSize="10"
+                                                   IsVisible="{Binding IsImplied}"
+                                                   Text="Étape ajoutée automatiquement : indispensable pour que vos modifications puissent s'appliquer."/>
+                                    </StackPanel>
+                                    <Button Grid.Column="2" Classes="link" Content="Retirer"
+                                            IsVisible="{Binding !IsImplied}"
+                                            Command="{Binding $parent[ItemsControl].((vm:PermissionsMatrixViewModel)DataContext).DiscardChangeCommand}"
+                                            CommandParameter="{Binding}"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <Border Background="{StaticResource WarnBg}" Padding="20,12"
+                            IsVisible="{Binding HasPlanNotes}">
+                        <ItemsControl ItemsSource="{Binding PlanNotes}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding}" FontSize="11.5" TextWrapping="Wrap"
+                                               Foreground="{StaticResource WarnFg}" Margin="0,2"/>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Border>
+
+                    <Border Padding="20,14,20,18" BorderBrush="{StaticResource BorderSoft}"
+                            BorderThickness="0,1,0,0">
+                        <StackPanel Spacing="10">
+                            <!-- The consequence is spelled out at the moment of
+                                 clicking, not buried in the list above. -->
+                            <TextBlock Text="{Binding ConfirmLine}" TextWrapping="Wrap" FontSize="12"
+                                       IsVisible="{Binding IsConfirmingApply}"
+                                       Foreground="{StaticResource DangerFg}" FontWeight="SemiBold"/>
+                            <Grid ColumnDefinitions="Auto,Auto,*">
+                                <Button Grid.Column="0" Classes="primary btn-lg"
+                                        Classes.danger="{Binding IsConfirmingApply}"
+                                        Content="Appliquer sur SharePoint"
+                                        IsVisible="{Binding !IsConfirmingApply}"
+                                        Command="{Binding ApplyChangesCommand}"/>
+                                <Button Grid.Column="0" Classes="danger btn-lg"
+                                        Content="Oui, appliquer maintenant"
+                                        IsVisible="{Binding IsConfirmingApply}"
+                                        Command="{Binding ApplyChangesCommand}"/>
+                                <Button Grid.Column="1" Classes="ghost btn-lg" Content="Annuler"
+                                        Margin="10,0,0,0"
+                                        IsVisible="{Binding IsConfirmingApply}"
+                                        Command="{Binding CancelApplyConfirmationCommand}"/>
+                            </Grid>
+                            <StackPanel Spacing="6" IsVisible="{Binding IsApplying}">
+                                <ProgressBar Value="{Binding PercentComplete}"/>
+                                <TextBlock Text="{Binding CurrentObject}" Classes="faint" FontSize="11"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Border>
+
+            <!-- ===== Result of the last apply ===== -->
+            <Border Classes="card card-pad" IsVisible="{Binding HasOutcomes}">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="RÉSULTAT" Classes="label"/>
+                    <TextBlock Text="{Binding ApplySummary}" FontSize="12.5"
+                               Foreground="{StaticResource TextStrong}"/>
+                    <ItemsControl ItemsSource="{Binding LastOutcomes}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="mx:PermissionChangeOutcome">
+                                <Grid ColumnDefinitions="26,*" Margin="0,2">
+                                    <TextBlock Grid.Column="0" FontSize="12" Text="OK"
+                                               IsVisible="{Binding Succeeded}"
+                                               Foreground="{StaticResource SuccessFg}"/>
+                                    <TextBlock Grid.Column="0" FontSize="12" Text="X"
+                                               IsVisible="{Binding !Succeeded}"
+                                               Foreground="{StaticResource DangerFg}"/>
+                                    <StackPanel Grid.Column="1" Spacing="1">
+                                        <TextBlock Text="{Binding Change.Description}" FontSize="11.5"
+                                                   TextWrapping="Wrap"/>
+                                        <TextBlock Text="{Binding Error}" FontSize="10.5"
+                                                   TextWrapping="Wrap"
+                                                   IsVisible="{Binding !Succeeded}"
+                                                   Foreground="{StaticResource DangerFg}"/>
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
+            <!-- ===== The matrix ===== -->
+            <StackPanel Spacing="10" IsVisible="{Binding HasResult}">
+                <Grid ColumnDefinitions="*,Auto,280">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Border Width="14" Height="14" CornerRadius="3"
+                                    Background="{StaticResource SuccessBg}"
+                                    BorderBrush="{StaticResource SuccessBorder}" BorderThickness="1"/>
+                            <TextBlock Text="accordé ici" Classes="faint" FontSize="11" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Border Width="14" Height="14" CornerRadius="3"
+                                    Background="{StaticResource BrandSubtle}"
+                                    BorderBrush="{StaticResource BrandSubtleBorder}" BorderThickness="1"/>
+                            <TextBlock Text="via un groupe" Classes="faint" FontSize="11" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Border Width="14" Height="14" CornerRadius="3"
+                                    Background="{StaticResource SubtleSurface}"
+                                    BorderBrush="{StaticResource BorderSoft}" BorderThickness="1"/>
+                            <TextBlock Text="hérité" Classes="faint" FontSize="11" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </StackPanel>
+                    <CheckBox Grid.Column="1" IsChecked="{Binding OnlyDirectAccess}"
+                              Margin="0,0,12,0" VerticalAlignment="Center"
+                              ToolTip.Tip="Ne garde que les principaux ayant au moins un accès accordé directement sur un objet.">
+                        <TextBlock Text="Accès directs seulement" FontSize="11.5"
+                                   Foreground="{StaticResource TextMuted}"/>
+                    </CheckBox>
+                    <TextBox Grid.Column="2" Text="{Binding FilterText}"
+                             Watermark="Filtrer par principal ou groupe"/>
+                </Grid>
+
+                <Border Classes="card" Padding="0" ClipToBounds="True">
+                    <ScrollViewer HorizontalScrollBarVisibility="Auto"
+                                  VerticalScrollBarVisibility="Auto"
+                                  MaxHeight="520">
+                        <StackPanel>
+
+                            <!-- Column headers -->
+                            <StackPanel Orientation="Horizontal">
+                                <Border Classes="rowhead" Padding="14,10">
+                                    <TextBlock Text="PRINCIPAL" Classes="label" VerticalAlignment="Bottom"/>
+                                </Border>
+                                <ItemsControl ItemsSource="{Binding Objects}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="mx:MatrixObject">
+                                            <Border Classes="colhead" Background="{StaticResource CardBg}">
+                                                <StackPanel Spacing="2">
+                                                    <TextBlock Text="{Binding Title}" FontSize="11.5" FontWeight="SemiBold"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               ToolTip.Tip="{Binding Title}"
+                                                               Foreground="{StaticResource TextStrong}"/>
+                                                    <TextBlock Text="{Binding Scope}" FontSize="10"
+                                                               Foreground="{StaticResource TextFaint}"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+
+                            <!-- Rows -->
+                            <ItemsControl ItemsSource="{Binding Rows}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:MatrixRowVm">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Border Classes="rowhead">
+                                                <Border.ContextMenu>
+                                                    <ContextMenu>
+                                                        <MenuItem Header="{Binding Principal.DisplayName}" IsEnabled="False"/>
+                                                        <Separator/>
+                                                        <MenuItem Header="Retirer tous les accès directs de ce principal"
+                                                                  Command="{Binding Owner.RemovePrincipalEverywhereCommand}"
+                                                                  CommandParameter="{Binding}"/>
+                                                    </ContextMenu>
+                                                </Border.ContextMenu>
+                                                <StackPanel Spacing="1">
+                                                    <TextBlock Text="{Binding Principal.DisplayName}"
+                                                               FontSize="12" FontWeight="SemiBold"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               ToolTip.Tip="{Binding Principal.Login}"
+                                                               Foreground="{StaticResource TextStrong}"/>
+                                                    <TextBlock Text="{Binding SubtitleText}" FontSize="10"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               ToolTip.Tip="{Binding SubtitleText}"
+                                                               Foreground="{StaticResource TextFaint}"/>
+                                                    <TextBlock FontSize="10" Foreground="{StaticResource TextFaint}">
+                                                        <Run Text="{Binding UniqueAccessCount}"/><Run Text=" direct(s) · "/><Run Text="{Binding AccessCount}"/><Run Text=" au total"/>
+                                                    </TextBlock>
+                                                </StackPanel>
+                                            </Border>
+                                            <ItemsControl ItemsSource="{Binding Cells}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="vm:MatrixCellVm">
+                                                        <Border Classes="cell"
+                                                                Classes.granted="{Binding IsDirectGrant}"
+                                                                Classes.viagroup="{Binding IsViaGroup}"
+                                                                Classes.inherited="{Binding IsInheritedAccess}"
+                                                                Classes.pending="{Binding IsPending}"
+                                                                ToolTip.Tip="{Binding Explanation}">
+                                                            <!-- Right-click acts on this exact cell: it carries its own
+                                                                 object and principal, so the menu needs no context. -->
+                                                            <Border.ContextMenu>
+                                                                <ContextMenu>
+                                                                    <MenuItem Header="{Binding CoordinateLabel}" IsEnabled="False"/>
+                                                                    <Separator/>
+                                                                    <MenuItem Header="Définir le niveau d'accès…"
+                                                                              Command="{Binding Owner.StartEditCommand}"
+                                                                              CommandParameter="{Binding Cell}"/>
+                                                                    <MenuItem Header="Retirer l'accès"
+                                                                              IsEnabled="{Binding HasAccess}"
+                                                                              Command="{Binding Owner.RemoveAccessCommand}"
+                                                                              CommandParameter="{Binding Cell}"/>
+                                                                    <Separator/>
+                                                                    <MenuItem Header="Rompre l'héritage sur cet objet"
+                                                                              IsEnabled="{Binding ObjectInherits}"
+                                                                              Command="{Binding Owner.BreakInheritanceCommand}"
+                                                                              CommandParameter="{Binding Cell}"/>
+                                                                    <MenuItem Header="Rétablir l'héritage sur cet objet"
+                                                                              IsEnabled="{Binding !ObjectInherits}"
+                                                                              Command="{Binding Owner.RestoreInheritanceCommand}"
+                                                                              CommandParameter="{Binding Cell}"/>
+                                                                </ContextMenu>
+                                                            </Border.ContextMenu>
+                                                            <TextBlock Text="{Binding ShortText}"
+                                                                       Classes="cell-text"
+                                                                       Classes.inherited="{Binding IsInheritedAccess}"/>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+            </StackPanel>
+
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

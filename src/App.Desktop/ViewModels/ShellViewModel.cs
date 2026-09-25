@@ -25,6 +25,7 @@ public partial class ShellViewModel : ViewModelBase
     private readonly AuditTrailViewModel _auditTrail;
     private readonly IndustrialisationViewModel _industrialisation;
     private readonly GovernanceViewModel _governance;
+    private readonly PermissionsMatrixViewModel _permissionsMatrix;
     private readonly SettingsViewModel _settings;
 
     /// <summary>
@@ -161,6 +162,7 @@ public partial class ShellViewModel : ViewModelBase
         AuditTrailViewModel auditTrail,
         IndustrialisationViewModel industrialisation,
         GovernanceViewModel governance,
+        PermissionsMatrixViewModel permissionsMatrix,
         SettingsViewModel settings)
     {
         _home = home;
@@ -173,6 +175,7 @@ public partial class ShellViewModel : ViewModelBase
         _auditTrail = auditTrail;
         _industrialisation = industrialisation;
         _governance = governance;
+        _permissionsMatrix = permissionsMatrix;
         _settings = settings;
 
         // Dashboard quick actions route through the shell.
@@ -189,6 +192,7 @@ public partial class ShellViewModel : ViewModelBase
         _migration.MigrationCompleted += async (_, _) =>
         {
             await _history.RefreshAsync().ConfigureAwait(false);
+            await _home.RefreshRecentAsync().ConfigureAwait(false);
             if (_returnAfterMigration is { } target)
             {
                 _returnAfterMigration = null;
@@ -246,7 +250,13 @@ public partial class ShellViewModel : ViewModelBase
         _migration.ApplyReplayAsync(e.Job, e.SourceListIds);
     }
 
-    public void Initialize() => GoHome();
+    public void Initialize()
+    {
+        // Restore the saved accent before the first screen paints, so the app
+        // doesn't flash indigo and then repaint in the user's colour.
+        _settings.ApplyPersistedAccent();
+        GoHome();
+    }
 
     /// <summary>Central router used by the dashboard quick actions + cross-tab
     /// flows. Keeps the per-tab Go* commands as the single source of truth.</summary>
@@ -264,6 +274,7 @@ public partial class ShellViewModel : ViewModelBase
             case NavTab.Audit: GoAudit(); break;
             case NavTab.AuditTrail: GoAuditTrail(); break;
             case NavTab.Governance: GoGovernance(); break;
+            case NavTab.PermissionsMatrix: GoPermissionsMatrix(); break;
             case NavTab.Settings: GoSettings(); break;
         }
     }
@@ -283,6 +294,7 @@ public partial class ShellViewModel : ViewModelBase
         RecomputeConnectionStatus();
         // Keep governance VM in sync so its last-scan displays the right tenant.
         _governance.UpdateConnections(_connection.Source, _connection.Target);
+        _permissionsMatrix.UpdateConnections(_connection.Source);
     }
 
     private void RecomputeConnectionStatus()
@@ -305,6 +317,7 @@ public partial class ShellViewModel : ViewModelBase
         SourceShort = src is null ? "—" : FormatShortLabel(src.SiteUrl);
         TargetShort = tgt is null ? "—" : FormatShortLabel(tgt.SiteUrl);
         _home.UpdateConnections(SourceShort, TargetShort, BothConnected);
+        _home.UpdateTenant(src);
 
         ConnectionTag = (src, tgt) switch
         {
@@ -360,6 +373,9 @@ public partial class ShellViewModel : ViewModelBase
     {
         SetContext(NavTab.Home, "LINKK Migration Studio", "Accueil");
         CurrentPage = _home;
+        // Fire-and-forget: the dashboard renders immediately and the recent-runs
+        // card fills in. Awaiting here would stall navigation on a DB read.
+        _ = _home.RefreshRecentAsync();
     }
 
     [RelayCommand]
@@ -425,6 +441,16 @@ public partial class ShellViewModel : ViewModelBase
     }
 
     [RelayCommand]
+    private void GoPermissionsMatrix()
+    {
+        SetContext(NavTab.PermissionsMatrix, "Gouvernance", "Matrice des permissions");
+        CurrentPage = _permissionsMatrix;
+        // The matrix reads the SOURCE site, so it follows the same connection
+        // the migration flow uses - no second connection to set up.
+        _permissionsMatrix.UpdateConnections(_connection.Source);
+    }
+
+    [RelayCommand]
     private void GoSettings()
     {
         SetContext(NavTab.Settings, "Configuration", "Paramètres");
@@ -461,7 +487,7 @@ public enum NavTab
     /// lists without setting up source/target connections + going through
     /// the wizard for the whole site.</summary>
     CustomForms,
-    /// <summary>Audit module — designed "Bientôt" placeholder in Pilotage.</summary>
+    /// <summary>Audit de migrabilité — live, backed by IMigrabilityAuditService.</summary>
     Audit,
     /// <summary>Journal d'audit — live audit-trail view backed by IAuditTrail.</summary>
     AuditTrail,
@@ -471,4 +497,8 @@ public enum NavTab
     Settings,
     /// <summary>Gouvernance — tenant scan screen (sites + groups snapshot).</summary>
     Governance,
+
+    /// <summary>Matrice des permissions — read-only who-has-access-to-what
+    /// across the source site.</summary>
+    PermissionsMatrix,
 }
